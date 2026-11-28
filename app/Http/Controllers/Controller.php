@@ -74,6 +74,28 @@ use OpenApi\Attributes as OA;
     ],
     type: 'object'
 )]
+#[OA\Schema(
+    schema: 'TokenResponse',
+    description: 'Envelope of the endpoints that issue tokens. Login adds profile and key fields to data.',
+    properties: [
+        new OA\Property(property: 'status', type: 'integer', example: 200),
+        new OA\Property(property: 'message', type: 'string', example: 'Success'),
+        new OA\Property(
+            property: 'data',
+            properties: [
+                new OA\Property(property: 'id', type: 'string', description: 'Register and login only'),
+                new OA\Property(property: 'token', type: 'string', description: 'Access token'),
+                new OA\Property(
+                    property: 'refresh_token',
+                    type: 'string',
+                    description: 'Mobile only. Absent for X-Client-Type: web, which gets it in Set-Cookie.'
+                ),
+            ],
+            type: 'object'
+        ),
+    ],
+    type: 'object'
+)]
 #[OA\Tag(name: 'Auth', description: 'Registration, login, password/credential rotation')]
 #[OA\Tag(name: 'OTP', description: 'One-time-password delivery for auth-sensitive actions')]
 #[OA\Tag(name: 'PIN', description: 'Transaction PIN setup, verification and recovery')]

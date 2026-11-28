@@ -61,8 +61,10 @@ class AuthController extends Controller
         summary: 'Register a new account',
         description: 'Zero-knowledge registration: the client has already generated the secret key, derived the '
             .'2SKD unlockKey/authKey, generated the RSA keypair, and wrapped the private key. Requires an OTP '
-            .'obtained from /otp/send/register. Optionally creates a first wallet.',
+            .'obtained from /otp/send/register. Optionally creates a first wallet. With X-Client-Type: web the '
+            .'refresh token is sent only as an HttpOnly cookie, not in the body.',
         tags: ['Auth'],
+        parameters: [new OA\Parameter(ref: '#/components/parameters/ClientType')],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
@@ -87,7 +89,8 @@ class AuthController extends Controller
             new OA\Response(
                 response: 201,
                 description: 'Account created successfully',
-                content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieSet')],
+                content: new OA\JsonContent(ref: '#/components/schemas/TokenResponse')
             ),
             new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 409, description: 'Account already exists / registration failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -185,8 +188,10 @@ class AuthController extends Controller
         path: '/auth/login',
         summary: 'Login',
         description: 'Challenge-based login: the client derives auth_key locally from email + salt (fetched via '
-            .'/auth/salt) + password + secret key. Rate limited to 10 requests/min.',
+            .'/auth/salt) + password + secret key. Rate limited to 10 requests/min. With X-Client-Type: web the '
+            .'refresh token is sent only as an HttpOnly cookie, not in the body.',
         tags: ['Auth'],
+        parameters: [new OA\Parameter(ref: '#/components/parameters/ClientType')],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
@@ -198,7 +203,12 @@ class AuthController extends Controller
             )
         ),
         responses: [
-            new OA\Response(response: 200, description: 'Login successful', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(
+                response: 200,
+                description: 'Login successful',
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieSet')],
+                content: new OA\JsonContent(ref: '#/components/schemas/TokenResponse')
+            ),
             new OA\Response(response: 400, description: 'Validation failed / invalid credentials', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
@@ -296,21 +306,32 @@ class AuthController extends Controller
         summary: 'Logout',
         description: 'Revokes the given refresh token and blacklists it together with the current access token. '
             .'Requires an access token (typ=access) in the Authorization header; a refresh token is rejected there. '
-            .'The refresh token must belong to the same user, otherwise nothing is revoked.',
+            .'The refresh token must belong to the same user, otherwise nothing is revoked. Mobile clients send it '
+            .'in the body. With X-Client-Type: web it is read from the cookie only, the Origin header must be '
+            .'allowlisted, and a successful response clears the cookie.',
         security: [['bearerAuth' => []]],
         tags: ['Auth'],
+        parameters: [
+            new OA\Parameter(ref: '#/components/parameters/ClientType'),
+            new OA\Parameter(ref: '#/components/parameters/WebOrigin'),
+            new OA\Parameter(ref: '#/components/parameters/RefreshCookie'),
+        ],
         requestBody: new OA\RequestBody(
-            required: true,
+            required: false,
             content: new OA\JsonContent(
-                required: ['refresh_token'],
-                properties: [new OA\Property(property: 'refresh_token', type: 'string', description: 'Read from the request body only')]
+                properties: [new OA\Property(property: 'refresh_token', type: 'string', description: 'Mobile: required, read from the request body only. Web: must not be sent.')]
             )
         ),
         responses: [
-            new OA\Response(response: 200, description: 'Logout successful', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 401, description: 'Missing/invalid access token, or invalid, expired or revoked refresh token', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 403, description: 'Refresh token belongs to another user, or account suspended/banned', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(
+                response: 200,
+                description: 'Logout successful',
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieCleared')],
+                content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')
+            ),
+            new OA\Response(response: 400, description: 'Validation failed (mobile: refresh_token missing; web: refresh_token sent in the body)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 401, description: 'Missing/invalid access token, or missing (web cookie), invalid, expired or revoked refresh token', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Refresh token belongs to another user, account suspended/banned, or (web) origin not allowed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Logout failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -384,20 +405,37 @@ class AuthController extends Controller
             .'old session and blacklisting the old refresh token. No access token is required; if a valid access '
             .'token of the same user is sent in the Authorization header it is blacklisted too. Each refresh token '
             .'works exactly once: presenting an already used one revokes ALL sessions of the user, so clients must '
-            .'not run refreshes in parallel and must always store the newest token. Rate limited to 20 requests/min.',
+            .'not run refreshes in parallel and must always store the newest token. Rate limited to 20 requests/min. '
+            .'Mobile clients send the token in the body and get both tokens back. With X-Client-Type: web it is read '
+            .'from the cookie only, the Origin header must be allowlisted, the new refresh token is set as a cookie, '
+            .'and a 401 or an account 403 clears the cookie.',
         tags: ['Auth'],
+        parameters: [
+            new OA\Parameter(ref: '#/components/parameters/ClientType'),
+            new OA\Parameter(ref: '#/components/parameters/WebOrigin'),
+            new OA\Parameter(ref: '#/components/parameters/RefreshCookie'),
+        ],
         requestBody: new OA\RequestBody(
-            required: true,
+            required: false,
             content: new OA\JsonContent(
-                required: ['refresh_token'],
-                properties: [new OA\Property(property: 'refresh_token', type: 'string', description: 'Read from the request body only')]
+                properties: [new OA\Property(property: 'refresh_token', type: 'string', description: 'Mobile: required, read from the request body only. Web: must not be sent.')]
             )
         ),
         responses: [
-            new OA\Response(response: 200, description: 'Refresh token successful', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 401, description: 'Refresh token expired, invalid, revoked or reused', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 403, description: 'Account suspended/banned', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(
+                response: 200,
+                description: 'Refresh token successful',
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieSet')],
+                content: new OA\JsonContent(ref: '#/components/schemas/TokenResponse')
+            ),
+            new OA\Response(response: 400, description: 'Validation failed (mobile: refresh_token missing; web: refresh_token sent in the body)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(
+                response: 401,
+                description: 'Refresh token missing (web cookie), expired, invalid, revoked or reused',
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieCleared')],
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')
+            ),
+            new OA\Response(response: 403, description: 'Account suspended/banned (web: cookie cleared), or (web) origin not allowed (cookie untouched)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 429, description: 'Too many requests'),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
