@@ -11,6 +11,7 @@ use App\Repositories\FamilyMember\FamilyMemberRepository;
 use App\Repositories\SubCategory\SubCategoryRepository;
 use App\Repositories\Transaction\TransactionRepository;
 use App\Repositories\User\UserRepository;
+use App\Repositories\Wallet\WalletRepository;
 use App\Repositories\WalletAccess\WalletAccessRepository;
 use App\Repositories\WalletSnapshot\WalletSnapshotRepository;
 use App\Repositories\WalletTransaction\WalletTransactionRepository;
@@ -39,6 +40,8 @@ class TransactionServiceImplement extends Service implements TransactionService
 
     protected WalletTransactionRepository $walletTransactionRepository;
 
+    protected WalletRepository $walletRepository;
+
     public function __construct(
         TransactionRepository $mainRepository,
         FamilyMemberRepository $familyMemberRepository,
@@ -48,6 +51,7 @@ class TransactionServiceImplement extends Service implements TransactionService
         FamilyKeyRepository $familyKeyRepository,
         WalletSnapshotRepository $walletSnapshotRepository,
         WalletTransactionRepository $walletTransactionRepository,
+        WalletRepository $walletRepository,
     ) {
         $this->mainRepository = $mainRepository;
         $this->familyMemberRepository = $familyMemberRepository;
@@ -57,6 +61,7 @@ class TransactionServiceImplement extends Service implements TransactionService
         $this->familyKeyRepository = $familyKeyRepository;
         $this->walletSnapshotRepository = $walletSnapshotRepository;
         $this->walletTransactionRepository = $walletTransactionRepository;
+        $this->walletRepository = $walletRepository;
     }
 
     /**
@@ -85,6 +90,13 @@ class TransactionServiceImplement extends Service implements TransactionService
 
             if (! $isExist) {
                 throw new FamilyException("You don't have access to this family");
+            }
+
+            // UUIDs match case-insensitively, like in the database.
+            $walletFamily = (string) $this->walletRepository->find($walletId)?->families;
+
+            if (strcasecmp($walletFamily, $family) !== 0) {
+                throw new GeneralException('Family does not match this wallet');
             }
         }
 

@@ -449,10 +449,14 @@ class WalletServiceImplement extends Service implements WalletService
     }
 
     /**
-     * Get detailed wallet transaction by transaction ID.
+     * Get the wallet transaction of a transaction, only if it is recorded in
+     * the given wallet.
      */
-    public function getDetailWalletTransactionByTransactionId(string $transactionId): ?WalletTransaction
+    public function getDetailWalletTransactionByTransactionId(string $transactionId, string $walletId): ?WalletTransaction
     {
-        return $this->walletTransactionRepository->getDetailWalletTransactionByTransactionId(transactionId: $transactionId);
+        return $this->walletTransactionRepository->getDetailWalletTransactionByTransactionId(
+            transactionId: $transactionId,
+            walletId: $walletId
+        );
     }
 }

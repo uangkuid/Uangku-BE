@@ -83,13 +83,15 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
     }
 
     /**
-     * Get detailed wallet transaction by transaction ID.
+     * Get the wallet transaction of a transaction, only if it is recorded in
+     * the given wallet.
      */
-    public function getDetailWalletTransactionByTransactionId(string $transactionId): ?WalletTransaction
+    public function getDetailWalletTransactionByTransactionId(string $transactionId, string $walletId): ?WalletTransaction
     {
         return $this->model
             ->select('id', 'access', 'wallets', 'amount', 'transaction_type', 'created_at', 'updated_at')
             ->where('transaction_id', $transactionId)
+            ->where('wallets', $walletId)
             ->first();
     }
 
