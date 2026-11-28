@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Auth\CachedEloquentStaffProvider;
 use App\Exceptions\EncryptionException;
+use App\Helpers\WebAuthCookie;
 use BezhanSalleh\LanguageSwitch\Events\LocaleChanged;
 use BezhanSalleh\LanguageSwitch\LanguageSwitch;
 use Filament\Support\Facades\FilamentColor;
@@ -33,6 +34,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->assertMinimumPepperLength();
+        WebAuthCookie::assertValidConfig();
         $this->restrictJwtSourcesToBearerHeader();
 
         Auth::provider('cached_eloquent', function ($app, array $config) {
