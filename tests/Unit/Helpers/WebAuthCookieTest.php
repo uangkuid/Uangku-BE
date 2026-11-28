@@ -117,6 +117,25 @@ class WebAuthCookieTest extends TestCase
     }
 
     /**
+     * The debugbar shortens the Authorization header it lists, but PHP keeps a
+     * second, untouched copy in the server variables.
+     */
+    public function test_debugbar_masks_the_authorization_header(): void
+    {
+        $bearer = 'Bearer eyJhbGciOiJIUzI1NiJ9.plaintext-access-token-payload.signature';
+        $request = Request::create('/api/user', server: [
+            'HTTP_AUTHORIZATION' => $bearer,
+            // What Apache-style rewrites rename it to.
+            'REDIRECT_HTTP_AUTHORIZATION' => $bearer,
+        ]);
+
+        $collector = new SymfonyRequestCollector($request, response(''));
+        $collector->addMaskedKeys(config('debugbar.options.symfony_request.masked', []));
+
+        $this->assertStringNotContainsString('plaintext-access-token', json_encode($collector->collect()));
+    }
+
+    /**
      * @param  array<string, string>  $headers
      */
     private function requestWith(array $headers): Request
