@@ -8,6 +8,7 @@ use App\Exceptions\SecurityException;
 use App\Exceptions\SessionException;
 use App\Exceptions\SessionOwnershipException;
 use App\Helpers\EncryptionHelper;
+use App\Helpers\WebAuthCookie;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
 use App\Services\Auth\AuthService;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Validator;
 use OpenApi\Attributes as OA;
 use PHPOpenSourceSaver\JWTAuth\Exceptions\JWTException;
 use PHPOpenSourceSaver\JWTAuth\Exceptions\TokenExpiredException;
+use SensitiveParameter;
 
 class AuthController extends Controller
 {
@@ -156,11 +158,11 @@ class AuthController extends Controller
 
             DB::commit();
 
-            return response()->json(new BaseResponse(201, 'Account created successfully', [
+            return $this->tokenResponse($request, 201, 'Account created successfully', [
                 'id' => $user->id,
                 'token' => $registerResult['token'],
                 'refresh_token' => $registerResult['refresh_token'],
-            ]), 201);
+            ]);
         } catch (AuthException $e) {
             DB::rollBack();
             Log::error('Failed create account '.$e->getMessage());
@@ -225,19 +227,15 @@ class AuthController extends Controller
                 'refresh_token' => $loginResult['refresh_token'],
             ]);
 
-            return response()->json(new BaseResponse(
-                200,
-                'Login successful',
-                [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'avatar' => $loginResult['avatar'],
-                    'token' => $loginResult['token'],
-                    'refresh_token' => $loginResult['refresh_token'],
-                    'public_key' => $userKey->public_key,
-                    'wrapped_private_key' => $userKey->private_key,
-                ]
-            ), 200);
+            return $this->tokenResponse($request, 200, 'Login successful', [
+                'id' => $user->id,
+                'name' => $user->name,
+                'avatar' => $loginResult['avatar'],
+                'token' => $loginResult['token'],
+                'refresh_token' => $loginResult['refresh_token'],
+                'public_key' => $userKey->public_key,
+                'wrapped_private_key' => $userKey->private_key,
+            ]);
         } catch (AuthException $e) {
             Log::error('Failed to login '.$e->getMessage());
 
@@ -318,34 +316,34 @@ class AuthController extends Controller
     )]
     public function logout(Request $request): JsonResponse
     {
-        // set validation
-        $validator = Validator::make($request->post(), [
-            'refresh_token' => 'required|string',
-        ]);
+        $refreshToken = $this->resolveRefreshToken($request, 'Failed to logout');
 
-        // if validation fails
-        if ($validator->fails()) {
-            return response()->json(new BaseResponse(400, 'Failed to logout', $validator->errors()), 400);
+        if ($refreshToken instanceof JsonResponse) {
+            return $refreshToken;
         }
 
         try {
 
             // Checks ownership first: nothing is revoked for someone else's token.
-            $this->userSessionService->revokeSession($request->user(), $request->post('refresh_token'));
+            $this->userSessionService->revokeSession($request->user(), $refreshToken);
 
             $logout = $this->authService->logout(
                 token: $request->bearerToken(),
-                refreshToken: $request->post('refresh_token')
+                refreshToken: $refreshToken
             );
 
             if ($logout) {
-                return response()->json(
+                $response = response()->json(
                     new BaseResponse(
                         200,
                         'Logout has been successfully',
                         null
                     )
                 );
+
+                return WebAuthCookie::isWebClient($request)
+                    ? $response->withCookie(WebAuthCookie::forget())
+                    : $response;
             } else {
                 return response()->json(
                     new BaseResponse(
@@ -406,22 +404,19 @@ class AuthController extends Controller
     )]
     public function refreshToken(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->post(), [
-            'refresh_token' => 'required|string',
-        ]);
+        $refreshToken = $this->resolveRefreshToken($request, 'Failed to refresh token');
 
-        // if validation fails
-        if ($validator->fails()) {
-            return response()->json(new BaseResponse(400, 'Failed to refresh token', $validator->errors()), 400);
+        if ($refreshToken instanceof JsonResponse) {
+            return $refreshToken;
         }
 
         try {
             $tokens = $this->userSessionService->rotateSession(
-                refreshToken: $request->post('refresh_token'),
+                refreshToken: $refreshToken,
                 accessToken: $request->bearerToken()
             );
 
-            return response()->json(new BaseResponse(200, 'Refresh token successful', $tokens), 200);
+            return $this->tokenResponse($request, 200, 'Refresh token successful', $tokens);
         } catch (TokenExpiredException $e) {
             Log::error('Failed to refresh token '.$e->getMessage());
 
@@ -750,5 +745,60 @@ class AuthController extends Controller
 
             return response()->json(new BaseResponse(500, 'Failed to reset password '.$e->getMessage(), null), 500);
         }
+    }
+
+    /**
+     * The refresh token to act on: from the cookie for web clients, from the
+     * request body for everyone else. There is never a fallback between the
+     * two, so a cookie alone cannot be turned into a token in a response body.
+     *
+     * @return string|JsonResponse the token, or the response to return instead
+     */
+    private function resolveRefreshToken(Request $request, string $failureMessage): string|JsonResponse
+    {
+        if (! WebAuthCookie::isWebClient($request)) {
+            $validator = Validator::make($request->post(), [
+                'refresh_token' => 'required|string',
+            ]);
+
+            if ($validator->fails()) {
+                return response()->json(new BaseResponse(400, $failureMessage, $validator->errors()), 400);
+            }
+
+            return $request->post('refresh_token');
+        }
+
+        if (array_key_exists('refresh_token', $request->post())) {
+            return response()->json(new BaseResponse(400, $failureMessage, [
+                'refresh_token' => ['Web clients must not send refresh_token in the body; it is read from the cookie.'],
+            ]), 400);
+        }
+
+        // 401 rather than 400: for a web client this simply means "not logged in".
+        return WebAuthCookie::read($request)
+            ?? response()->json(new BaseResponse(401, 'Invalid refresh token', null), 401);
+    }
+
+    /**
+     * Respond with a freshly issued token pair. Web clients get the refresh
+     * token as an HttpOnly cookie and never in the body.
+     *
+     * @param  array<string, mixed>  $data  must contain `refresh_token`
+     */
+    private function tokenResponse(
+        Request $request,
+        int $status,
+        string $message,
+        #[SensitiveParameter] array $data
+    ): JsonResponse {
+        if (! WebAuthCookie::isWebClient($request)) {
+            return response()->json(new BaseResponse($status, $message, $data), $status);
+        }
+
+        $cookie = WebAuthCookie::make($data['refresh_token']);
+        unset($data['refresh_token']);
+
+        return response()->json(new BaseResponse($status, $message, $data), $status)
+            ->withCookie($cookie);
     }
 }
