@@ -309,7 +309,8 @@ class WalletController extends Controller
     #[OA\Post(
         path: '/wallet/{id}/member',
         summary: 'Add member to wallet',
-        description: 'Requires wallet-admin role.',
+        description: 'Requires wallet-admin role. For a family wallet the user must be an active member of that '
+            .'family (400 otherwise).',
         security: [['bearerAuth' => []]],
         tags: ['Wallet'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],

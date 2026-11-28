@@ -34,13 +34,15 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     // Write something awesome :)
 
     /**
-     * Check if the user is already a family
+     * Check if the user currently belongs to a family. Ended memberships do not
+     * count: the user may join another family or create one.
      */
     public function isAlreadyFamily(string $userId): bool
     {
         return $this->model
             ->select('id')
             ->where('user', $userId)
+            ->where('status', FamilyMemberStatus::Active)
             ->exists();
     }
 
@@ -79,6 +81,7 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
             ->select('id')
             ->where('user', $userId)
             ->where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active)
             ->whereIn('role', [RoleFamily::Admin->value, RoleFamily::Owner->value])
             ->exists();
     }
@@ -104,6 +107,7 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
         return $this->model
             ->select('id', 'user', 'family', 'role', 'created_at', 'updated_at')
             ->where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active)
             ->whereIn('role', [RoleFamily::Admin->value, RoleFamily::Owner->value])
             ->with('users:id,email,avatar')
             ->paginate($perPage);
@@ -121,14 +125,11 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     }
 
     /**
-     * Grant access to a user
+     * Reactivate an ended membership. It never comes back as admin.
      */
     public function grantAccess(string $userId, string $familyId): bool
     {
-        return $this->model
-            ->where('user', $userId)
-            ->where('family', $familyId)
-            ->update(['status' => FamilyMemberStatus::Active]);
+        return $this->setStatus($userId, $familyId, FamilyMemberStatus::Active);
     }
 
     /**
@@ -136,14 +137,12 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
      */
     public function revokeMember(string $userId, string $familyId): bool
     {
-        return $this->model
-            ->where('user', $userId)
-            ->where('family', $familyId)
-            ->update(['status' => FamilyMemberStatus::Revoked]);
+        return $this->setStatus($userId, $familyId, FamilyMemberStatus::Revoked);
     }
 
     /**
-     * Check if the user is the owner of the family
+     * Check if the user is the owner of the family. Ignores the status on
+     * purpose: it protects the owner's row from being changed by an admin.
      */
     public function isFamilyOwner(string $userId, string $familyId): bool
     {
@@ -171,20 +170,18 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
      */
     public function leaveFamily(string $userId, string $familyId): bool
     {
-        return $this->model
-            ->where('user', $userId)
-            ->where('family', $familyId)
-            ->update(['status' => FamilyMemberStatus::Left]);
+        return $this->setStatus($userId, $familyId, FamilyMemberStatus::Left);
     }
 
     /**
-     * Get a family member using user id
+     * Get the active family membership of a user
      */
     public function getDetailFromUser(string $userId): ?FamilyMember
     {
         return $this->model
             ->select('id', 'user', 'family', 'role', 'created_at', 'updated_at')
             ->where('user', $userId)
+            ->where('status', FamilyMemberStatus::Active)
             ->first();
     }
 
@@ -237,5 +234,24 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
             ->whereNull('wallet_accesses.users')
             ->with('users:id,name,email,avatar')
             ->paginate($perPage);
+    }
+
+    /**
+     * Change a membership status. An admin role does not survive the change,
+     * whether the membership ends or comes back; the owner role is kept as the
+     * record of who owns the family.
+     */
+    private function setStatus(string $userId, string $familyId, FamilyMemberStatus $status): bool
+    {
+        $this->model
+            ->where('user', $userId)
+            ->where('family', $familyId)
+            ->where('role', RoleFamily::Admin->value)
+            ->update(['role' => RoleFamily::Member->value]);
+
+        return $this->model
+            ->where('user', $userId)
+            ->where('family', $familyId)
+            ->update(['status' => $status]);
     }
 }

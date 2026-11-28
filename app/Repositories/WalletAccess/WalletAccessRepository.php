@@ -2,6 +2,7 @@
 
 namespace App\Repositories\WalletAccess;
 
+use App\Enums\RoleWallet;
 use App\Models\WalletAccess;
 use Illuminate\Pagination\LengthAwarePaginator;
 use LaravelEasyRepository\Repository;
@@ -39,9 +40,14 @@ interface WalletAccessRepository extends Repository
     public function revokeAccess(string $walletId, string $userId): void;
 
     /**
-     * Grant access for a user to a specific wallet.
+     * Restore access for a user to a specific wallet, with the role it has now.
      */
-    public function grantAccess(string $walletId, string $userId): void;
+    public function grantAccess(string $walletId, string $userId, RoleWallet $role): void;
+
+    /**
+     * Revoke a user's access to every wallet of a family.
+     */
+    public function revokeFamilyAccess(string $userId, string $familyId): void;
 
     /**
      * Get access model a user on a specific wallet.

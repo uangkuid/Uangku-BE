@@ -2,6 +2,7 @@
 
 namespace App\Repositories\FamilyMemberKey;
 
+use App\Enums\FamilyMemberStatus;
 use App\Models\FamilyMember;
 use App\Models\FamilyMemberKey;
 use App\Models\UserKey;
@@ -56,6 +57,7 @@ class FamilyMemberKeyRepositoryImplement extends Eloquent implements FamilyMembe
             ->pluck('users');
 
         return FamilyMember::where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active)
             ->whereNotIn('user', $keyedUserIds)
             ->get()
             ->map(function (FamilyMember $member) {

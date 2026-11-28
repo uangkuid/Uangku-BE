@@ -32,12 +32,14 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
         if ($familyId != null) {
             return $this->model
                 ->select('id', 'users', 'wallets', 'role', 'is_active', 'created_at', 'updated_at')
+                ->usable()
                 ->where('users', $userId)
                 ->with('wallet:id,name,amount,type,status,created_at,updated_at')
                 ->paginate($perPage);
         } else {
             return $this->model
                 ->select('id', 'users', 'wallets', 'role', 'is_active', 'created_at', 'updated_at')
+                ->usable()
                 ->where('users', $userId)
                 ->whereHas('wallet', function ($query) {
                     $query->whereNull('families');
@@ -54,10 +56,10 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
     {
         return $this->model
             ->select('id')
+            ->usable()
             ->where('users', $userId)
             ->where('wallets', $walletId)
             ->where('role', RoleWallet::Admin)
-            ->where('is_active', true)
             ->limit(1)
             ->exists();
     }
@@ -69,9 +71,9 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
     {
         return $this->model
             ->select('id')
+            ->usable()
             ->where('users', $userId)
             ->where('wallets', $walletId)
-            ->where('is_active', true)
             ->limit(1)
             ->exists();
     }
@@ -83,8 +85,8 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
     {
         return $this->model
             ->select('id', 'users', 'wallets', 'role', 'is_active', 'created_at', 'updated_at')
+            ->usable()
             ->where('wallets', $walletId)
-            ->where('is_active', true)
             ->with('user:id,email,avatar')
             ->paginate($perPage);
     }
@@ -117,14 +119,27 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
     }
 
     /**
-     * Grant access for a user to a specific wallet.
+     * Restore access for a user to a specific wallet, with the role it has now.
      */
-    public function grantAccess(string $walletId, string $userId): void
+    public function grantAccess(string $walletId, string $userId, RoleWallet $role): void
     {
         $this->model
             ->where('wallets', $walletId)
             ->where('users', $userId)
-            ->update(['is_active' => true]);
+            ->update(['is_active' => true, 'role' => $role]);
+    }
+
+    /**
+     * Revoke a user's access to every wallet of a family.
+     */
+    public function revokeFamilyAccess(string $userId, string $familyId): void
+    {
+        $this->model
+            ->where('users', $userId)
+            ->whereHas('wallet', function ($query) use ($familyId) {
+                $query->where('families', $familyId);
+            })
+            ->update(['is_active' => false]);
     }
 
     /**
