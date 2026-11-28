@@ -9,11 +9,15 @@ use BezhanSalleh\LanguageSwitch\Events\LocaleChanged;
 use BezhanSalleh\LanguageSwitch\LanguageSwitch;
 use Filament\Support\Facades\FilamentColor;
 use Filament\Tables\Table;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use PHPOpenSourceSaver\JWTAuth\Http\Parser\AuthHeaders;
 use Spatie\Color\Hex;
@@ -36,6 +40,7 @@ class AppServiceProvider extends ServiceProvider
         $this->assertMinimumPepperLength();
         WebAuthCookie::assertValidConfig();
         $this->restrictJwtSourcesToBearerHeader();
+        $this->configurePublicOtpRateLimiters();
 
         Auth::provider('cached_eloquent', function ($app, array $config) {
             return new CachedEloquentStaffProvider($app['hash'], $config['model']);
@@ -101,6 +106,29 @@ class AppServiceProvider extends ServiceProvider
     private function restrictJwtSourcesToBearerHeader(): void
     {
         $this->app['tymon.jwt.parser']->setChain([new AuthHeaders]);
+    }
+
+    /**
+     * Limits for the public routes that send or check an e-mailed OTP. Each
+     * limiter counts per IP address and per e-mail address, in its own bucket:
+     * the second bound still holds when guesses come from many addresses.
+     */
+    private function configurePublicOtpRateLimiters(): void
+    {
+        $names = ['auth-register', 'auth-reset-password', 'otp-send-register', 'otp-send-forgot-password'];
+
+        foreach ($names as $name) {
+            RateLimiter::for($name, function (Request $request): array {
+                $limits = [Limit::perMinute(10)->by('ip:'.$request->ip())];
+                $email = $request->input('email');
+
+                if (is_string($email) && $email !== '') {
+                    $limits[] = Limit::perMinute(5)->by('email:'.Str::lower($email));
+                }
+
+                return $limits;
+            });
+        }
     }
 
     /**

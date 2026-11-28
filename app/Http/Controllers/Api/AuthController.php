@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\RoleWallet;
 use App\Exceptions\AuthException;
+use App\Exceptions\OtpNotIssuedException;
 use App\Exceptions\SecurityException;
 use App\Exceptions\SessionException;
 use App\Exceptions\SessionOwnershipException;
@@ -62,7 +63,8 @@ class AuthController extends Controller
         description: 'Zero-knowledge registration: the client has already generated the secret key, derived the '
             .'2SKD unlockKey/authKey, generated the RSA keypair, and wrapped the private key. Requires an OTP '
             .'obtained from /otp/send/register. Optionally creates a first wallet. With X-Client-Type: web the '
-            .'refresh token is sent only as an HttpOnly cookie, not in the body.',
+            .'refresh token is sent only as an HttpOnly cookie, not in the body. Rate limited to 10 requests/min '
+            .'per IP address and 5 requests/min per email.',
         tags: ['Auth'],
         parameters: [new OA\Parameter(ref: '#/components/parameters/ClientType')],
         requestBody: new OA\RequestBody(
@@ -92,8 +94,9 @@ class AuthController extends Controller
                 headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieSet')],
                 content: new OA\JsonContent(ref: '#/components/schemas/TokenResponse')
             ),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'Account already exists / registration failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / no OTP sent for this session yet', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Wrong OTP or uuid / session expired / account already exists / registration failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
         ]
     )]
     public function store(Request $request): JsonResponse
@@ -101,8 +104,8 @@ class AuthController extends Controller
         $validator = Validator::make($request->all(), [
             'name' => 'required',
             'email' => 'required|email',
-            'otp' => 'required|min:6|max:6',
-            'uuid' => 'required',
+            'otp' => 'required|numeric|digits:6',
+            'uuid' => 'required|string',
             'salt' => 'required|string',
             'iterations' => 'nullable|integer|min:100000',
             'auth_key' => 'required|string',
@@ -166,6 +169,11 @@ class AuthController extends Controller
                 'token' => $registerResult['token'],
                 'refresh_token' => $registerResult['refresh_token'],
             ]);
+        } catch (OtpNotIssuedException $e) {
+            DB::rollBack();
+            Log::error('Failed create account '.$e->getMessage());
+
+            return response()->json(new BaseResponse(400, $e->getMessage(), null), 400);
         } catch (AuthException $e) {
             DB::rollBack();
             Log::error('Failed create account '.$e->getMessage());
@@ -578,7 +586,8 @@ class AuthController extends Controller
         summary: 'Change password / secret key',
         description: 'Changes password and/or secret key while authenticated. The client decrypts the existing '
             .'private key locally with the old unlockKey and re-wraps it under the new unlockKey. Requires an OTP '
-            .'obtained from /otp/send/change-password. Revokes all other sessions on success.',
+            .'obtained from /otp/send/change-password. Revokes all other sessions on success. Rate limited to '
+            .'5 requests/min.',
         security: [['bearerAuth' => []]],
         tags: ['Auth'],
         requestBody: new OA\RequestBody(
@@ -598,8 +607,9 @@ class AuthController extends Controller
         ),
         responses: [
             new OA\Response(response: 200, description: 'Change password success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / wrong current credentials / session expired / invalid or not yet sent OTP', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 409, description: 'Failed to change credentials', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
         ]
     )]
     public function changePassword(Request $request): JsonResponse
@@ -610,8 +620,8 @@ class AuthController extends Controller
             'new_iterations' => 'nullable|integer|min:100000',
             'new_auth_key' => 'required|string',
             'new_wrapped_private_key' => 'required|string',
-            'otp' => 'required|min:6|max:6',
-            'uuid' => 'required',
+            'otp' => 'required|numeric|digits:6',
+            'uuid' => 'required|string',
         ]);
 
         if ($validator->fails()) {
@@ -712,7 +722,8 @@ class AuthController extends Controller
         description: 'Recovers account access after a forgotten password. Since the client cannot unwrap the old '
             .'private key, this replaces the account key material with a brand new keypair — data encrypted under '
             .'the old key becomes unreadable afterwards. Requires an OTP obtained from /otp/send/forgot-password. '
-            .'Revokes all sessions on success.',
+            .'Revokes all sessions on success. Rate limited to 10 requests/min per IP address and 5 requests/min '
+            .'per email.',
         tags: ['Auth'],
         requestBody: new OA\RequestBody(
             required: true,
@@ -732,7 +743,8 @@ class AuthController extends Controller
         ),
         responses: [
             new OA\Response(response: 200, description: 'Reset password success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / session expired / invalid or not yet sent OTP', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -740,8 +752,8 @@ class AuthController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'email' => 'required|email',
-            'otp' => 'required|min:6|max:6',
-            'uuid' => 'required',
+            'otp' => 'required|numeric|digits:6',
+            'uuid' => 'required|string',
             'new_salt' => 'required|string',
             'new_iterations' => 'nullable|integer|min:100000',
             'new_auth_key' => 'required|string',

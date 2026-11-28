@@ -6,6 +6,7 @@ use App\Enums\OtpType;
 use App\Enums\UserStatus;
 use App\Exceptions\AuthException;
 use App\Exceptions\EncryptionException;
+use App\Exceptions\OtpNotIssuedException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\TokenHelper;
@@ -68,15 +69,7 @@ class AuthServiceImplement extends Service implements AuthService
                 throw new AuthException('Pre-register expired please try again!');
             }
 
-            $otpData = json_decode($otpData, true);
-
-            if ($otpData['otp'] != $otp) {
-                throw new AuthException('Invalid OTP!');
-            }
-
-            if ($otpData['uuid'] != $uuid) {
-                throw new AuthException('Illegal OTP access!');
-            }
+            $this->assertValidOtp($otpData, $otp, $uuid);
 
             $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
         }
@@ -285,15 +278,7 @@ class AuthServiceImplement extends Service implements AuthService
             throw new AuthException('Wrong current password or secret key!');
         }
 
-        $otpData = json_decode($isExist, true);
-
-        if ($otpData['otp'] != $otp) {
-            throw new AuthException('Invalid OTP!');
-        }
-
-        if ($otpData['uuid'] != $uuid) {
-            throw new AuthException('Illegal OTP access!');
-        }
+        $this->assertValidOtp($isExist, $otp, $uuid);
 
         $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
 
@@ -356,15 +341,7 @@ class AuthServiceImplement extends Service implements AuthService
             throw new AuthException('Reset password session expired please try again!');
         }
 
-        $otpData = json_decode($isExist, true);
-
-        if ($otpData['otp'] != $otp) {
-            throw new AuthException('Invalid OTP!');
-        }
-
-        if ($otpData['uuid'] != $uuid) {
-            throw new AuthException('Illegal OTP access!');
-        }
+        $this->assertValidOtp($isExist, $otp, $uuid);
 
         $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
 
@@ -401,5 +378,30 @@ class AuthServiceImplement extends Service implements AuthService
         }
 
         return $user;
+    }
+
+    /**
+     * Check a submitted OTP against its Redis session. A wrong guess leaves the
+     * session in place; the routes are rate limited.
+     *
+     * @throws AuthException
+     */
+    private function assertValidOtp(string $session, string $otp, string $uuid): void
+    {
+        $otpData = json_decode($session, true);
+
+        // preRegister(), preChangeCredentials() and forgotPassword() create a session
+        // that holds no OTP until the matching /otp/send/* endpoint is called.
+        if (! isset($otpData['otp'], $otpData['uuid'])) {
+            throw new OtpNotIssuedException('Invalid OTP!');
+        }
+
+        if (! hash_equals((string) $otpData['otp'], $otp)) {
+            throw new AuthException('Invalid OTP!');
+        }
+
+        if (! hash_equals((string) $otpData['uuid'], $uuid)) {
+            throw new AuthException('Illegal OTP access!');
+        }
     }
 }
