@@ -66,12 +66,13 @@ Route::controller(AuthController::class)->prefix('auth')->group(function () {
          * Pin Controller is Private API, PIN related for authentication
          */
         Route::controller(PinController::class)->group(function () {
-            Route::post('pin', 'store');
+            // The prefix gives create and reset their own rate-limit buckets.
+            Route::post('pin', 'store')->middleware('throttle:5,1,pin-create');
             Route::post('pin/init', 'init');
-            Route::delete('pin', 'destroy');
+            Route::delete('pin', 'destroy')->middleware('throttle:5,1');
             Route::post('pin/verify', 'verify')->middleware('throttle:5,1');
             Route::post('pin/forgot', 'forgot');
-            Route::post('pin/reset', 'reset');
+            Route::post('pin/reset', 'reset')->middleware('throttle:5,1,pin-reset');
         });
     });
 });

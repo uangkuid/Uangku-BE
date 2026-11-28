@@ -456,8 +456,34 @@ flowchart LR
 | `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key }`                                                                                             | ok                                                                            |
 | `POST /family/{id}/rotate-key` (admin)  | `{ public_key, member_keys: [{user_id, wrapped_private_key}] }`                                                                | ok                                                                            |
 | `POST /wallet`                          | `{ name, amount, family_id? }` (ciphertext)                                                                                    | wallet                                                                        |
+| `POST /auth/pin/init`                   | (auth)                                                                                                                         | mulai sesi OTP                                                                |
+| `POST /auth/pin`                        | `{ pin, pin_confirmation, otp, uuid }` (throttle 5/menit)                                                                      | ok                                                                            |
 | `POST /auth/pin/verify`                 | `{ pin }` (throttle 5/menit)                                                                                                   | ok                                                                            |
 | `POST /auth/pin/forgot`                 | `{ auth_key }`                                                                                                                 | mulai sesi OTP                                                                |
+| `POST /auth/pin/reset`                  | `{ pin, pin_confirmation, otp, uuid }` (throttle 5/menit)                                                                      | ok                                                                            |
+| `DELETE /auth/pin`                      | `{ pin, otp, uuid }` (throttle 5/menit)                                                                                        | ok                                                                            |
+
+**Membuat dan me-reset PIN** mewajibkan OTP email:
+
+- Buat: `POST /auth/pin/init` → `POST /otp/send/pin` (mengembalikan `uuid`) → `POST /auth/pin`.
+- Reset: `POST /auth/pin/forgot` → `POST /otp/send/forgot-pin` (mengembalikan `uuid`) → `POST /auth/pin/reset`.
+- OTP salah, `uuid` salah, OTP belum dikirim, sesi kedaluwarsa (5 menit), atau field kosong → `400`, PIN tidak berubah.
+  Sesi OTP baru dihapus setelah berhasil.
+- Percobaan dibatasi 5 request/menit per user, dengan kuota **terpisah** untuk `POST /auth/pin` dan
+  `POST /auth/pin/reset` (lebih dari itu → `429`). Semua request dihitung, termasuk yang gagal validasi.
+
+**Menonaktifkan PIN** (`DELETE /auth/pin`) mewajibkan PIN saat ini **dan** OTP email; access token saja tidak cukup.
+Urutannya: `POST /auth/pin/init` → `POST /otp/send/pin` (mengembalikan `uuid`) → `DELETE /auth/pin`.
+
+- OTP salah, `uuid` salah, PIN salah, sesi kedaluwarsa (5 menit), atau field kosong → `400`, PIN tetap aktif.
+- PIN baru diperiksa setelah OTP dan `uuid` valid. Sesi OTP baru dihapus setelah berhasil, jadi PIN yang salah ketik bisa
+  dicoba ulang dengan OTP yang sama.
+- Batas 5 request/menit dihitung per user dan **berbagi kuota** dengan `POST /auth/pin/verify` (lebih dari itu → `429`).
+
+**"Reset PIN" dari admin panel** menghapus hash PIN dan menonaktifkan PIN (`is_pin_enabled = false`). User membuat PIN
+baru lewat alur buat PIN di atas. Akun yang di-reset sebelum perilaku ini bisa tersisa berstatus aktif tanpa hash:
+`verify` dan `DELETE` membalas `400 Invalid PIN`. Pulihkan dengan menjalankan "Reset PIN" sekali lagi, atau lewat alur
+reset PIN oleh user.
 
 Semua field kripto dikirim sebagai string base64 (kecuali `wrapped_private_key`/ciphertext data finansial yang formatnya
 bebas ditentukan klien, lihat §4.1).

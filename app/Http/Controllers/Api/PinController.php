@@ -26,7 +26,7 @@ class PinController extends Controller
     #[OA\Post(
         path: '/auth/pin',
         summary: 'Create transaction PIN',
-        description: 'Creates a 6-digit PIN for the authenticated user. Requires an OTP obtained from /otp/send/pin.',
+        description: 'Creates a 6-digit PIN for the authenticated user: call /auth/pin/init, then /otp/send/pin, then this endpoint. Rate limited to 5 requests/min.',
         security: [['bearerAuth' => []]],
         tags: ['PIN'],
         requestBody: new OA\RequestBody(
@@ -43,7 +43,8 @@ class PinController extends Controller
         ),
         responses: [
             new OA\Response(response: 200, description: 'Create PIN success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed / PIN already enabled', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / PIN already enabled / session expired / invalid OTP', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -51,7 +52,7 @@ class PinController extends Controller
     {
         $validator = validator($request->all(), [
             'pin' => 'required|confirmed|numeric|digits:6',
-            'uuid' => 'required',
+            'uuid' => 'required|string',
             'otp' => 'required|numeric|digits:6',
         ]);
 
@@ -116,16 +117,39 @@ class PinController extends Controller
     #[OA\Delete(
         path: '/auth/pin',
         summary: 'Delete transaction PIN',
+        description: 'Disables the PIN. Requires both the current PIN and an OTP: call /auth/pin/init, then /otp/send/pin, then this endpoint. Rate limited to 5 requests/min, shared with /auth/pin/verify.',
         security: [['bearerAuth' => []]],
         tags: ['PIN'],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['pin', 'uuid', 'otp'],
+                properties: [
+                    new OA\Property(property: 'pin', type: 'string', example: '123456', description: 'Current 6-digit PIN'),
+                    new OA\Property(property: 'uuid', type: 'string', description: 'uuid returned by /otp/send/pin'),
+                    new OA\Property(property: 'otp', type: 'string', example: '123456'),
+                ]
+            )
+        ),
         responses: [
             new OA\Response(response: 200, description: 'Delete PIN success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'PIN already disabled', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / PIN already disabled / session expired / invalid OTP or PIN', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function destroy(Request $request): JsonResponse
     {
+        $validator = validator($request->all(), [
+            'pin' => 'required|numeric|digits:6',
+            'uuid' => 'required|string',
+            'otp' => 'required|numeric|digits:6',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(new BaseResponse(400, 'Failed delete PIN', $validator->errors()), 400);
+        }
+
         try {
             $isPinEnable = $this->pinService->isPinEnable($request->bearerToken());
 
@@ -133,7 +157,12 @@ class PinController extends Controller
                 return response()->json(new BaseResponse(400, 'PIN is already disabled'), 400);
             }
 
-            $this->pinService->deletePin($request->bearerToken());
+            $this->pinService->deletePin(
+                token: $request->bearerToken(),
+                pin: $request->pin,
+                uuid: $request->uuid,
+                otp: $request->otp
+            );
 
             return response()->json(new BaseResponse(200, 'Delete PIN success'), 200);
         } catch (AuthException|SecurityException $e) {
@@ -203,7 +232,7 @@ class PinController extends Controller
     #[OA\Post(
         path: '/auth/pin/reset',
         summary: 'Reset PIN',
-        description: 'Sets a new PIN. Requires an OTP obtained from /otp/send/forgot-pin.',
+        description: 'Sets a new PIN: call /auth/pin/forgot, then /otp/send/forgot-pin, then this endpoint. Rate limited to 5 requests/min.',
         security: [['bearerAuth' => []]],
         tags: ['PIN'],
         requestBody: new OA\RequestBody(
@@ -220,7 +249,8 @@ class PinController extends Controller
         ),
         responses: [
             new OA\Response(response: 200, description: 'Reset PIN success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed / PIN disabled', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / PIN disabled / session expired / invalid OTP', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -228,7 +258,7 @@ class PinController extends Controller
     {
         $validator = validator($request->all(), [
             'pin' => 'required|confirmed|numeric|digits:6',
-            'uuid' => 'required',
+            'uuid' => 'required|string',
             'otp' => 'required|numeric|digits:6',
         ]);
 
@@ -265,7 +295,7 @@ class PinController extends Controller
     #[OA\Post(
         path: '/auth/pin/verify',
         summary: 'Verify PIN',
-        description: 'Verifies the given PIN against the authenticated user\'s stored PIN. Rate limited to 5 requests/min.',
+        description: 'Verifies the given PIN against the authenticated user\'s stored PIN. Rate limited to 5 requests/min, shared with DELETE /auth/pin.',
         security: [['bearerAuth' => []]],
         tags: ['PIN'],
         requestBody: new OA\RequestBody(

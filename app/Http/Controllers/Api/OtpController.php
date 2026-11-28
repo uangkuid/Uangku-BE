@@ -160,8 +160,8 @@ class OtpController extends Controller
 
     #[OA\Post(
         path: '/otp/send/pin',
-        summary: 'Send create-PIN OTP',
-        description: 'Sends a one-time-password to the authenticated user\'s email, required to confirm /auth/pin (PIN creation).',
+        summary: 'Send create/disable-PIN OTP',
+        description: 'Sends a one-time-password to the authenticated user\'s email, required to confirm POST /auth/pin (create PIN) and DELETE /auth/pin (disable PIN). Call /auth/pin/init first.',
         security: [['bearerAuth' => []]],
         tags: ['OTP'],
         responses: [
