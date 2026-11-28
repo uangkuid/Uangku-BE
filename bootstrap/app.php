@@ -2,8 +2,10 @@
 
 use App\Http\Middleware\EnsureAccessToken;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\EnsureWebOrigin;
 use App\Http\Middleware\FamilyAdminMiddleware;
 use App\Http\Middleware\FamilyMiddleware;
+use App\Http\Middleware\SecureAuthResponses;
 use App\Http\Middleware\WalletAdminMiddleware;
 use App\Http\Middleware\WalletMiddleware;
 use App\Http\Resources\BaseResponse;
@@ -23,15 +25,24 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Paling luar di grup `api` supaya juga mengenai response dari middleware
+        // di belakangnya (throttle, auth:api, EnsureUserIsActive).
+        $middleware->prependToGroup('api', [
+            SecureAuthResponses::class,
+        ]);
         // Blokir user suspended/banned di seluruh request API terautentikasi.
         $middleware->appendToGroup('api', [
             EnsureUserIsActive::class,
         ]);
+        // JANGAN tambahkan EncryptCookies ke grup `api`: cookie refresh token web
+        // tidak dienkripsi, jadi akan diam-diam terbaca null (lihat WebAuthCookie).
         $middleware->trustProxies(at: '*');
 
-        // Wajib dipasang bersama setiap `auth:api` (dijaga oleh JwtHardeningTest).
         $middleware->alias([
+            // Wajib dipasang bersama setiap `auth:api` (dijaga oleh JwtHardeningTest).
             'token.access' => EnsureAccessToken::class,
+            // Wajib di setiap route yang membaca cookie refresh token.
+            'web.origin' => EnsureWebOrigin::class,
         ]);
 
         $middleware->appendToGroup('family', [

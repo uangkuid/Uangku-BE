@@ -46,7 +46,9 @@ Route::controller(AuthController::class)->prefix('auth')->group(function () {
     Route::post('login', 'login')->middleware('throttle:10,1');
     // Outside auth:api on purpose: it is used once the access token has expired.
     // The prefix gives it its own rate-limit bucket.
-    Route::post('refresh-token', 'refreshToken')->middleware('throttle:20,1,refresh-token');
+    // `web.origin` guards the routes that read the web client's refresh cookie.
+    Route::post('refresh-token', 'refreshToken')
+        ->middleware(['throttle:20,1,refresh-token', 'web.origin']);
 
     Route::post('forgot-password', 'forgotPassword');
     Route::post('reset-password', 'resetPassword');
@@ -55,7 +57,7 @@ Route::controller(AuthController::class)->prefix('auth')->group(function () {
      * Private API for authenticated users
      */
     Route::middleware(['auth:api', 'token.access'])->group(function () {
-        Route::post('logout', 'logout');
+        Route::post('logout', 'logout')->middleware('web.origin');
 
         Route::post('pre-change-password', 'preChangePassword');
         Route::post('change-password', 'changePassword');
