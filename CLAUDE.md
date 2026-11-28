@@ -56,7 +56,7 @@ app/
 ├── Repositories/           # DB queries (interface + Implement per domain)
 ├── Models/                 # Eloquent models, all extend BaseModel
 ├── Http/Resources/         # BaseResponse wraps all API responses
-├── Http/Middleware/        # Route guards: token.access, family, wallet, wallet-admin, family-admin, session, transaction
+├── Http/Middleware/        # Route guards: token.access, web.origin, family, wallet, wallet-admin, family-admin, session, transaction
 ├── Helpers/                # EncryptionHelper, TokenHelper (static utility classes)
 ├── Enums/                  # RoleWallet, RoleFamily, FamilyMemberStatus, UserStatus, WalletStatus, WalletType, OtpType, RedisKey
 ├── Exceptions/              # AuthException, EncryptionException, FamilyException, GeneralException, PinException, SecurityException, SessionException, UserException
@@ -76,11 +76,21 @@ JWT via `php-open-source-saver/jwt-auth` (HS256). Login/register return an acces
 
 - **Token type (`typ` claim)** — both tokens are signed with the same secret and told apart only by `typ`: `access` (default, from `User::getJWTCustomClaims()`) or `refresh` (`TokenHelper::generateRefreshToken()`). Tokens without `typ` are rejected.
 - **Protected routes** — always use `['auth:api', 'token.access']` together. `auth:api` alone accepts a refresh token; `JwtHardeningTest` fails if a route lacks `token.access`.
-- **Token source** — `Authorization: Bearer` only (parser chain set in `AppServiceProvider`). Query string, body, route params and cookies are ignored. `logout`/`refresh-token` take `refresh_token` from the request body.
+- **Token source** — `Authorization: Bearer` only (parser chain set in `AppServiceProvider`). Query string, body, route params and cookies are ignored. `logout`/`refresh-token` take `refresh_token` from the request body (mobile) or from the refresh cookie (web, see below). **Never add the `Cookies` parser to the chain.**
 - **Refresh** — `POST /api/auth/refresh-token` is deliberately outside `auth:api` (throttled), the Bearer token is optional. Tokens rotate on every use; a correctly signed refresh token with no session revokes **all** sessions of that user. Because the guard is bypassed, `UserSessionService::rotateSession()` checks suspended/banned status itself.
 - **Logout** — requires an access token; the refresh token's `sub` must match it (403 otherwise).
 - **At rest** — `user_seasons.refresh_token_hash` holds SHA-256 of the refresh token. Pass plaintext to the repository (it hashes); never store or log it.
 - `JWTAuth::claims()` is sticky on the instance: reset it (`JWTAuth::claims([])`) after issuing a token with inline claims.
+
+#### Web mode (refresh token in an HttpOnly cookie)
+Client contract: `docs/web-auth.md`. The SPA is same-origin with `/api`; mobile behaviour is the default and must not change.
+
+- **Selection** — `X-Client-Type: web` on register, login, refresh-token and logout. It only picks the transport; never use it for authorization.
+- **No mixing** — web: `refresh_token` never appears in a response body, is read from the cookie only, and a `refresh_token` in the body is a 400. Without the header the cookie is ignored. Never fall back from one source to the other.
+- **Cookie** — read, set and expired only through `App\Helpers\WebAuthCookie`: `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, `Secure` and name from `config/auth_web.php` (validated at boot; `__Host-` requires Secure). Attach it to the response (`withCookie`), not `Cookie::queue`. **Never add `EncryptCookies` to the `api` group**: the cookie is not encrypted and would silently read as null.
+- **CSRF** — every route that reads the cookie needs the `web.origin` middleware (allowlisted `Origin`, else 403 with session and cookie untouched), on top of `SameSite=Strict` and the custom header. Do not enable CORS `supports_credentials`: Laravel's default CORS config allows any origin *without* credentials, and the header layer depends on that.
+- **Responses** — `SecureAuthResponses` (prepended to the `api` group) sets `Cache-Control: no-store` on all of `/api/auth/*` and clears the cookie when a web refresh gets 401/403.
+- Cookie headers hold plaintext refresh tokens: never log them (masked in `config/debugbar.php`).
 
 ### Encryption System
 `EncryptionHelper` is central to security. Key patterns:
@@ -116,3 +126,6 @@ Tests use a real database (not SQLite in-memory — the `<!-- <env name="DB_DATA
 | `MAIN_SYSTEM_KEY` | Server key for the one deliberate ZK exception: email (AES-256-GCM) |
 | `MAIN_BLIND_INDEX_KEY` | HMAC key for the email blind index (lookup without decrypting) |
 | `JWT_SECRET` | JWT signing secret |
+| `AUTH_WEB_COOKIE_NAME` | Web refresh cookie name (default `__Host-uangku_rt`) |
+| `AUTH_WEB_COOKIE_SECURE` | `Secure` flag of that cookie (default `true`) |
+| `AUTH_WEB_ALLOWED_ORIGINS` | CSV of web client origins allowed to refresh/logout (default empty = none) |
