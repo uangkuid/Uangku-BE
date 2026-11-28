@@ -9,6 +9,12 @@ use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
+/**
+ * Guards `wallet/{id}` routes. Only the path decides which wallet is checked,
+ * because that is the one the controller works on: never read the query string
+ * or the body here. Routes that name the wallet in the input use
+ * TransactionMiddleware.
+ */
 class WalletMiddleware
 {
     protected WalletService $walletService;
@@ -30,32 +36,16 @@ class WalletMiddleware
     {
         $user = $this->userService->getUserByToken($request->bearerToken());
 
-        $id = $request->wallet;
-
-        if ($id != null && $id != '') {
-            $isExist = $this->walletService->isHasAccess(walletId: $id, userId: $user->id);
-
-            if (! $isExist) {
-                return response()->json(new BaseResponse(403, 'You not authorized to do this action!'), 403);
-            }
-
-            // Jika ada, lanjutkan ke request berikutnya
-            return $next($request);
-        }
-
         $id = $request->route('id');
 
-        if ($id != null && $id != '') {
-            $isExist = $this->walletService->isHasAccess(walletId: $id, userId: $user->id);
-
-            if (! $isExist) {
-                return response()->json(new BaseResponse(403, 'You not authorized to do this action!'), 403);
-            }
-
-            // Jika ada, lanjutkan ke request berikutnya
-            return $next($request);
+        if ($id == null || $id == '') {
+            return response()->json(new BaseResponse(400, 'Wallet ID is required!'), 400);
         }
 
-        return response()->json(new BaseResponse(400, 'Wallet ID is required!'), 400);
+        if (! $this->walletService->isHasAccess(walletId: $id, userId: $user->id)) {
+            return response()->json(new BaseResponse(403, 'You not authorized to do this action!'), 403);
+        }
+
+        return $next($request);
     }
 }

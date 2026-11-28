@@ -34,7 +34,8 @@ Akses wallet berlaku bila `is_active`, dan untuk wallet family pemiliknya juga a
 (`WalletAccess::usable()`). Baris akses yang masih aktif milik anggota yang sudah tidak `Active` diabaikan. Ini
 berlaku untuk:
 
-- middleware `wallet` dan `wallet-admin` (403);
+- middleware `wallet`, `wallet-admin`, dan `transaction` (403; yang terakhir menjaga `POST /transaction` serta
+  `PUT`/`DELETE /transaction/{id}`);
 - daftar `GET /wallet`, `GET /wallet/{id}/member`, dan `GET /transaction`.
 
 Akses yang dipulihkan lewat `POST /wallet/{id}/member` memakai role yang berlaku sekarang, bukan role lama.

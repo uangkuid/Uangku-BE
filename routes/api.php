@@ -165,7 +165,7 @@ Route::controller(WalletController::class)->middleware(['auth:api', 'token.acces
 Route::controller(TransactionController::class)->middleware(['auth:api', 'token.access'])->group(function () {
     Route::get('transaction', 'index');
 
-    Route::middleware('wallet')->group(function () {
+    Route::middleware('transaction')->group(function () {
         Route::post('transaction', 'store');
         Route::put('transaction/{id}', 'update');
         Route::delete('transaction/{id}', 'destroy');
