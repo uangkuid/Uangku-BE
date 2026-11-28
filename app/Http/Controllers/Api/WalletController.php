@@ -100,7 +100,7 @@ class WalletController extends Controller
 
         // if validation fails
         if ($validator->fails()) {
-            return response()->json(new BaseResponse(400, 'Failed to create families', $validator->errors()), 400);
+            return response()->json(new BaseResponse(400, 'Failed to create wallet', $validator->errors()), 400);
         }
 
         try {
@@ -119,13 +119,13 @@ class WalletController extends Controller
 
             return response()->json(new BaseResponse(
                 201,
-                'Family created successfully.',
+                'Wallet created successfully.',
                 [
                     'id' => $wallet['wallet']->id,
                     'name' => $request->name,
                     'amount' => $request->amount,
                 ]
-            ));
+            ), 201);
         } catch (FamilyException|GeneralException|UserException $e) {
             DB::rollBack();
 
