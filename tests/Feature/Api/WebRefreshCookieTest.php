@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\UserKey;
 use App\Models\UserSeasons;
 use App\Repositories\Redis\RedisRepository;
+use App\Services\Auth\AuthService;
 use App\Services\UserSession\UserSessionService;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -476,6 +477,64 @@ class WebRefreshCookieTest extends TestCase
     }
 
     // ---------------------------------------------------------------------
+    // Password change and reset: every session is revoked
+    // ---------------------------------------------------------------------
+
+    public function test_password_change_clears_the_refresh_cookie(): void
+    {
+        $user = User::factory()->create();
+        $refresh = $this->issueSession($user);
+        $this->mockCredentialChange($user);
+
+        // No X-Client-Type on purpose: the cookie alone decides.
+        $response = $this->send('POST', '/api/auth/change-password', $this->changePasswordBody(), JWTAuth::fromUser($user), cookie: $refresh);
+
+        $response->assertStatus(200);
+        $this->assertRefreshCookieCleared($response);
+        $this->assertSessions($user, []);
+    }
+
+    public function test_password_reset_clears_the_refresh_cookie(): void
+    {
+        $user = User::factory()->create();
+        $refresh = $this->issueSession($user);
+        $this->mockCredentialChange($user);
+
+        $response = $this->send('POST', '/api/auth/reset-password', $this->resetPasswordBody(), headers: $this->webHeaders(self::ORIGIN), cookie: $refresh);
+
+        $response->assertStatus(200);
+        $this->assertRefreshCookieCleared($response);
+        $this->assertSessions($user, []);
+    }
+
+    public function test_password_change_and_reset_without_a_cookie_set_no_cookie(): void
+    {
+        $user = User::factory()->create();
+        $this->mockCredentialChange($user);
+
+        $this->assertNoCookies(
+            $this->send('POST', '/api/auth/change-password', $this->changePasswordBody(), JWTAuth::fromUser($user))->assertStatus(200)
+        );
+        $this->assertNoCookies(
+            $this->send('POST', '/api/auth/reset-password', $this->resetPasswordBody())->assertStatus(200)
+        );
+    }
+
+    public function test_failed_password_change_and_reset_keep_the_refresh_cookie(): void
+    {
+        $user = User::factory()->create();
+        $refresh = $this->issueSession($user);
+
+        $this->assertNoCookies(
+            $this->send('POST', '/api/auth/change-password', [], JWTAuth::fromUser($user), cookie: $refresh)->assertStatus(400)
+        );
+        $this->assertNoCookies(
+            $this->send('POST', '/api/auth/reset-password', [], cookie: $refresh)->assertStatus(400)
+        );
+        $this->assertSessions($user, [$refresh]);
+    }
+
+    // ---------------------------------------------------------------------
     // Caching
     // ---------------------------------------------------------------------
 
@@ -543,6 +602,49 @@ class WebRefreshCookieTest extends TestCase
             'public_key' => 'public-key',
             'wrapped_private_key' => 'wrapped-private-key',
         ], headers: $headers);
+    }
+
+    /**
+     * Skip the OTP and key checks: these tests are about the cookie. Session
+     * revocation still runs for real.
+     */
+    private function mockCredentialChange(User $user): void
+    {
+        $this->mock(AuthService::class, function ($mock) use ($user) {
+            $mock->shouldReceive('changeCredentials')->andReturn($user);
+            $mock->shouldReceive('resetCredentials')->andReturn($user);
+        });
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function changePasswordBody(): array
+    {
+        return [
+            'old_auth_key' => self::AUTH_KEY,
+            'new_salt' => 'new-salt',
+            'new_auth_key' => 'new-auth-key',
+            'new_wrapped_private_key' => 'new-wrapped-private-key',
+            'otp' => '123456',
+            'uuid' => 'test-uuid',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function resetPasswordBody(): array
+    {
+        return [
+            'email' => 'web@example.com',
+            'otp' => '123456',
+            'uuid' => 'test-uuid',
+            'new_salt' => 'new-salt',
+            'new_auth_key' => 'new-auth-key',
+            'new_public_key' => 'new-public-key',
+            'new_wrapped_private_key' => 'new-wrapped-private-key',
+        ];
     }
 
     private function issueSession(User $user): string

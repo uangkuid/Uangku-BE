@@ -222,7 +222,16 @@ token akun yang baru.
 ### 6.4 Setelah ganti atau reset password
 
 `change-password` dan `reset-password` mencabut semua sesi. Buang access token dan
-arahkan langsung ke login. **Jangan** memanggil refresh dengan cookie lama.
+arahkan langsung ke login.
+
+Jika request membawa cookie refresh, response sukses keduanya juga **menghapus
+cookie** (`Max-Age=0`), dengan atau tanpa `X-Client-Type`. Tanpa itu, refresh
+berikutnya dengan cookie lama (misalnya saat app di-reload) akan terdeteksi sebagai
+pemakaian ulang dan ikut mencabut sesi yang dibuka user sesudahnya, termasuk di HP.
+Response gagal tidak menyentuh cookie.
+
+Tab lain tetap perlu diberi tahu lewat siaran `logout` (§6.3) supaya tidak menyimpan
+access token lama di memori.
 
 ## 7. Proteksi CSRF
 

@@ -586,8 +586,8 @@ class AuthController extends Controller
         summary: 'Change password / secret key',
         description: 'Changes password and/or secret key while authenticated. The client decrypts the existing '
             .'private key locally with the old unlockKey and re-wraps it under the new unlockKey. Requires an OTP '
-            .'obtained from /otp/send/change-password. Revokes all other sessions on success. Rate limited to '
-            .'5 requests/min.',
+            .'obtained from /otp/send/change-password. Revokes all sessions on success and, if the request carries the '
+            .'web refresh cookie, clears it. Rate limited to 5 requests/min.',
         security: [['bearerAuth' => []]],
         tags: ['Auth'],
         requestBody: new OA\RequestBody(
@@ -722,7 +722,8 @@ class AuthController extends Controller
         description: 'Recovers account access after a forgotten password. Since the client cannot unwrap the old '
             .'private key, this replaces the account key material with a brand new keypair — data encrypted under '
             .'the old key becomes unreadable afterwards. Requires an OTP obtained from /otp/send/forgot-password. '
-            .'Revokes all sessions on success. Rate limited to 10 requests/min per IP address and 5 requests/min '
+            .'Revokes all sessions on success and, if the request carries the web refresh cookie, clears it. '
+            .'Rate limited to 10 requests/min per IP address and 5 requests/min '
             .'per email.',
         tags: ['Auth'],
         requestBody: new OA\RequestBody(

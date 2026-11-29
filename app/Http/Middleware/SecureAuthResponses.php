@@ -15,6 +15,9 @@ use Symfony\Component\HttpFoundation\Response;
  * - Nothing under /api/auth may be cached.
  * - A web refresh that is refused drops the refresh cookie, since it is
  *   unusable from then on.
+ * - A successful password change or reset drops it too: every session is
+ *   revoked, and refreshing with the stale cookie later would be taken for
+ *   token reuse and revoke the sessions the user has opened since.
  */
 class SecureAuthResponses
 {
@@ -28,11 +31,23 @@ class SecureAuthResponses
 
         $response->headers->set('Cache-Control', 'no-store');
 
-        if ($this->isRefusedWebRefresh($request, $response)) {
+        if ($this->isRefusedWebRefresh($request, $response) || $this->isRevokingCredentialChange($request, $response)) {
             $response->headers->setCookie(WebAuthCookie::forget());
         }
 
         return $response;
+    }
+
+    /**
+     * Keyed on the cookie being present rather than on X-Client-Type, so the
+     * client cannot forget to trigger it, while mobile clients (which never
+     * hold the cookie) get an unchanged response. The value itself is not used.
+     */
+    private function isRevokingCredentialChange(Request $request, Response $response): bool
+    {
+        return $request->is('api/auth/change-password', 'api/auth/reset-password')
+            && $response->isSuccessful()
+            && WebAuthCookie::read($request) !== null;
     }
 
     /**
