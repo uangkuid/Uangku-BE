@@ -2,6 +2,7 @@
 
 namespace App\Repositories\WalletTransaction;
 
+use App\Models\WalletAccess;
 use App\Models\WalletTransaction;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -82,13 +83,15 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
     }
 
     /**
-     * Get detailed wallet transaction by transaction ID.
+     * Get the wallet transaction of a transaction, only if it is recorded in
+     * the given wallet.
      */
-    public function getDetailWalletTransactionByTransactionId(string $transactionId): ?WalletTransaction
+    public function getDetailWalletTransactionByTransactionId(string $transactionId, string $walletId): ?WalletTransaction
     {
         return $this->model
             ->select('id', 'access', 'wallets', 'amount', 'transaction_type', 'created_at', 'updated_at')
             ->where('transaction_id', $transactionId)
+            ->where('wallets', $walletId)
             ->first();
     }
 
@@ -134,6 +137,7 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
             ->leftJoin('sub_categories', 'sub_categories.id', '=', 'transactions.sub_categories')
             ->leftJoin('transaction_types', 'transaction_types.id', '=', 'wallet_transactions.transaction_type')
             ->where('wa.users', $userId)
+            ->whereIn('wa.id', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.id'))
             ->whereBetween('transactions.created_at', [$startDate, $endDate])
             ->whereNull('transactions.deleted_at');
 

@@ -60,9 +60,11 @@ interface WalletTransactionRepository extends Repository
     ): void;
 
     /**
-     * Get detailed wallet transaction by transaction ID.
+     * Get the wallet transaction of a transaction, only if it is recorded in
+     * the given wallet.
      */
     public function getDetailWalletTransactionByTransactionId(
-        string $transactionId
+        string $transactionId,
+        string $walletId
     ): ?WalletTransaction;
 }

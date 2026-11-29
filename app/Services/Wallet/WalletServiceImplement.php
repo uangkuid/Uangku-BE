@@ -154,7 +154,7 @@ class WalletServiceImplement extends Service implements WalletService
         );
 
         if ($isHasAccessBefore) {
-            $this->access->grantAccess(walletId: $walletId, userId: $userId);
+            $this->access->grantAccess(walletId: $walletId, userId: $userId, role: $accessType);
 
             return $this->access->getDetailAccess(walletId: $walletId, userId: $userId);
         } else {
@@ -284,6 +284,12 @@ class WalletServiceImplement extends Service implements WalletService
 
         if ($isExist) {
             throw new GeneralException('User already has access to this wallet');
+        }
+
+        $familyId = $this->mainRepository->find($id)?->families;
+
+        if ($familyId != null && ! $this->familyMemberRepository->isHasAccess($userId, $familyId)) {
+            throw new GeneralException('User is not a member of this family');
         }
 
         $familyAccess = $this->familyMemberRepository->getDetailFromUser(
@@ -443,10 +449,14 @@ class WalletServiceImplement extends Service implements WalletService
     }
 
     /**
-     * Get detailed wallet transaction by transaction ID.
+     * Get the wallet transaction of a transaction, only if it is recorded in
+     * the given wallet.
      */
-    public function getDetailWalletTransactionByTransactionId(string $transactionId): ?WalletTransaction
+    public function getDetailWalletTransactionByTransactionId(string $transactionId, string $walletId): ?WalletTransaction
     {
-        return $this->walletTransactionRepository->getDetailWalletTransactionByTransactionId(transactionId: $transactionId);
+        return $this->walletTransactionRepository->getDetailWalletTransactionByTransactionId(
+            transactionId: $transactionId,
+            walletId: $walletId
+        );
     }
 }

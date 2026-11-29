@@ -441,14 +441,14 @@ flowchart LR
 | Endpoint                                | Request                                                                                                                        | Response                                                                      |
 |-----------------------------------------|--------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------|
 | `POST /auth/pre-register`               | `{ email }`                                                                                                                    | OTP terkirim                                                                  |
-| `POST /auth/register`                   | `{ name, email, otp, uuid, salt, iterations?, auth_key, public_key, wrapped_private_key, wallet_name?, wallet_amount?, start_date_month? }` | `{ id, token, refresh_token }`                                   |
+| `POST /auth/register`                   | `{ name, email, otp, uuid, salt, iterations?, auth_key, public_key, wrapped_private_key, wallet_name?, wallet_amount?, start_date_month? }` (throttle OTP publik, lihat di bawah) | `{ id, token, refresh_token }`                                   |
 | `POST /auth/salt`                       | `{ email }` (throttle 20/menit)                                                                                                | `{ salt, iterations }` (iterations milik user itu; default global untuk decoy) |
 | `POST /auth/login`                      | `{ email, auth_key }` (throttle 10/menit)                                                                                      | `{ id, name, avatar, token, refresh_token, public_key, wrapped_private_key }` |
 | `POST /auth/refresh-token`              | `{ refresh_token }`                                                                                                            | token baru                                                                    |
 | `POST /auth/pre-change-password`        | (auth)                                                                                                                         | mulai sesi OTP                                                                |
-| `POST /auth/change-password`            | `{ old_auth_key, new_salt, new_iterations?, new_auth_key, new_wrapped_private_key, otp, uuid }`                                | ok                                                                            |
+| `POST /auth/change-password`            | `{ old_auth_key, new_salt, new_iterations?, new_auth_key, new_wrapped_private_key, otp, uuid }` (throttle 5/menit)             | ok                                                                            |
 | `POST /auth/forgot-password`            | `{ email }`                                                                                                                    | mulai sesi OTP                                                                |
-| `POST /auth/reset-password`             | `{ email, otp, uuid, new_salt, new_iterations?, new_auth_key, new_public_key, new_wrapped_private_key }`                       | ok                                                                            |
+| `POST /auth/reset-password`             | `{ email, otp, uuid, new_salt, new_iterations?, new_auth_key, new_public_key, new_wrapped_private_key }` (throttle OTP publik) | ok                                                                            |
 | `POST /family`                          | `{ name, public_key, wrapped_private_key }`                                                                                    | family + key info                                                             |
 | `POST /family/join`                     | `{ invitation_id, family_id }`                                                                                                 | `{ public_key, wrapped_private_key?, key_status }`                            |
 | `GET /family/{id}/my-key`               | —                                                                                                                              | `{ public_key, wrapped_private_key?, key_status }`                            |
@@ -456,8 +456,46 @@ flowchart LR
 | `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key }`                                                                                             | ok                                                                            |
 | `POST /family/{id}/rotate-key` (admin)  | `{ public_key, member_keys: [{user_id, wrapped_private_key}] }`                                                                | ok                                                                            |
 | `POST /wallet`                          | `{ name, amount, family_id? }` (ciphertext)                                                                                    | wallet                                                                        |
+| `POST /auth/pin/init`                   | (auth)                                                                                                                         | mulai sesi OTP                                                                |
+| `POST /auth/pin`                        | `{ pin, pin_confirmation, otp, uuid }` (throttle 5/menit)                                                                      | ok                                                                            |
 | `POST /auth/pin/verify`                 | `{ pin }` (throttle 5/menit)                                                                                                   | ok                                                                            |
 | `POST /auth/pin/forgot`                 | `{ auth_key }`                                                                                                                 | mulai sesi OTP                                                                |
+| `POST /auth/pin/reset`                  | `{ pin, pin_confirmation, otp, uuid }` (throttle 5/menit)                                                                      | ok                                                                            |
+| `DELETE /auth/pin`                      | `{ pin, otp, uuid }` (throttle 5/menit)                                                                                        | ok                                                                            |
+
+**Membuat dan me-reset PIN** mewajibkan OTP email:
+
+- Buat: `POST /auth/pin/init` → `POST /otp/send/pin` (mengembalikan `uuid`) → `POST /auth/pin`.
+- Reset: `POST /auth/pin/forgot` → `POST /otp/send/forgot-pin` (mengembalikan `uuid`) → `POST /auth/pin/reset`.
+- OTP salah, `uuid` salah, OTP belum dikirim, sesi kedaluwarsa (5 menit), atau field kosong → `400`, PIN tidak berubah.
+  Sesi OTP baru dihapus setelah berhasil.
+- Percobaan dibatasi 5 request/menit per user, dengan kuota **terpisah** untuk `POST /auth/pin` dan
+  `POST /auth/pin/reset` (lebih dari itu → `429`). Semua request dihitung, termasuk yang gagal validasi.
+
+**Menonaktifkan PIN** (`DELETE /auth/pin`) mewajibkan PIN saat ini **dan** OTP email; access token saja tidak cukup.
+Urutannya: `POST /auth/pin/init` → `POST /otp/send/pin` (mengembalikan `uuid`) → `DELETE /auth/pin`.
+
+- OTP salah, `uuid` salah, PIN salah, sesi kedaluwarsa (5 menit), atau field kosong → `400`, PIN tetap aktif.
+- PIN baru diperiksa setelah OTP dan `uuid` valid. Sesi OTP baru dihapus setelah berhasil, jadi PIN yang salah ketik bisa
+  dicoba ulang dengan OTP yang sama.
+- Batas 5 request/menit dihitung per user dan **berbagi kuota** dengan `POST /auth/pin/verify` (lebih dari itu → `429`).
+
+**"Reset PIN" dari admin panel** menghapus hash PIN dan menonaktifkan PIN (`is_pin_enabled = false`). User membuat PIN
+baru lewat alur buat PIN di atas. Akun yang di-reset sebelum perilaku ini bisa tersisa berstatus aktif tanpa hash:
+`verify` dan `DELETE` membalas `400 Invalid PIN`. Pulihkan dengan menjalankan "Reset PIN" sekali lagi, atau lewat alur
+reset PIN oleh user.
+
+**OTP email pada alur auth** (register, reset password, ganti password):
+
+- `otp` wajib 6 digit dan `uuid` wajib string; keduanya dibandingkan persis. OTP salah tidak menghanguskan sesi, jadi
+  percobaan dibatasi lewat throttle (lebih dari itu → `429`).
+- Sesi yang belum pernah dikirimi OTP (`/otp/send/*` belum dipanggil) membalas `400 Invalid OTP!`. OTP salah pada
+  register tetap `409`, pada reset dan ganti password `400`.
+- Route publik (`/auth/register`, `/auth/reset-password`, `/otp/send/register`, `/otp/send/forgot-password`): 10
+  request/menit per IP **dan** 5 request/menit per email, kuota terpisah per route.
+- Route ber-login (`/auth/change-password` dan `/otp/send/{change-password,pin,forgot-pin}`): 5 request/menit per user,
+  kuota terpisah per route.
+- `email` pada `/otp/send/register` dan `/otp/send/forgot-password` wajib string.
 
 Semua field kripto dikirim sebagai string base64 (kecuali `wrapped_private_key`/ciphertext data finansial yang formatnya
 bebas ditentukan klien, lihat §4.1).

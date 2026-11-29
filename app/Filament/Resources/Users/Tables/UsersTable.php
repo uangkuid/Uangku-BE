@@ -7,6 +7,7 @@ use App\Helpers\EncryptionHelper;
 use App\Helpers\StorageHelper;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Models\UserConfig;
 use App\Models\UserKey;
 use App\Models\UserSeasons;
 use Filament\Actions\Action;
@@ -19,6 +20,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 class UsersTable
 {
@@ -195,7 +197,11 @@ class UsersTable
             ->requiresConfirmation()
             ->modalDescription(__('staffsus/users.modals.reset_pin_description'))
             ->action(function (User $record) {
-                UserKey::where('users', $record->id)->update(['hashed_pin' => null]);
+                // The flag must follow the hash, otherwise POST /auth/pin refuses a new PIN.
+                DB::transaction(function () use ($record) {
+                    UserKey::where('users', $record->id)->update(['hashed_pin' => null]);
+                    UserConfig::where('users', $record->id)->update(['is_pin_enabled' => false]);
+                });
                 AuditLog::record('user.reset_pin', $record, [], 'Reset PIN transaksi');
                 Notification::make()->title(__('staffsus/users.notifications.pin_reset'))->success()->send();
             });

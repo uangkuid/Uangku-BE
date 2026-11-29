@@ -255,6 +255,14 @@ return [
         'symfony_request' => [
             'label' => true,  // Show route on bar
             'hiddens' => [], // Hides sensitive values using array paths, example: request_request.password
+            // Debugbar writes every request to disk and does not mask these by
+            // itself. Cookies carry the web client's plaintext refresh token;
+            // the `*_authorization` server variables repeat the Bearer header
+            // that it only shortens under request_headers.
+            'masked' => [
+                'cookie', 'set-cookie', 'http_cookie', 'request_cookies', 'response_cookies',
+                'http_authorization', 'redirect_http_authorization',
+            ],
         ],
         'events' => [
             'data' => false, // Collect events data, listeners

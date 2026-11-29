@@ -41,35 +41,39 @@ Route::controller(GeneralController::class)->group(function () {
 
 Route::controller(AuthController::class)->prefix('auth')->group(function () {
     Route::post('pre-register', 'preRegister');
-    Route::post('register', 'store');
+    // Public OTP routes use named limiters (AppServiceProvider): per IP and per e-mail.
+    Route::post('register', 'store')->middleware('throttle:auth-register');
     Route::post('salt', 'salt')->middleware('throttle:20,1');
     Route::post('login', 'login')->middleware('throttle:10,1');
     // Outside auth:api on purpose: it is used once the access token has expired.
     // The prefix gives it its own rate-limit bucket.
-    Route::post('refresh-token', 'refreshToken')->middleware('throttle:20,1,refresh-token');
+    // `web.origin` guards the routes that read the web client's refresh cookie.
+    Route::post('refresh-token', 'refreshToken')
+        ->middleware(['throttle:20,1,refresh-token', 'web.origin']);
 
     Route::post('forgot-password', 'forgotPassword');
-    Route::post('reset-password', 'resetPassword');
+    Route::post('reset-password', 'resetPassword')->middleware('throttle:auth-reset-password');
 
     /**
      * Private API for authenticated users
      */
     Route::middleware(['auth:api', 'token.access'])->group(function () {
-        Route::post('logout', 'logout');
+        Route::post('logout', 'logout')->middleware('web.origin');
 
         Route::post('pre-change-password', 'preChangePassword');
-        Route::post('change-password', 'changePassword');
+        Route::post('change-password', 'changePassword')->middleware('throttle:5,1,change-password');
 
         /**
          * Pin Controller is Private API, PIN related for authentication
          */
         Route::controller(PinController::class)->group(function () {
-            Route::post('pin', 'store');
+            // The prefix gives create and reset their own rate-limit buckets.
+            Route::post('pin', 'store')->middleware('throttle:5,1,pin-create');
             Route::post('pin/init', 'init');
-            Route::delete('pin', 'destroy');
+            Route::delete('pin', 'destroy')->middleware('throttle:5,1');
             Route::post('pin/verify', 'verify')->middleware('throttle:5,1');
             Route::post('pin/forgot', 'forgot');
-            Route::post('pin/reset', 'reset');
+            Route::post('pin/reset', 'reset')->middleware('throttle:5,1,pin-reset');
         });
     });
 });
@@ -78,13 +82,14 @@ Route::controller(OtpController::class)->prefix('otp')->group(function () {
     /**
      * Public API OTP don't need authentication
      */
-    Route::post('send/register', 'sendRegister');
-    Route::post('send/forgot-password', 'sendForgotPassword');
+    Route::post('send/register', 'sendRegister')->middleware('throttle:otp-send-register');
+    Route::post('send/forgot-password', 'sendForgotPassword')->middleware('throttle:otp-send-forgot-password');
 
     Route::middleware(['auth:api', 'token.access'])->group(function () {
-        Route::post('send/change-password', 'sendChangePassword');
-        Route::post('send/pin', 'sendPin');
-        Route::post('send/forgot-pin', 'sendForgotPin');
+        // The prefix gives every OTP e-mail route its own rate-limit bucket.
+        Route::post('send/change-password', 'sendChangePassword')->middleware('throttle:5,1,otp-change-password');
+        Route::post('send/pin', 'sendPin')->middleware('throttle:5,1,otp-pin');
+        Route::post('send/forgot-pin', 'sendForgotPin')->middleware('throttle:5,1,otp-forgot-pin');
     });
 });
 
@@ -160,7 +165,7 @@ Route::controller(WalletController::class)->middleware(['auth:api', 'token.acces
 Route::controller(TransactionController::class)->middleware(['auth:api', 'token.access'])->group(function () {
     Route::get('transaction', 'index');
 
-    Route::middleware('wallet')->group(function () {
+    Route::middleware('transaction')->group(function () {
         Route::post('transaction', 'store');
         Route::put('transaction/{id}', 'update');
         Route::delete('transaction/{id}', 'destroy');

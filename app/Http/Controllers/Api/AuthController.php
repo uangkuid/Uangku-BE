@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\RoleWallet;
 use App\Exceptions\AuthException;
+use App\Exceptions\OtpNotIssuedException;
 use App\Exceptions\SecurityException;
 use App\Exceptions\SessionException;
 use App\Exceptions\SessionOwnershipException;
 use App\Helpers\EncryptionHelper;
+use App\Helpers\WebAuthCookie;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
 use App\Services\Auth\AuthService;
@@ -23,6 +25,7 @@ use Illuminate\Support\Facades\Validator;
 use OpenApi\Attributes as OA;
 use PHPOpenSourceSaver\JWTAuth\Exceptions\JWTException;
 use PHPOpenSourceSaver\JWTAuth\Exceptions\TokenExpiredException;
+use SensitiveParameter;
 
 class AuthController extends Controller
 {
@@ -59,8 +62,11 @@ class AuthController extends Controller
         summary: 'Register a new account',
         description: 'Zero-knowledge registration: the client has already generated the secret key, derived the '
             .'2SKD unlockKey/authKey, generated the RSA keypair, and wrapped the private key. Requires an OTP '
-            .'obtained from /otp/send/register. Optionally creates a first wallet.',
+            .'obtained from /otp/send/register. Optionally creates a first wallet. With X-Client-Type: web the '
+            .'refresh token is sent only as an HttpOnly cookie, not in the body. Rate limited to 10 requests/min '
+            .'per IP address and 5 requests/min per email.',
         tags: ['Auth'],
+        parameters: [new OA\Parameter(ref: '#/components/parameters/ClientType')],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
@@ -85,10 +91,12 @@ class AuthController extends Controller
             new OA\Response(
                 response: 201,
                 description: 'Account created successfully',
-                content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieSet')],
+                content: new OA\JsonContent(ref: '#/components/schemas/TokenResponse')
             ),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'Account already exists / registration failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / no OTP sent for this session yet', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Wrong OTP or uuid / session expired / account already exists / registration failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
         ]
     )]
     public function store(Request $request): JsonResponse
@@ -96,8 +104,8 @@ class AuthController extends Controller
         $validator = Validator::make($request->all(), [
             'name' => 'required',
             'email' => 'required|email',
-            'otp' => 'required|min:6|max:6',
-            'uuid' => 'required',
+            'otp' => 'required|numeric|digits:6',
+            'uuid' => 'required|string',
             'salt' => 'required|string',
             'iterations' => 'nullable|integer|min:100000',
             'auth_key' => 'required|string',
@@ -156,11 +164,16 @@ class AuthController extends Controller
 
             DB::commit();
 
-            return response()->json(new BaseResponse(201, 'Account created successfully', [
+            return $this->tokenResponse($request, 201, 'Account created successfully', [
                 'id' => $user->id,
                 'token' => $registerResult['token'],
                 'refresh_token' => $registerResult['refresh_token'],
-            ]), 201);
+            ]);
+        } catch (OtpNotIssuedException $e) {
+            DB::rollBack();
+            Log::error('Failed create account '.$e->getMessage());
+
+            return response()->json(new BaseResponse(400, $e->getMessage(), null), 400);
         } catch (AuthException $e) {
             DB::rollBack();
             Log::error('Failed create account '.$e->getMessage());
@@ -183,8 +196,10 @@ class AuthController extends Controller
         path: '/auth/login',
         summary: 'Login',
         description: 'Challenge-based login: the client derives auth_key locally from email + salt (fetched via '
-            .'/auth/salt) + password + secret key. Rate limited to 10 requests/min.',
+            .'/auth/salt) + password + secret key. Rate limited to 10 requests/min. With X-Client-Type: web the '
+            .'refresh token is sent only as an HttpOnly cookie, not in the body.',
         tags: ['Auth'],
+        parameters: [new OA\Parameter(ref: '#/components/parameters/ClientType')],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
@@ -196,7 +211,12 @@ class AuthController extends Controller
             )
         ),
         responses: [
-            new OA\Response(response: 200, description: 'Login successful', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(
+                response: 200,
+                description: 'Login successful',
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieSet')],
+                content: new OA\JsonContent(ref: '#/components/schemas/TokenResponse')
+            ),
             new OA\Response(response: 400, description: 'Validation failed / invalid credentials', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
@@ -225,19 +245,15 @@ class AuthController extends Controller
                 'refresh_token' => $loginResult['refresh_token'],
             ]);
 
-            return response()->json(new BaseResponse(
-                200,
-                'Login successful',
-                [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'avatar' => $loginResult['avatar'],
-                    'token' => $loginResult['token'],
-                    'refresh_token' => $loginResult['refresh_token'],
-                    'public_key' => $userKey->public_key,
-                    'wrapped_private_key' => $userKey->private_key,
-                ]
-            ), 200);
+            return $this->tokenResponse($request, 200, 'Login successful', [
+                'id' => $user->id,
+                'name' => $user->name,
+                'avatar' => $loginResult['avatar'],
+                'token' => $loginResult['token'],
+                'refresh_token' => $loginResult['refresh_token'],
+                'public_key' => $userKey->public_key,
+                'wrapped_private_key' => $userKey->private_key,
+            ]);
         } catch (AuthException $e) {
             Log::error('Failed to login '.$e->getMessage());
 
@@ -298,54 +314,65 @@ class AuthController extends Controller
         summary: 'Logout',
         description: 'Revokes the given refresh token and blacklists it together with the current access token. '
             .'Requires an access token (typ=access) in the Authorization header; a refresh token is rejected there. '
-            .'The refresh token must belong to the same user, otherwise nothing is revoked.',
+            .'The refresh token must belong to the same user, otherwise nothing is revoked. Mobile clients send it '
+            .'in the body. With X-Client-Type: web it is read from the cookie only, the Origin header must be '
+            .'allowlisted, and a successful response clears the cookie.',
         security: [['bearerAuth' => []]],
         tags: ['Auth'],
+        parameters: [
+            new OA\Parameter(ref: '#/components/parameters/ClientType'),
+            new OA\Parameter(ref: '#/components/parameters/WebOrigin'),
+            new OA\Parameter(ref: '#/components/parameters/RefreshCookie'),
+        ],
         requestBody: new OA\RequestBody(
-            required: true,
+            required: false,
             content: new OA\JsonContent(
-                required: ['refresh_token'],
-                properties: [new OA\Property(property: 'refresh_token', type: 'string', description: 'Read from the request body only')]
+                properties: [new OA\Property(property: 'refresh_token', type: 'string', description: 'Mobile: required, read from the request body only. Web: must not be sent.')]
             )
         ),
         responses: [
-            new OA\Response(response: 200, description: 'Logout successful', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 401, description: 'Missing/invalid access token, or invalid, expired or revoked refresh token', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 403, description: 'Refresh token belongs to another user, or account suspended/banned', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(
+                response: 200,
+                description: 'Logout successful',
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieCleared')],
+                content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')
+            ),
+            new OA\Response(response: 400, description: 'Validation failed (mobile: refresh_token missing; web: refresh_token sent in the body)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 401, description: 'Missing/invalid access token, or missing (web cookie), invalid, expired or revoked refresh token', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Refresh token belongs to another user, account suspended/banned, or (web) origin not allowed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Logout failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function logout(Request $request): JsonResponse
     {
-        // set validation
-        $validator = Validator::make($request->post(), [
-            'refresh_token' => 'required|string',
-        ]);
+        $refreshToken = $this->resolveRefreshToken($request, 'Failed to logout');
 
-        // if validation fails
-        if ($validator->fails()) {
-            return response()->json(new BaseResponse(400, 'Failed to logout', $validator->errors()), 400);
+        if ($refreshToken instanceof JsonResponse) {
+            return $refreshToken;
         }
 
         try {
 
             // Checks ownership first: nothing is revoked for someone else's token.
-            $this->userSessionService->revokeSession($request->user(), $request->post('refresh_token'));
+            $this->userSessionService->revokeSession($request->user(), $refreshToken);
 
             $logout = $this->authService->logout(
                 token: $request->bearerToken(),
-                refreshToken: $request->post('refresh_token')
+                refreshToken: $refreshToken
             );
 
             if ($logout) {
-                return response()->json(
+                $response = response()->json(
                     new BaseResponse(
                         200,
                         'Logout has been successfully',
                         null
                     )
                 );
+
+                return WebAuthCookie::isWebClient($request)
+                    ? $response->withCookie(WebAuthCookie::forget())
+                    : $response;
             } else {
                 return response()->json(
                     new BaseResponse(
@@ -386,42 +413,56 @@ class AuthController extends Controller
             .'old session and blacklisting the old refresh token. No access token is required; if a valid access '
             .'token of the same user is sent in the Authorization header it is blacklisted too. Each refresh token '
             .'works exactly once: presenting an already used one revokes ALL sessions of the user, so clients must '
-            .'not run refreshes in parallel and must always store the newest token. Rate limited to 20 requests/min.',
+            .'not run refreshes in parallel and must always store the newest token. Rate limited to 20 requests/min. '
+            .'Mobile clients send the token in the body and get both tokens back. With X-Client-Type: web it is read '
+            .'from the cookie only, the Origin header must be allowlisted, the new refresh token is set as a cookie, '
+            .'and a 401 or an account 403 clears the cookie.',
         tags: ['Auth'],
+        parameters: [
+            new OA\Parameter(ref: '#/components/parameters/ClientType'),
+            new OA\Parameter(ref: '#/components/parameters/WebOrigin'),
+            new OA\Parameter(ref: '#/components/parameters/RefreshCookie'),
+        ],
         requestBody: new OA\RequestBody(
-            required: true,
+            required: false,
             content: new OA\JsonContent(
-                required: ['refresh_token'],
-                properties: [new OA\Property(property: 'refresh_token', type: 'string', description: 'Read from the request body only')]
+                properties: [new OA\Property(property: 'refresh_token', type: 'string', description: 'Mobile: required, read from the request body only. Web: must not be sent.')]
             )
         ),
         responses: [
-            new OA\Response(response: 200, description: 'Refresh token successful', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 401, description: 'Refresh token expired, invalid, revoked or reused', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 403, description: 'Account suspended/banned', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(
+                response: 200,
+                description: 'Refresh token successful',
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieSet')],
+                content: new OA\JsonContent(ref: '#/components/schemas/TokenResponse')
+            ),
+            new OA\Response(response: 400, description: 'Validation failed (mobile: refresh_token missing; web: refresh_token sent in the body)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(
+                response: 401,
+                description: 'Refresh token missing (web cookie), expired, invalid, revoked or reused',
+                headers: [new OA\Header(header: 'Set-Cookie', ref: '#/components/headers/RefreshCookieCleared')],
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')
+            ),
+            new OA\Response(response: 403, description: 'Account suspended/banned (web: cookie cleared), or (web) origin not allowed (cookie untouched)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 429, description: 'Too many requests'),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function refreshToken(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->post(), [
-            'refresh_token' => 'required|string',
-        ]);
+        $refreshToken = $this->resolveRefreshToken($request, 'Failed to refresh token');
 
-        // if validation fails
-        if ($validator->fails()) {
-            return response()->json(new BaseResponse(400, 'Failed to refresh token', $validator->errors()), 400);
+        if ($refreshToken instanceof JsonResponse) {
+            return $refreshToken;
         }
 
         try {
             $tokens = $this->userSessionService->rotateSession(
-                refreshToken: $request->post('refresh_token'),
+                refreshToken: $refreshToken,
                 accessToken: $request->bearerToken()
             );
 
-            return response()->json(new BaseResponse(200, 'Refresh token successful', $tokens), 200);
+            return $this->tokenResponse($request, 200, 'Refresh token successful', $tokens);
         } catch (TokenExpiredException $e) {
             Log::error('Failed to refresh token '.$e->getMessage());
 
@@ -545,7 +586,8 @@ class AuthController extends Controller
         summary: 'Change password / secret key',
         description: 'Changes password and/or secret key while authenticated. The client decrypts the existing '
             .'private key locally with the old unlockKey and re-wraps it under the new unlockKey. Requires an OTP '
-            .'obtained from /otp/send/change-password. Revokes all other sessions on success.',
+            .'obtained from /otp/send/change-password. Revokes all sessions on success and, if the request carries the '
+            .'web refresh cookie, clears it. Rate limited to 5 requests/min.',
         security: [['bearerAuth' => []]],
         tags: ['Auth'],
         requestBody: new OA\RequestBody(
@@ -565,8 +607,9 @@ class AuthController extends Controller
         ),
         responses: [
             new OA\Response(response: 200, description: 'Change password success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / wrong current credentials / session expired / invalid or not yet sent OTP', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 409, description: 'Failed to change credentials', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
         ]
     )]
     public function changePassword(Request $request): JsonResponse
@@ -577,8 +620,8 @@ class AuthController extends Controller
             'new_iterations' => 'nullable|integer|min:100000',
             'new_auth_key' => 'required|string',
             'new_wrapped_private_key' => 'required|string',
-            'otp' => 'required|min:6|max:6',
-            'uuid' => 'required',
+            'otp' => 'required|numeric|digits:6',
+            'uuid' => 'required|string',
         ]);
 
         if ($validator->fails()) {
@@ -679,7 +722,9 @@ class AuthController extends Controller
         description: 'Recovers account access after a forgotten password. Since the client cannot unwrap the old '
             .'private key, this replaces the account key material with a brand new keypair — data encrypted under '
             .'the old key becomes unreadable afterwards. Requires an OTP obtained from /otp/send/forgot-password. '
-            .'Revokes all sessions on success.',
+            .'Revokes all sessions on success and, if the request carries the web refresh cookie, clears it. '
+            .'Rate limited to 10 requests/min per IP address and 5 requests/min '
+            .'per email.',
         tags: ['Auth'],
         requestBody: new OA\RequestBody(
             required: true,
@@ -699,7 +744,8 @@ class AuthController extends Controller
         ),
         responses: [
             new OA\Response(response: 200, description: 'Reset password success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / session expired / invalid or not yet sent OTP', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -707,8 +753,8 @@ class AuthController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'email' => 'required|email',
-            'otp' => 'required|min:6|max:6',
-            'uuid' => 'required',
+            'otp' => 'required|numeric|digits:6',
+            'uuid' => 'required|string',
             'new_salt' => 'required|string',
             'new_iterations' => 'nullable|integer|min:100000',
             'new_auth_key' => 'required|string',
@@ -750,5 +796,60 @@ class AuthController extends Controller
 
             return response()->json(new BaseResponse(500, 'Failed to reset password '.$e->getMessage(), null), 500);
         }
+    }
+
+    /**
+     * The refresh token to act on: from the cookie for web clients, from the
+     * request body for everyone else. There is never a fallback between the
+     * two, so a cookie alone cannot be turned into a token in a response body.
+     *
+     * @return string|JsonResponse the token, or the response to return instead
+     */
+    private function resolveRefreshToken(Request $request, string $failureMessage): string|JsonResponse
+    {
+        if (! WebAuthCookie::isWebClient($request)) {
+            $validator = Validator::make($request->post(), [
+                'refresh_token' => 'required|string',
+            ]);
+
+            if ($validator->fails()) {
+                return response()->json(new BaseResponse(400, $failureMessage, $validator->errors()), 400);
+            }
+
+            return $request->post('refresh_token');
+        }
+
+        if (array_key_exists('refresh_token', $request->post())) {
+            return response()->json(new BaseResponse(400, $failureMessage, [
+                'refresh_token' => ['Web clients must not send refresh_token in the body; it is read from the cookie.'],
+            ]), 400);
+        }
+
+        // 401 rather than 400: for a web client this simply means "not logged in".
+        return WebAuthCookie::read($request)
+            ?? response()->json(new BaseResponse(401, 'Invalid refresh token', null), 401);
+    }
+
+    /**
+     * Respond with a freshly issued token pair. Web clients get the refresh
+     * token as an HttpOnly cookie and never in the body.
+     *
+     * @param  array<string, mixed>  $data  must contain `refresh_token`
+     */
+    private function tokenResponse(
+        Request $request,
+        int $status,
+        string $message,
+        #[SensitiveParameter] array $data
+    ): JsonResponse {
+        if (! WebAuthCookie::isWebClient($request)) {
+            return response()->json(new BaseResponse($status, $message, $data), $status);
+        }
+
+        $cookie = WebAuthCookie::make($data['refresh_token']);
+        unset($data['refresh_token']);
+
+        return response()->json(new BaseResponse($status, $message, $data), $status)
+            ->withCookie($cookie);
     }
 }

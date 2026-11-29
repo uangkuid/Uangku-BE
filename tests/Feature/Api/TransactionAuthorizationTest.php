@@ -1,0 +1,368 @@
+<?php
+
+namespace Tests\Feature\Api;
+
+use App\Enums\RoleWallet;
+use App\Models\Category;
+use App\Models\Transaction;
+use App\Models\TransactionType;
+use App\Models\User;
+use App\Models\Wallet;
+use App\Models\WalletAccess;
+use App\Models\WalletSnapshot;
+use App\Models\WalletTransaction;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\BuildsFamilies;
+use Tests\TestCase;
+
+/**
+ * The `wallet` middleware authorizes the wallet named in the request body, so
+ * every transaction endpoint has to make sure that what it touches belongs to
+ * that same wallet.
+ */
+class TransactionAuthorizationTest extends TestCase
+{
+    use BuildsFamilies, RefreshDatabase;
+
+    private Category $category;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->setUpFamily();
+
+        $type = TransactionType::create(['name' => 'Expense']);
+        $this->category = Category::create(['name' => 'Food', 'transaction_types' => $type->id]);
+    }
+
+    public function test_cannot_update_a_transaction_of_another_wallet(): void
+    {
+        [$victimWallet, $victimAccess] = $this->createPersonalWallet($this->owner);
+        $victim = $this->recordTransaction($this->owner, $victimWallet, $victimAccess);
+
+        $attacker = $this->createUser();
+        [$ownWallet, $ownAccess] = $this->createPersonalWallet($attacker);
+        $own = $this->recordTransaction($attacker, $ownWallet, $ownAccess);
+
+        $this->asUser($attacker)
+            ->putJson("/api/transaction/{$victim['transaction']->id}", $this->updatePayload($ownWallet, $own['snapshot']))
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Wallet transaction not found');
+
+        $this->assertUntouched($victim);
+    }
+
+    public function test_cannot_delete_a_transaction_of_another_wallet(): void
+    {
+        [$victimWallet, $victimAccess] = $this->createPersonalWallet($this->owner);
+        $victim = $this->recordTransaction($this->owner, $victimWallet, $victimAccess);
+
+        $attacker = $this->createUser();
+        [$ownWallet, $ownAccess] = $this->createPersonalWallet($attacker);
+        $own = $this->recordTransaction($attacker, $ownWallet, $ownAccess);
+
+        $this->asUser($attacker)
+            ->deleteJson("/api/transaction/{$victim['transaction']->id}", $this->deletePayload($ownWallet, $own['snapshot']))
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Transaction not found');
+
+        $this->assertUntouched($victim);
+    }
+
+    /**
+     * Access to both wallets is not enough: the named wallet is the one whose
+     * balance snapshot changes.
+     */
+    public function test_cannot_change_a_transaction_through_another_wallet_of_your_own(): void
+    {
+        [$first, $firstAccess] = $this->createPersonalWallet($this->owner);
+        [$second, $secondAccess] = $this->createPersonalWallet($this->owner);
+        $target = $this->recordTransaction($this->owner, $first, $firstAccess);
+        $other = $this->recordTransaction($this->owner, $second, $secondAccess);
+        $url = "/api/transaction/{$target['transaction']->id}";
+
+        $this->asUser($this->owner)
+            ->putJson($url, $this->updatePayload($second, $other['snapshot']))
+            ->assertStatus(400);
+
+        $this->asUser($this->owner)
+            ->deleteJson($url, $this->deletePayload($second, $other['snapshot']))
+            ->assertStatus(400);
+
+        $this->assertUntouched($target);
+    }
+
+    #[DataProvider('departures')]
+    public function test_former_family_member_cannot_change_family_transactions(string $departure): void
+    {
+        $familyWallet = $this->createWallet($this->owner, $this->family);
+        $familyAccess = $this->giveWalletAccess($this->member, $familyWallet);
+        $target = $this->recordTransaction($this->member, $familyWallet, $familyAccess);
+
+        [$ownWallet, $ownAccess] = $this->createPersonalWallet($this->member);
+        $own = $this->recordTransaction($this->member, $ownWallet, $ownAccess);
+
+        $this->depart($this->member, $departure);
+
+        $url = "/api/transaction/{$target['transaction']->id}";
+
+        $this->asUser($this->member)
+            ->putJson($url, $this->updatePayload($ownWallet, $own['snapshot']))
+            ->assertStatus(400);
+
+        $this->asUser($this->member)
+            ->deleteJson($url, $this->deletePayload($ownWallet, $own['snapshot']))
+            ->assertStatus(400);
+
+        $this->asUser($this->member)
+            ->putJson($url, $this->updatePayload($familyWallet, $target['snapshot']))
+            ->assertStatus(403);
+
+        $this->asUser($this->member)
+            ->deleteJson($url, $this->deletePayload($familyWallet, $target['snapshot']))
+            ->assertStatus(403);
+
+        $this->assertUntouched($target);
+    }
+
+    /**
+     * A foreign transaction answers like one that does not exist.
+     */
+    public function test_unknown_transaction_is_not_found(): void
+    {
+        [$wallet, $access] = $this->createPersonalWallet($this->owner);
+        $own = $this->recordTransaction($this->owner, $wallet, $access);
+        $url = '/api/transaction/'.Str::uuid();
+
+        $this->asUser($this->owner)
+            ->putJson($url, $this->updatePayload($wallet, $own['snapshot']))
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Wallet transaction not found');
+
+        $this->asUser($this->owner)
+            ->deleteJson($url, $this->deletePayload($wallet, $own['snapshot']))
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Transaction not found');
+    }
+
+    public function test_wallet_member_can_update_a_transaction_of_that_wallet(): void
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+        $access = $this->giveWalletAccess($this->member, $wallet);
+        $target = $this->recordTransaction($this->member, $wallet, $access);
+
+        $this->asUser($this->member)
+            ->putJson("/api/transaction/{$target['transaction']->id}", $this->updatePayload($wallet, $target['snapshot']))
+            ->assertOk();
+
+        $this->assertDatabaseHas('transactions', ['id' => $target['transaction']->id, 'amount' => 'new-amount']);
+        $this->assertDatabaseHas('wallet_transactions', [
+            'id' => $target['walletTransaction']->id,
+            'amount' => 'new-amount',
+        ]);
+        $this->assertDatabaseCount('wallet_snapshots', 2);
+    }
+
+    public function test_wallet_member_can_delete_a_transaction_of_that_wallet(): void
+    {
+        [$wallet, $access] = $this->createPersonalWallet($this->owner);
+        $target = $this->recordTransaction($this->owner, $wallet, $access);
+
+        $this->asUser($this->owner)
+            ->deleteJson("/api/transaction/{$target['transaction']->id}", $this->deletePayload($wallet, $target['snapshot']))
+            ->assertOk();
+
+        $this->assertSoftDeleted('transactions', ['id' => $target['transaction']->id]);
+        $this->assertSoftDeleted('wallet_transactions', ['id' => $target['walletTransaction']->id]);
+        $this->assertDatabaseCount('wallet_snapshots', 2);
+    }
+
+    public function test_cannot_create_a_transaction_with_a_family_for_a_personal_wallet(): void
+    {
+        [$wallet] = $this->createPersonalWallet($this->member);
+
+        $this->asUser($this->member)
+            ->postJson('/api/transaction', $this->storePayload($wallet, ['family_id' => $this->family->id]))
+            ->assertStatus(400)
+            ->assertJsonPath('status', 400)
+            ->assertJsonPath('message', 'Family does not match this wallet');
+
+        $this->assertNothingCreated();
+    }
+
+    public function test_cannot_create_a_transaction_with_the_family_of_another_wallet(): void
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+        $otherFamily = $this->createFamily($this->createUser());
+        $this->addToFamily($this->owner, $otherFamily);
+
+        $this->asUser($this->owner)
+            ->postJson('/api/transaction', $this->storePayload($wallet, ['family_id' => $otherFamily->id]))
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Family does not match this wallet');
+
+        $this->assertNothingCreated();
+    }
+
+    public function test_can_create_a_transaction_with_the_family_of_the_wallet(): void
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+
+        $this->asUser($this->owner)
+            ->postJson('/api/transaction', $this->storePayload($wallet, ['family_id' => $this->family->id]))
+            ->assertStatus(201);
+
+        $this->assertDatabaseHas('wallet_transactions', ['wallets' => $wallet->id]);
+    }
+
+    /**
+     * `family_id` stays optional, also for a family wallet.
+     */
+    public function test_can_create_a_family_wallet_transaction_without_family_id(): void
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+
+        $this->asUser($this->owner)
+            ->postJson('/api/transaction', $this->storePayload($wallet))
+            ->assertStatus(201);
+    }
+
+    public function test_store_answers_400_for_a_family_the_user_does_not_belong_to(): void
+    {
+        [$wallet] = $this->createPersonalWallet($this->owner);
+        $otherFamily = $this->createFamily($this->createUser());
+
+        $this->asUser($this->owner)
+            ->postJson('/api/transaction', $this->storePayload($wallet, ['family_id' => $otherFamily->id]))
+            ->assertStatus(400)
+            ->assertJsonPath('status', 400)
+            ->assertJsonPath('message', "You don't have access to this family");
+
+        $this->assertNothingCreated();
+    }
+
+    public function test_store_answers_400_for_a_missing_snapshot(): void
+    {
+        [$wallet, $access] = $this->createPersonalWallet($this->owner);
+        $this->recordTransaction($this->owner, $wallet, $access);
+
+        $this->asUser($this->owner)
+            ->postJson('/api/transaction', $this->storePayload($wallet))
+            ->assertStatus(400)
+            ->assertJsonPath('status', 400)
+            ->assertJsonPath('message', 'Wallet Snapshot is required for this wallet');
+
+        $this->assertDatabaseCount('transactions', 1);
+    }
+
+    /**
+     * @return array{Wallet, WalletAccess}
+     */
+    private function createPersonalWallet(User $user): array
+    {
+        $wallet = $this->createWallet($user);
+
+        return [$wallet, $this->giveWalletAccess($user, $wallet, RoleWallet::Admin)];
+    }
+
+    /**
+     * A transaction as `POST /transaction` leaves it behind.
+     *
+     * @return array{transaction: Transaction, walletTransaction: WalletTransaction, snapshot: WalletSnapshot}
+     */
+    private function recordTransaction(User $user, Wallet $wallet, WalletAccess $access): array
+    {
+        $transaction = Transaction::create([
+            'users' => $user->id,
+            'categories' => $this->category->id,
+            'transaction_type' => $this->category->transaction_types,
+            'amount' => 'old-amount',
+            'note' => 'old-note',
+        ]);
+
+        $walletTransaction = WalletTransaction::create([
+            'wallets' => $wallet->id,
+            'access' => $access->id,
+            'transaction_type' => $this->category->transaction_types,
+            'transaction_id' => $transaction->id,
+            'amount' => 'old-amount',
+            'updated_by' => $user->id,
+        ]);
+
+        $snapshot = WalletSnapshot::create([
+            'wallet' => $wallet->id,
+            'wallet_transaction' => $walletTransaction->id,
+            'balance' => 'old-balance',
+        ]);
+
+        return compact('transaction', 'walletTransaction', 'snapshot');
+    }
+
+    private function storePayload(Wallet $wallet, array $extra = []): array
+    {
+        return [
+            'wallet' => $wallet->id,
+            'category' => $this->category->id,
+            'transaction_type' => $this->category->transaction_types,
+            'amount' => 'new-amount',
+            ...$extra,
+        ];
+    }
+
+    private function updatePayload(Wallet $wallet, WalletSnapshot $snapshot): array
+    {
+        return [
+            'wallet' => $wallet->id,
+            'category' => $this->category->id,
+            'snapshot_id' => $snapshot->id,
+            'amount' => 'new-amount',
+            'balance' => 'new-balance',
+            'description' => 'new-note',
+        ];
+    }
+
+    private function deletePayload(Wallet $wallet, WalletSnapshot $snapshot): array
+    {
+        return [
+            'wallet' => $wallet->id,
+            'snapshot_id' => $snapshot->id,
+            'balance' => 'new-balance',
+        ];
+    }
+
+    /**
+     * @param  array{transaction: Transaction, walletTransaction: WalletTransaction, snapshot: WalletSnapshot}  $record
+     */
+    private function assertUntouched(array $record): void
+    {
+        ['transaction' => $transaction, 'walletTransaction' => $walletTransaction] = $record;
+
+        $this->assertDatabaseHas('transactions', [
+            'id' => $transaction->id,
+            'users' => $transaction->users,
+            'amount' => 'old-amount',
+            'note' => 'old-note',
+            'deleted_at' => null,
+        ]);
+        $this->assertDatabaseHas('wallet_transactions', [
+            'id' => $walletTransaction->id,
+            'amount' => 'old-amount',
+            'updated_by' => $walletTransaction->updated_by,
+            'deleted_at' => null,
+        ]);
+        $this->assertSame(
+            1,
+            WalletSnapshot::where('wallet_transaction', $walletTransaction->id)->count()
+        );
+    }
+
+    private function assertNothingCreated(): void
+    {
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertDatabaseCount('wallet_snapshots', 0);
+    }
+}

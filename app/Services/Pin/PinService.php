@@ -35,11 +35,17 @@ interface PinService extends BaseService
     ): void;
 
     /**
-     * Delete Pin and disable PIN for the user
+     * Delete Pin and disable PIN for the user. Requires both the e-mailed OTP
+     * (with its uuid) and the current PIN.
      *
      * @throws AuthException|SecurityException
      */
-    public function deletePin(string $token): void;
+    public function deletePin(
+        string $token,
+        string $pin,
+        string $uuid,
+        string $otp
+    ): void;
 
     /**
      * Forgot Pin for the user, active for 5 minutes and automatically deleted when expired.

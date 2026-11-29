@@ -387,7 +387,8 @@ data.
 ### Family Members Table
 
 Table to store family members.
-This table contains the family members and their roles within the family.
+This table contains the family members and their roles within the family. Rows are kept after a member is revoked or
+leaves; only an `Active` status grants anything (see [family-membership.md](family-membership.md)).
 
 | Field      | Type      | Index | Description                                                                     |
 |------------|-----------|-------|------------------------------------------------------------------------------------|

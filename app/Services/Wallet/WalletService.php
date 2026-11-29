@@ -170,9 +170,12 @@ interface WalletService extends BaseService
     ): void;
 
     /**
-     * Get detailed wallet transaction by transaction ID.
+     * Get the wallet transaction of a transaction, only if it is recorded in
+     * the given wallet. The `wallet` middleware authorizes the wallet alone, so
+     * look transactions up through this before touching them.
      */
     public function getDetailWalletTransactionByTransactionId(
-        string $transactionId
+        string $transactionId,
+        string $walletId
     ): ?WalletTransaction;
 }

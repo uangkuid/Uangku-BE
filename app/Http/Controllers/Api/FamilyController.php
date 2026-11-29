@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\FamilyMemberStatus;
 use App\Exceptions\FamilyException;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
@@ -40,7 +41,8 @@ class FamilyController extends Controller
     #[OA\Post(
         path: '/family',
         summary: 'Create a family',
-        description: 'Creates a family owned by the authenticated user. Each user can own at most one family. '
+        description: 'Creates a family owned by the authenticated user. A user can be an active member of at most '
+            .'one family; ended memberships do not count. '
             .'public_key/wrapped_private_key are the family\'s own keypair, generated client-side.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
@@ -76,7 +78,8 @@ class FamilyController extends Controller
             return response()->json(new BaseResponse(400, 'Failed to create families', $validator->errors()), 400);
         }
 
-        $familyMember = FamilyMember::where('user', $current_user->id);
+        $familyMember = FamilyMember::where('user', $current_user->id)
+            ->where('status', FamilyMemberStatus::Active);
 
         if ($familyMember->count() > 0) {
             return response()->json(new BaseResponse(400, 'Users cannot create more than one family.'), 400);
@@ -153,6 +156,8 @@ class FamilyController extends Controller
     #[OA\Post(
         path: '/family/{id}/leave',
         summary: 'Leave family',
+        description: 'Also removes the wrapped family key, deactivates access to the family wallets and cancels '
+            .'the open invitation. An admin role is not kept.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -418,7 +423,8 @@ class FamilyController extends Controller
         summary: 'Rotate family keypair',
         description: 'Requires family-admin role. Rotates the family keypair (new public key + freshly wrapped '
             .'private key for each remaining member). Call after revoking a member for full protection against '
-            .'them reading newly-encrypted family data.',
+            .'them reading newly-encrypted family data. Rejected as a whole (400) if member_keys names someone '
+            .'who is not an active member.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -518,6 +524,8 @@ class FamilyController extends Controller
     #[OA\Post(
         path: '/family/join',
         summary: 'Respond to a family invitation',
+        description: 'Rejected (400) while the user is an active member of a family. Former members of any family '
+            .'may join; returning to a family restores neither the old admin role nor the old wallet access.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         requestBody: new OA\RequestBody(
@@ -573,7 +581,7 @@ class FamilyController extends Controller
     #[OA\Post(
         path: '/family/{id}/admin',
         summary: 'Grant admin role to a family member',
-        description: 'Requires family-admin role.',
+        description: 'Requires family-admin role. The target must be an active member (400 otherwise).',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -625,7 +633,9 @@ class FamilyController extends Controller
     #[OA\Post(
         path: '/family/{id}/member/{userId}/revoke',
         summary: 'Revoke a family member',
-        description: 'Requires family-admin role.',
+        description: 'Requires family-admin role. Also removes the wrapped family key, deactivates access to the '
+            .'family wallets and cancels the open invitation; an admin role is not kept. The owner cannot be '
+            .'revoked (400).',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [

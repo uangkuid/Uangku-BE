@@ -14,8 +14,10 @@ use App\Repositories\FamilyMemberKey\FamilyMemberKeyRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\S3\S3Repository;
 use App\Repositories\User\UserRepository;
+use App\Repositories\WalletAccess\WalletAccessRepository;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
 use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
 use Ramsey\Uuid\Uuid;
@@ -40,6 +42,8 @@ class FamilyServiceImplement extends Service implements FamilyService
 
     protected RedisRepository $redisRepository;
 
+    protected WalletAccessRepository $walletAccessRepository;
+
     public function __construct(
         FamilyRepository $mainRepository,
         FamilyMemberRepository $familyMemberRepository,
@@ -47,8 +51,10 @@ class FamilyServiceImplement extends Service implements FamilyService
         FamilyMemberKeyRepository $familyMemberKeyRepository,
         S3Repository $s3Repository,
         UserRepository $userRepository,
-        RedisRepository $redisRepository
+        RedisRepository $redisRepository,
+        WalletAccessRepository $walletAccessRepository
     ) {
+        $this->walletAccessRepository = $walletAccessRepository;
         $this->mainRepository = $mainRepository;
         $this->familyMemberRepository = $familyMemberRepository;
         $this->familyKeyRepository = $familyKeyRepository;
@@ -198,6 +204,9 @@ class FamilyServiceImplement extends Service implements FamilyService
      * key is not — an admin must wrap it for this member first (see
      * getPendingMembers/grantMemberKey). The client should poll getMyMemberKey.
      *
+     * A former member of this family gets the old row back, without the admin
+     * role, wallet accesses or family key held before.
+     *
      * @throws FamilyException
      */
     public function responseInvitation(string $invitationId, string $familyId, string $token): array
@@ -239,7 +248,11 @@ class FamilyServiceImplement extends Service implements FamilyService
         $isHasJoinedBefore = $this->familyMemberRepository->isHasJoinedBefore($user->id, $familyId);
 
         if ($isHasJoinedBefore) {
-            $this->familyMemberRepository->grantAccess($user->id, $familyId);
+            DB::transaction(function () use ($user, $familyId) {
+                // Memberships ended by older code may still hold these.
+                $this->removeFamilyAccess($user->id, $familyId);
+                $this->familyMemberRepository->grantAccess($user->id, $familyId);
+            });
         } else {
             $this->familyMemberRepository->create([
                 'user' => $user->id,
@@ -318,6 +331,9 @@ class FamilyServiceImplement extends Service implements FamilyService
      * key still exists on their device, which is an inherent limitation of
      * E2EE revocation shared by every product in this space.
      *
+     * Rejected as a whole if $memberKeys names someone who is not an active
+     * member.
+     *
      * @throws FamilyException
      */
     public function rotateKey(string $familyId, string $publicKey, array $memberKeys, string $token): void
@@ -332,6 +348,12 @@ class FamilyServiceImplement extends Service implements FamilyService
 
         if ($familyKey == null) {
             throw new FamilyException('Family Key not found');
+        }
+
+        foreach ($memberKeys as $memberKey) {
+            if (! $this->familyMemberRepository->isHasAccess($memberKey['user_id'], $familyId)) {
+                throw new FamilyException('User is not a member of this family');
+            }
         }
 
         $familyKey->public_key = $publicKey;
@@ -356,6 +378,12 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User not found');
         }
 
+        $isMember = $this->familyMemberRepository->isHasAccess($userId, $familyId);
+
+        if (! $isMember) {
+            throw new FamilyException('User is not a member of this family');
+        }
+
         $isAlreadyAccess = $this->familyMemberRepository->isHasAdmin($userId, $familyId);
 
         if ($isAlreadyAccess) {
@@ -366,10 +394,10 @@ class FamilyServiceImplement extends Service implements FamilyService
     }
 
     /**
-     * Revoke a member's access to the family. Their wrapped family key row is
-     * deleted so they can no longer fetch it — but full protection against a
-     * revoked member reading NEW family data requires the admin to also call
-     * rotateKey() afterwards.
+     * Revoke a member's access to the family and its wallets. Their wrapped
+     * family key row is deleted so they can no longer fetch it — but full
+     * protection against a revoked member reading NEW family data requires the
+     * admin to also call rotateKey() afterwards. The owner cannot be revoked.
      *
      * @throws FamilyException
      */
@@ -391,8 +419,16 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User has been revoked or left from this family');
         }
 
-        $this->familyMemberRepository->revokeMember($userId, $familyId);
-        $this->familyMemberKeyRepository->deleteMemberKey($familyId, $userId);
+        if ($this->familyMemberRepository->isFamilyOwner($userId, $familyId)) {
+            throw new FamilyException('User is owner of this family');
+        }
+
+        $this->cancelInvitation($familyId);
+
+        DB::transaction(function () use ($userId, $familyId) {
+            $this->familyMemberRepository->revokeMember($userId, $familyId);
+            $this->removeFamilyAccess($userId, $familyId);
+        });
     }
 
     /**
@@ -430,8 +466,31 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User not found');
         }
 
-        $this->familyMemberRepository->leaveFamily($user->id, $familyId);
-        $this->familyMemberKeyRepository->deleteMemberKey($familyId, $user->id);
+        $this->cancelInvitation($familyId);
+
+        DB::transaction(function () use ($user, $familyId) {
+            $this->familyMemberRepository->leaveFamily($user->id, $familyId);
+            $this->removeFamilyAccess($user->id, $familyId);
+        });
+    }
+
+    /**
+     * Cancel the family's open invitation, so that someone who is no longer a
+     * member can only come back with one issued afterwards.
+     */
+    private function cancelInvitation(string $familyId): void
+    {
+        $this->redisRepository->deleteRedis(RedisKey::FamilyInvitation->value.":{$familyId}");
+    }
+
+    /**
+     * Drop what a former member held in the family: the wrapped family key and
+     * the access to the family wallets.
+     */
+    private function removeFamilyAccess(string $userId, string $familyId): void
+    {
+        $this->familyMemberKeyRepository->deleteMemberKey($familyId, $userId);
+        $this->walletAccessRepository->revokeFamilyAccess($userId, $familyId);
     }
 
     public function getFamilyUserInfo(string $userId): ?FamilyMember

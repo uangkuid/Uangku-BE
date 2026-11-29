@@ -108,11 +108,12 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException('Invalid OTP');
         }
 
-        if ($otpData['otp'] != $otp) {
+        // A session created by initPin() holds no OTP until /otp/send/pin is called.
+        if (! isset($otpData['otp'], $otpData['uuid']) || ! hash_equals((string) $otpData['otp'], $otp)) {
             throw new AuthException('Invalid OTP');
         }
 
-        if ($otpData['uuid'] != $uuid) {
+        if (! hash_equals((string) $otpData['uuid'], $uuid)) {
             throw new AuthException('Illegal OTP access!');
         }
 
@@ -137,11 +138,16 @@ class PinServiceImplement extends Service implements PinService
     }
 
     /**
-     * Delete Pin and disable PIN for the user
+     * Delete Pin and disable PIN for the user. Requires both the e-mailed OTP
+     * (with its uuid) and the current PIN.
+     *
+     * The PIN is only evaluated once the OTP is valid, and the OTP session is
+     * only consumed on success so a mistyped PIN can be retried (the route is
+     * rate limited).
      *
      * @throws AuthException|SecurityException
      */
-    public function deletePin(string $token): void
+    public function deletePin(string $token, string $pin, string $uuid, string $otp): void
     {
         $user = JWTAuth::setToken($token)->toUser();
         $otpKey = OtpType::Pin;
@@ -151,6 +157,17 @@ class PinServiceImplement extends Service implements PinService
 
         if (! $isExist) {
             throw new AuthException('PIN session expired please try again!');
+        }
+
+        $otpData = json_decode($isExist, true);
+
+        // A session created by initPin() holds no OTP until /otp/send/pin is called.
+        if (! isset($otpData['otp'], $otpData['uuid']) || ! hash_equals((string) $otpData['otp'], $otp)) {
+            throw new AuthException('Invalid OTP');
+        }
+
+        if (! hash_equals((string) $otpData['uuid'], $uuid)) {
+            throw new AuthException('Illegal OTP access!');
         }
 
         $userConfig = $this->userConfigRepository->getUserConfig($user->id);
@@ -164,6 +181,13 @@ class PinServiceImplement extends Service implements PinService
         if ($userKey == null) {
             throw new AuthException('User Key not found');
         }
+
+        // The flag can be on without a hash on accounts reset by an older admin "Reset PIN".
+        if ($userKey->hashed_pin === null || ! EncryptionHelper::validateSecret($pin, $userKey->hashed_pin)) {
+            throw new AuthException('Invalid PIN');
+        }
+
+        $this->redisRepository->deleteRedis("{$otpKey->value}:$email");
 
         $userConfig->is_pin_enabled = false;
         $userConfig->save();
@@ -228,11 +252,12 @@ class PinServiceImplement extends Service implements PinService
 
         $otpData = json_decode($isExist, true);
 
-        if ($otpData['otp'] != $otp) {
+        // A session created by forgotPin() holds no OTP until /otp/send/forgot-pin is called.
+        if (! isset($otpData['otp'], $otpData['uuid']) || ! hash_equals((string) $otpData['otp'], $otp)) {
             throw new AuthException('Invalid OTP!');
         }
 
-        if ($otpData['uuid'] != $uuid) {
+        if (! hash_equals((string) $otpData['uuid'], $uuid)) {
             throw new AuthException('Illegal OTP access!');
         }
 
@@ -263,9 +288,8 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException('User Key not found');
         }
 
-        $isValid = EncryptionHelper::validateSecret($pin, $userKey->hashed_pin);
-
-        if (! $isValid) {
+        // The flag can be on without a hash on accounts reset by an older admin "Reset PIN".
+        if ($userKey->hashed_pin === null || ! EncryptionHelper::validateSecret($pin, $userKey->hashed_pin)) {
             throw new AuthException('Invalid PIN');
         }
     }
