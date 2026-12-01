@@ -375,7 +375,7 @@ class WebRefreshCookieTest extends TestCase
      * The custom client header only protects against cross-origin pages as long
      * as CORS never allows them to send credentials.
      */
-    public function test_cors_never_allows_credentials(): void
+    public function test_cors_never_allows_credentials_by_default(): void
     {
         $response = $this->send('OPTIONS', '/api/auth/refresh-token', headers: [
             'Origin' => 'https://evil.example',
@@ -386,6 +386,34 @@ class WebRefreshCookieTest extends TestCase
         $response->assertHeaderMissing('Access-Control-Allow-Credentials');
         $this->assertNotSame('https://evil.example', $response->headers->get('Access-Control-Allow-Origin'));
         $this->assertFalse(config('cors.supports_credentials'));
+    }
+
+    /**
+     * A web client on another origin of the same site gets credentials, and
+     * only its own exact origin does.
+     */
+    public function test_cors_allows_credentials_only_for_the_listed_origins(): void
+    {
+        $_ENV['CORS_ALLOWED_ORIGINS'] = $_SERVER['CORS_ALLOWED_ORIGINS'] = ' HTTP://localhost:5173/ ,';
+        try {
+            config(['cors' => require config_path('cors.php')]);
+        } finally {
+            $_ENV['CORS_ALLOWED_ORIGINS'] = $_SERVER['CORS_ALLOWED_ORIGINS'] = '';
+        }
+
+        $preflight = fn (string $origin) => $this->send('OPTIONS', '/api/auth/refresh-token', headers: [
+            'Origin' => $origin,
+            'Access-Control-Request-Method' => 'POST',
+            'Access-Control-Request-Headers' => 'x-client-type',
+        ]);
+
+        $listed = $preflight('http://localhost:5173');
+        $listed->assertHeader('Access-Control-Allow-Origin', 'http://localhost:5173');
+        $listed->assertHeader('Access-Control-Allow-Credentials', 'true');
+
+        $other = $preflight('https://evil.example');
+        $this->assertNotSame('https://evil.example', $other->headers->get('Access-Control-Allow-Origin'));
+        $this->assertNotSame('*', $other->headers->get('Access-Control-Allow-Origin'));
     }
 
     public function test_api_group_does_not_encrypt_cookies(): void

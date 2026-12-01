@@ -28,8 +28,10 @@ hak akses apa pun.
 | `Accept` | semua request | `application/json` |
 | `Origin` | `refresh-token`, `logout` | diisi browser; harus ada di `AUTH_WEB_ALLOWED_ORIGINS` |
 
-Gunakan `fetch(..., { credentials: 'same-origin' })` (default `fetch`, tulis
-eksplisit). Jangan memakai `credentials: 'include'`.
+Kalau web client satu origin dengan API (`/api` di-reverse-proxy), `credentials:
+'same-origin'` sudah cukup. Kalau web client ada di origin lain dari site yang sama
+(`app.uangku.id` → `uangku.id/api`), pakai `credentials: 'include'` dan isi
+`CORS_ALLOWED_ORIGINS` (§7).
 
 ## 3. Cookie refresh token
 
@@ -240,13 +242,19 @@ berlapis:
 
 1. Cookie `SameSite=Strict`.
 2. Cookie hanya dibaca jika ada `X-Client-Type: web`. Header kustom memaksa browser
-   melakukan preflight untuk request lintas origin. CORS di aplikasi ini adalah
-   default Laravel (`Access-Control-Allow-Origin: *` **tanpa** credentials), sehingga
-   preflight tidak pernah mengizinkan request yang membawa cookie.
+   melakukan preflight untuk request lintas origin. Tanpa `CORS_ALLOWED_ORIGINS`,
+   CORS adalah default Laravel (`Access-Control-Allow-Origin: *` **tanpa**
+   credentials), sehingga preflight tidak pernah mengizinkan request yang membawa
+   cookie. Dengan `CORS_ALLOWED_ORIGINS` (`config/cors.php`), credentials diizinkan
+   **hanya** untuk origin yang tercantum persis, dan origin lain tetap ditolak.
 3. `Origin` wajib ada dan cocok persis dengan `AUTH_WEB_ALLOWED_ORIGINS`. Jika
    tidak, `403` tanpa menyentuh sesi maupun cookie.
 
-> Jangan mengaktifkan `supports_credentials` di CORS. Lapisan 2 bergantung padanya.
+> Isi `CORS_ALLOWED_ORIGINS` hanya untuk web client di origin lain **dari site yang
+> sama** (domain terdaftar sama, misalnya `app.uangku.id` → `uangku.id`), dan hanya
+> dengan origin yang juga ada di `AUTH_WEB_ALLOWED_ORIGINS`. Jangan pernah `*`. Kalau
+> web client bisa satu origin dengan API lewat reverse proxy, biarkan kosong: lapisan
+> 2 lalu berlaku penuh.
 
 Access token tetap hanya dibaca dari `Authorization: Bearer`, jadi endpoint lain
 tidak bisa dipicu hanya dengan cookie.
@@ -258,6 +266,7 @@ tidak bisa dipicu hanya dengan cookie.
 | `AUTH_WEB_COOKIE_NAME` | `__Host-uangku_rt` | Huruf, angka, `_`, `-` |
 | `AUTH_WEB_COOKIE_SECURE` | `true` | Hanya `false`/`0` yang mematikannya |
 | `AUTH_WEB_ALLOWED_ORIGINS` | kosong | CSV `scheme://host[:port]`, tanpa wildcard. Kosong = semua refresh/logout web ditolak |
+| `CORS_ALLOWED_ORIGINS` | kosong | CSV origin web client di origin lain dari site yang sama, yang boleh mengirim cookie (§7). Kosong = CORS default Laravel, tanpa credentials |
 
 Aplikasi menolak boot jika nama berawalan `__Host-` tetapi `Secure` mati (atau
 `Path`/`Domain` diubah), nama berawalan `__Secure-` tanpa `Secure`, atau allowlist
@@ -291,6 +300,9 @@ AUTH_WEB_COOKIE_NAME=uangku_rt
 AUTH_WEB_COOKIE_SECURE=false
 AUTH_WEB_ALLOWED_ORIGINS=http://localhost:5173
 ```
+
+Kalau FE memanggil `http://localhost:8000/api` langsung (`VITE_API_BASE_URL`), tanpa
+proxy, tambahkan juga `CORS_ALLOWED_ORIGINS=http://localhost:5173`.
 
 ## 10. Keterbatasan yang perlu diketahui
 

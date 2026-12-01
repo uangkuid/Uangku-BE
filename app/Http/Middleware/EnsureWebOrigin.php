@@ -15,7 +15,8 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * 1. the cookie is SameSite=Strict;
  * 2. the cookie is only read when `X-Client-Type: web` is sent, and a custom
- *    header forces a CORS preflight that never allows credentials;
+ *    header forces a CORS preflight that allows credentials only for the exact
+ *    origins in CORS_ALLOWED_ORIGINS (none by default, see config/cors.php);
  * 3. here: the Origin header must be present and on the allowlist.
  *
  * Mobile requests (no client header) pass through: they never read the cookie.
