@@ -36,6 +36,8 @@
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <!-- CORS default (tanpa credentials), apa pun isi .env lokal. -->
+        <env name="CORS_ALLOWED_ORIGINS" value="" force="true"/>
         <!--
             Zero-Knowledge encryption keys — test-only values, never use these in a real
             environment. Must be >= 32 chars: AppServiceProvider::assertMinimumPepperLength()
