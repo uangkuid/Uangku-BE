@@ -79,10 +79,10 @@ class UserSeeder extends Seeder
             ]);
 
             $wallet = $walletService->create([
-                // Client-encrypted values in the real flow; plaintext here since
-                // the seed admin account has no real client to decrypt them.
-                'name' => "Administrator's Cash",
-                'amount' => '0',
+                // Same hybrid envelope a real client sends (docs/encryption.md §4.1),
+                // sealed under the admin's public key so clients can open it.
+                'name' => EncryptionHelper::sealEnvelope("Administrator's Cash", $publicKeyPem),
+                'amount' => EncryptionHelper::sealEnvelope('0', $publicKeyPem),
                 'created_by' => $user->id,
             ]);
 
