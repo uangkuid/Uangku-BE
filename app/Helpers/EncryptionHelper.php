@@ -98,6 +98,47 @@ class EncryptionHelper
     }
 
     // =========================================================================
+    // Hybrid envelope (docs/encryption.md §4.1). Real clients seal financial
+    // fields themselves; the server NEVER calls this on user data. It exists
+    // only so seeders and test vectors can produce the exact client format.
+    // =========================================================================
+
+    /** Hybrid envelope format version, must match the client's `HybridEnvelope.VERSION`. */
+    public const ENVELOPE_VERSION = 2;
+
+    /**
+     * Seal a plaintext into the client hybrid envelope `{"v":2,"ek":<b64>,"ct":<b64>}`:
+     * `ct` = AES-256-GCM(dataKey, plaintext), `ek` = RSA-OAEP(SHA-256, MGF1-SHA-256)(publicKey, dataKey).
+     *
+     * RSA-OAEP must use SHA-256 like the clients; PHP's default OAEP digest is SHA-1,
+     * so the digest is passed explicitly (needs PHP >= 8.5, see composer.json).
+     *
+     * @param  string  $publicKeyPem  SPKI public key in PEM form (decode `user_keys.public_key` from base64 first).
+     *
+     * @throws EncryptionException
+     */
+    public static function sealEnvelope(string $plaintext, string $publicKeyPem): string
+    {
+        $publicKey = openssl_pkey_get_public($publicKeyPem);
+        if ($publicKey === false) {
+            throw new EncryptionException('Invalid RSA public key.');
+        }
+
+        $dataKey = random_bytes(32);
+        $ct = self::aesGcmEncrypt($plaintext, $dataKey);
+
+        if (! openssl_public_encrypt($dataKey, $encryptedKey, $publicKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256')) {
+            throw new EncryptionException('RSA-OAEP encryption of the data key failed.');
+        }
+
+        return json_encode([
+            'v' => self::ENVELOPE_VERSION,
+            'ek' => base64_encode($encryptedKey),
+            'ct' => $ct,
+        ], JSON_THROW_ON_ERROR);
+    }
+
+    // =========================================================================
     // KDF primitives — exposed so the server can generate/verify the shared
     // test vectors clients (Vue/KMP) must reproduce byte-for-byte. Not used
     // to derive any key the server itself relies on for financial data.

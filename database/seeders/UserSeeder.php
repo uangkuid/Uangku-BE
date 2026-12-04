@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Enums\RoleWallet;
+use App\Enums\WalletType;
 use App\Helpers\EncryptionHelper;
 use App\Services\Auth\AuthService;
 use App\Services\UserConfig\UserConfigService;
@@ -79,10 +80,12 @@ class UserSeeder extends Seeder
             ]);
 
             $wallet = $walletService->create([
-                // Client-encrypted values in the real flow; plaintext here since
-                // the seed admin account has no real client to decrypt them.
-                'name' => "Administrator's Cash",
-                'amount' => '0',
+                // Same hybrid envelope a real client sends (docs/encryption.md §4.1),
+                // sealed under the admin's public key so clients can open it.
+                'name' => EncryptionHelper::sealEnvelope("Administrator's Cash", $publicKeyPem),
+                'amount' => EncryptionHelper::sealEnvelope('0', $publicKeyPem),
+                // NOT NULL with no default: strict DBs (SQLite in CI) reject the insert without it.
+                'type' => WalletType::Personal,
                 'created_by' => $user->id,
             ]);
 

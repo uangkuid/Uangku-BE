@@ -209,6 +209,110 @@ class EncryptionHelperTest extends TestCase
         EncryptionHelper::blindIndex('someone@example.com');
     }
 
+    public function test_seal_envelope_returns_json_with_v2_ek_ct(): void
+    {
+        [, $publicPem] = $this->newKeyPair();
+
+        $envelope = json_decode(EncryptionHelper::sealEnvelope('hello', $publicPem), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame(['v', 'ek', 'ct'], array_keys($envelope));
+        $this->assertSame(2, $envelope['v']);
+        $this->assertNotFalse(base64_decode($envelope['ek'], true));
+        // ek is one RSA block: 2048-bit key -> 256 bytes
+        $this->assertSame(256, strlen(base64_decode($envelope['ek'], true)));
+        // ct uses the same container as aesGcmEncrypt: ver(0x02)‖iv‖ct‖tag
+        $this->assertSame(EncryptionHelper::CIPHER_VERSION_GCM, ord(base64_decode($envelope['ct'], true)[0]));
+    }
+
+    public function test_seal_envelope_round_trip(): void
+    {
+        [$privateKey, $publicPem] = $this->newKeyPair();
+
+        foreach (['0', '150000', "Administrator's Cash", 'Dompet 💰 Utama', str_repeat('x', 2000)] as $plaintext) {
+            $envelope = EncryptionHelper::sealEnvelope($plaintext, $publicPem);
+
+            $this->assertSame($plaintext, $this->openEnvelope($envelope, $privateKey));
+        }
+    }
+
+    public function test_seal_envelope_is_non_deterministic(): void
+    {
+        [, $publicPem] = $this->newKeyPair();
+
+        $a = json_decode(EncryptionHelper::sealEnvelope('same', $publicPem), true);
+        $b = json_decode(EncryptionHelper::sealEnvelope('same', $publicPem), true);
+
+        $this->assertNotSame($a['ek'], $b['ek']);
+        $this->assertNotSame($a['ct'], $b['ct']);
+    }
+
+    public function test_seal_envelope_uses_oaep_sha256_not_sha1(): void
+    {
+        [$privateKey, $publicPem] = $this->newKeyPair();
+        $envelope = json_decode(EncryptionHelper::sealEnvelope('secret', $publicPem), true);
+        $ek = base64_decode($envelope['ek'], true);
+
+        $this->assertTrue(openssl_private_decrypt($ek, $dataKey, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'));
+        $this->assertSame(32, strlen($dataKey));
+        // The default (SHA-1) OAEP digest used by PHP must NOT be able to open it.
+        $this->assertFalse(@openssl_private_decrypt($ek, $unused, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha1'));
+    }
+
+    public function test_seal_envelope_wrong_private_key_cannot_open(): void
+    {
+        [, $publicPem] = $this->newKeyPair();
+        [$otherPrivateKey] = $this->newKeyPair();
+        $envelope = json_decode(EncryptionHelper::sealEnvelope('secret', $publicPem), true);
+
+        $this->assertFalse(@openssl_private_decrypt(
+            base64_decode($envelope['ek'], true), $unused, $otherPrivateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'
+        ));
+    }
+
+    public function test_seal_envelope_tampered_ciphertext_fails_authentication(): void
+    {
+        [$privateKey, $publicPem] = $this->newKeyPair();
+        $envelope = json_decode(EncryptionHelper::sealEnvelope('secret', $publicPem), true);
+
+        $raw = base64_decode($envelope['ct'], true);
+        $raw[20] = $raw[20] ^ "\x01";
+        $envelope['ct'] = base64_encode($raw);
+
+        $this->expectException(SecurityException::class);
+        $this->openEnvelope(json_encode($envelope), $privateKey);
+    }
+
+    public function test_seal_envelope_rejects_invalid_public_key(): void
+    {
+        $this->expectException(EncryptionException::class);
+        EncryptionHelper::sealEnvelope('data', 'not a pem');
+    }
+
+    /**
+     * Small (2048-bit) keys keep the suite fast; the OAEP/AES logic is key-size independent.
+     *
+     * @return array{0: \OpenSSLAsymmetricKey, 1: string} private key, public key PEM
+     */
+    private function newKeyPair(): array
+    {
+        $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+
+        return [$key, openssl_pkey_get_details($key)['key']];
+    }
+
+    /** Independent re-implementation of the client's `HybridEnvelopeCryptor.open`. */
+    private function openEnvelope(string $envelopeJson, \OpenSSLAsymmetricKey $privateKey): string
+    {
+        $envelope = json_decode($envelopeJson, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(2, $envelope['v']);
+
+        $this->assertTrue(openssl_private_decrypt(
+            base64_decode($envelope['ek'], true), $dataKey, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'
+        ));
+
+        return EncryptionHelper::aesGcmDecrypt($envelope['ct'], $dataKey);
+    }
+
     /**
      * putenv() alone doesn't clear $_ENV/$_SERVER, which phpunit.xml <env>
      * values populate — env() checks those first, so all three must be cleared.
