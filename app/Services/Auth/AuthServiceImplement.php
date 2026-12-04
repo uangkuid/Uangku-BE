@@ -18,6 +18,7 @@ use App\Repositories\Redis\RedisRepository;
 use App\Repositories\S3\S3Repository;
 use App\Repositories\User\UserRepository;
 use Exception;
+use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
 use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
 use Random\RandomException;
@@ -379,11 +380,44 @@ class AuthServiceImplement extends Service implements AuthService
         // password, so recovery necessarily replaces the key material with a
         // brand new keypair. Data encrypted under the old key is unreadable
         // afterwards — this is the same limitation every E2EE product has.
-        $user->password = EncryptionHelper::hashSecret($newAuthKey);
-        $user->save();
+        //
+        // One transaction, holding the user's key row: grantMemberKey() locks the same row
+        // while it checks the recipient key, so a family key wrapped to the old public key
+        // can never be stored after the wraps below are dropped.
+        DB::transaction(function () use (
+            $user, $newAuthKey, $newPublicKey, $newWrappedPrivateKey, $newSignPublicKey,
+            $newWrappedSignPrivateKey, $newSalt, $newIterations,
+        ) {
+            $user->password = EncryptionHelper::hashSecret($newAuthKey);
+            $user->save();
 
-        $userKey = $this->mainRepository->getUserKey($user->id);
+            $userKey = UserKey::where('users', $user->id)->lockForUpdate()->first();
 
+            $this->replaceUserKey(
+                $user, $userKey, $newPublicKey, $newWrappedPrivateKey, $newSignPublicKey,
+                $newWrappedSignPrivateKey, $newSalt, $newIterations,
+            );
+
+            // Family keys wrapped to the old public key can no longer be opened.
+            // Dropping them puts the user back on the family's pending list, so an
+            // admin has to wrap the family key again for the NEW public key, and
+            // the admin's client sees the key change (fingerprint) before it does.
+            $this->familyMemberKeyRepository->deleteAllForUser($user->id);
+        });
+
+        return $user;
+    }
+
+    private function replaceUserKey(
+        User $user,
+        ?UserKey $userKey,
+        string $newPublicKey,
+        string $newWrappedPrivateKey,
+        string $newSignPublicKey,
+        string $newWrappedSignPrivateKey,
+        string $newSalt,
+        int $newIterations,
+    ): void {
         if ($userKey == null) {
             $this->mainRepository->saveUserKey(
                 userId: $user->id,
@@ -403,14 +437,6 @@ class AuthServiceImplement extends Service implements AuthService
             $userKey->iterations = $newIterations;
             $userKey->save();
         }
-
-        // Family keys wrapped to the old public key can no longer be opened.
-        // Dropping them puts the user back on the family's pending list, so an
-        // admin has to wrap the family key again for the NEW public key, and
-        // the admin's client sees the key change (fingerprint) before it does.
-        $this->familyMemberKeyRepository->deleteAllForUser($user->id);
-
-        return $user;
     }
 
     private static ?string $dummyHash = null;
@@ -428,8 +454,8 @@ class AuthServiceImplement extends Service implements AuthService
     }
 
     /**
-     * Check a submitted OTP against its Redis session. A wrong guess leaves the
-     * session in place; the routes are rate limited.
+     * Check a submitted OTP against its Redis session. Wrong guesses are counted
+     * against that session and burn it at OtpAttempts::MAX_FAILURES (see OtpAttempts).
      *
      * @throws AuthException
      */
@@ -443,9 +469,15 @@ class AuthServiceImplement extends Service implements AuthService
             throw new OtpNotIssuedException('Invalid OTP!');
         }
 
-        // Every guess takes a slot before it is compared, so concurrent requests can never
-        // get more than OtpAttempts::MAX_FAILURES guesses evaluated against one session.
-        if (! OtpAttempts::reserve($this->redisRepository, $sessionKey)) {
+        // Every guess takes a slot of this exact session before it is compared, so concurrent
+        // requests can never get more than OtpAttempts::MAX_FAILURES guesses evaluated.
+        $slot = OtpAttempts::reserve($this->redisRepository, $sessionKey, $session);
+
+        if ($slot === OtpAttempts::STALE) {
+            throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+        }
+
+        if ($slot === OtpAttempts::BURNED) {
             throw new AuthException(OtpAttempts::BURNED_MESSAGE);
         }
 
@@ -457,7 +489,7 @@ class AuthServiceImplement extends Service implements AuthService
             return;
         }
 
-        if (OtpAttempts::recordFailure($this->redisRepository, $sessionKey)) {
+        if (OtpAttempts::recordFailure($this->redisRepository, $sessionKey, $session, $slot)) {
             throw new AuthException(OtpAttempts::BURNED_MESSAGE);
         }
 

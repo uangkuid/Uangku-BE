@@ -592,9 +592,10 @@ class WebRefreshCookieTest extends TestCase
                 ->with(OtpType::Register->value.':new@example.com')
                 ->andReturn(json_encode(['otp' => '123456', 'uuid' => 'test-uuid']));
             $mock->shouldReceive('deleteRedis')->with(Mockery::any())->andReturn(true);
-            // Register claims the OTP session atomically before writing (OtpAttempts::consume).
+            // Register takes guess slot 1 (OtpAttempts::reserve), then claims the OTP session
+            // atomically before writing (OtpAttempts::consume). Both answer 1.
             $mock->shouldReceive('evalRedis')
-                ->with(Mockery::any(), [OtpType::Register->value.':new@example.com', OtpType::Register->value.':new@example.com:attempts'], Mockery::any())
+                ->with(Mockery::any(), Mockery::on(fn (array $keys) => $keys[0] === OtpType::Register->value.':new@example.com'), Mockery::any())
                 ->andReturn(1);
         });
 

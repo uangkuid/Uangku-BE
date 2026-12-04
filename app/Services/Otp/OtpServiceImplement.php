@@ -6,7 +6,6 @@ use App\Enums\OtpType;
 use App\Exceptions\AuthException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
-use App\Helpers\OtpAttempts;
 use App\Repositories\Otp\OtpRepository;
 use App\Repositories\Redis\RedisRepository;
 use Exception;
@@ -75,10 +74,9 @@ class OtpServiceImplement extends Service implements OtpService
             // Keep a ghost session a ghost: a resend must not mail an unregistered address.
             $session['ghost'] = true;
         }
+        // A new OTP gets a fresh budget of wrong guesses with no extra step: the counter is
+        // bound to this exact session value (fresh uuid), see OtpAttempts::key().
         $this->redisRepository->storeRedis("{$otpKey->value}:{$email}", json_encode($session), $this->ttl);
-
-        // A new OTP gets a fresh budget of wrong guesses.
-        OtpAttempts::reset($this->redisRepository, "{$otpKey->value}:{$email}");
 
         if ($deliver) {
             // Sent after the response, so the mail provider's latency never shows in the

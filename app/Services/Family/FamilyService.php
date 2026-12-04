@@ -69,10 +69,12 @@ interface FamilyService extends BaseService
     /**
      * Upload a wrapped family private key for a specific member (admin action,
      * performed by the admin's client after fetching getPendingMembers).
+     * $recipientPublicKey is the member public key the wrap was sealed to; a grant
+     * for a key the member has since replaced is refused.
      *
      * @throws FamilyException
      */
-    public function grantMemberKey(string $familyId, string $userId, string $wrappedPrivateKey, int $keyVersion, string $token): void;
+    public function grantMemberKey(string $familyId, string $userId, string $wrappedPrivateKey, int $keyVersion, string $recipientPublicKey, string $token): void;
 
     /**
      * Fetch the current user's own wrapped family private key.

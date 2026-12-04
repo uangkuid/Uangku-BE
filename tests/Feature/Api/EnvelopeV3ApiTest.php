@@ -318,13 +318,13 @@ class EnvelopeV3ApiTest extends TestCase
         $url = "/api/family/{$this->family->id}/member-key";
 
         $this->asUser($this->owner)
-            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => 'ciphertext', 'key_version' => 1])
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => 'ciphertext', 'key_version' => 1, 'recipient_public_key' => $this->memberPublicKey()])
             ->assertStatus(400)
             ->assertJsonStructure(['data' => ['wrapped_private_key']]);
 
-        // Changed with the contract: a grant names the key version it was sealed for.
+        // Changed with the contract: a grant names the key version and the member key it was sealed for.
         $this->asUser($this->owner)
-            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => $wrapped = self::envelope($this->owner->id), 'key_version' => 1])
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => $wrapped = self::envelope($this->owner->id), 'key_version' => 1, 'recipient_public_key' => $this->memberPublicKey()])
             ->assertOk();
 
         $this->asUser($this->member)->getJson("/api/family/{$this->family->id}/my-key")
@@ -341,12 +341,12 @@ class EnvelopeV3ApiTest extends TestCase
         FamilyKey::where('family', $this->family->id)->update(['key_version' => 2]);
 
         $this->asUser($this->owner)
-            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id)])
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->memberPublicKey()])
             ->assertStatus(400)
             ->assertJsonStructure(['data' => ['key_version']]);
 
         $this->asUser($this->owner)
-            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1])
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1, 'recipient_public_key' => $this->memberPublicKey()])
             ->assertStatus(409)
             ->assertJsonPath('data.key_version', 2);
 
@@ -354,6 +354,43 @@ class EnvelopeV3ApiTest extends TestCase
         $this->asUser($this->member)->getJson("/api/family/{$this->family->id}/my-key")
             ->assertOk()
             ->assertJsonPath('data.key_status', 'pending');
+    }
+
+    /**
+     * The admin wrapped the family key to the member's key, then the member reset their
+     * credentials (new keypair) before the grant arrived. Their new private key could never open
+     * the wrap, so it must not be stored nor take the member off the pending list.
+     */
+    public function test_a_grant_for_the_members_replaced_key_is_a_conflict(): void
+    {
+        $url = "/api/family/{$this->family->id}/member-key";
+        $oldKey = $this->memberPublicKey();
+        UserKey::where('users', $this->member->id)->update(['public_key' => self::rsaPublicKey('b')]);
+
+        $this->asUser($this->owner)
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1])
+            ->assertStatus(400)
+            ->assertJsonStructure(['data' => ['recipient_public_key']]);
+
+        $this->asUser($this->owner)
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1, 'recipient_public_key' => $oldKey])
+            ->assertStatus(409)
+            ->assertJsonPath('data', null);
+
+        $this->assertDatabaseMissing('family_member_keys', ['family' => $this->family->id, 'users' => $this->member->id]);
+        $pending = collect($this->asUser($this->owner)->getJson("/api/family/{$this->family->id}/pending-keys")->assertOk()->json('data'))
+            ->firstWhere('user_id', $this->member->id);
+        $this->assertSame(self::rsaPublicKey('b'), $pending['public_key'] ?? null);
+
+        // Wrapped again to the key pending-keys now shows: accepted.
+        $this->asUser($this->owner)
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1, 'recipient_public_key' => self::rsaPublicKey('b')])
+            ->assertOk();
+    }
+
+    private function memberPublicKey(): string
+    {
+        return (string) UserKey::where('users', $this->member->id)->value('public_key');
     }
 
     public function test_my_key_reports_the_key_version_after_a_rotation(): void

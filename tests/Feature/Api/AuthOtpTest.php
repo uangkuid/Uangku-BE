@@ -74,8 +74,9 @@ class AuthOtpTest extends TestCase
 
         foreach (['register', 'forgot-password', 'change-password', 'pin', 'forgot-pin'] as $prefix) {
             foreach ([$this->email, $this->newEmail] as $email) {
+                // Guess counters are named after the session they count (OtpAttempts::key()) and
+                // expire with it; the emails are unique per test, so none is ever shared.
                 $redis->deleteRedis("{$prefix}:{$email}");
-                $redis->deleteRedis(OtpAttempts::key("{$prefix}:{$email}"));
             }
         }
 
@@ -280,8 +281,10 @@ class AuthOtpTest extends TestCase
     /** A wrong guess as a concurrent request makes it: a reserved slot, then the failure. */
     private static function wrongGuess(RedisRepository $redis, string $sessionKey): void
     {
-        if (OtpAttempts::reserve($redis, $sessionKey)) {
-            OtpAttempts::recordFailure($redis, $sessionKey);
+        $session = (string) $redis->getRedis($sessionKey);
+        $slot = OtpAttempts::reserve($redis, $sessionKey, $session);
+        if ($slot > 0) {
+            OtpAttempts::recordFailure($redis, $sessionKey, $session, $slot);
         }
     }
 
@@ -308,8 +311,10 @@ class AuthOtpTest extends TestCase
                 if (! $this->raced && str_contains($script, 'INCR')) {
                     // The concurrent fifth wrong guess lands right before this request's slot.
                     $this->raced = true;
-                    if (OtpAttempts::reserve($this, $keys[0])) {
-                        OtpAttempts::recordFailure($this, $keys[0]);
+                    $session = (string) $this->getRedis($keys[0]);
+                    $slot = OtpAttempts::reserve($this, $keys[0], $session);
+                    if ($slot > 0) {
+                        OtpAttempts::recordFailure($this, $keys[0], $session, $slot);
                     }
                 }
 
@@ -338,7 +343,8 @@ class AuthOtpTest extends TestCase
         for ($guess = 1; $guess < OtpAttempts::MAX_FAILURES; $guess++) {
             self::wrongGuess($redis, $this->sessionKey($endpoint));
         }
-        $this->assertTrue(OtpAttempts::reserve($redis, $this->sessionKey($endpoint))); // fifth, in flight
+        $session = (string) $redis->getRedis($this->sessionKey($endpoint));
+        $this->assertSame(5, OtpAttempts::reserve($redis, $this->sessionKey($endpoint), $session)); // fifth, in flight
 
         $this->submit($endpoint)
             ->assertStatus($rejected)
@@ -346,6 +352,74 @@ class AuthOtpTest extends TestCase
 
         $this->assertNull($redis->getRedis($this->sessionKey($endpoint)));
         $this->assertNothingChanged();
+    }
+
+    /**
+     * Only the guess holding the last slot may burn the session. Here a wrong fourth guess
+     * reports its failure after a correct request took slot five: the correct one still wins.
+     */
+    #[DataProvider('endpoints')]
+    public function test_a_late_failure_from_an_earlier_slot_does_not_burn_a_correct_fifth_guess(string $endpoint, int $success, int $rejected): void
+    {
+        $this->seedOtpSession($endpoint);
+        $redis = app(RedisRepository::class);
+        $sessionKey = $this->sessionKey($endpoint);
+        $session = (string) $redis->getRedis($sessionKey);
+        for ($guess = 1; $guess < 4; $guess++) {
+            self::wrongGuess($redis, $sessionKey);
+        }
+        $this->assertSame(4, OtpAttempts::reserve($redis, $sessionKey, $session)); // fourth, wrong, in flight
+
+        $this->app->instance(RedisRepository::class, new class($session) extends RedisRepositoryImplement
+        {
+            private bool $reported = false;
+
+            public function __construct(private string $session) {}
+
+            public function evalRedis(string $script, array $keys, array $args = []): mixed
+            {
+                $result = parent::evalRedis($script, $keys, $args);
+
+                if (! $this->reported && str_contains($script, 'INCR')) {
+                    // This request now holds slot five; the fourth reports its failure late.
+                    $this->reported = true;
+                    OtpAttempts::recordFailure($this, $keys[0], $this->session, 4);
+                }
+
+                return $result;
+            }
+        });
+
+        $this->submit($endpoint)->assertStatus($success);
+        $this->assertApplied($endpoint);
+    }
+
+    /**
+     * A resend replaces the OTP while requests against the old one are still in flight, with the
+     * old budget already used up. The new OTP starts with a fresh budget at once, and the old
+     * requests can neither charge it nor burn it.
+     */
+    #[DataProvider('endpoints')]
+    public function test_a_replaced_otp_is_untouched_by_requests_against_the_old_one(string $endpoint, int $success, int $rejected): void
+    {
+        $this->seedOtpSession($endpoint);
+        $redis = app(RedisRepository::class);
+        $sessionKey = $this->sessionKey($endpoint);
+        $old = (string) $redis->getRedis($sessionKey);
+        for ($guess = 1; $guess < OtpAttempts::MAX_FAILURES; $guess++) {
+            self::wrongGuess($redis, $sessionKey);
+        }
+        $this->assertSame(5, OtpAttempts::reserve($redis, $sessionKey, $old)); // last slot, in flight
+
+        $this->seedOtpSession($endpoint, '333333'); // the resend
+        $new = (string) $redis->getRedis($sessionKey);
+
+        $this->assertFalse(OtpAttempts::recordFailure($redis, $sessionKey, $old, 5));
+        $this->assertSame(OtpAttempts::STALE, OtpAttempts::reserve($redis, $sessionKey, $old));
+        $this->assertSame($new, $redis->getRedis($sessionKey));
+
+        $this->submit($endpoint, ['otp' => '333333'])->assertStatus($success);
+        $this->assertApplied($endpoint);
     }
 
     /** @return array<string, array{0: string}> */
@@ -494,15 +568,15 @@ class AuthOtpTest extends TestCase
             $this->submit($endpoint, ['otp' => '222222'])->assertStatus($rejected);
         }
 
-        // What /otp/send/* does when it issues a new OTP.
-        OtpAttempts::reset(app(RedisRepository::class), $this->sessionKey($endpoint));
-        $this->seedOtpSession($endpoint);
+        // What /otp/send/* does when it issues a new OTP: store a new session. Changed with the
+        // contract: there is no separate reset any more, the counter is bound to the session.
+        $this->seedOtpSession($endpoint, '333333');
         $this->travel(61)->seconds();
 
         $this->submit($endpoint, ['otp' => '222222'])
             ->assertStatus($rejected)
             ->assertJsonPath('message', 'Invalid OTP!');
-        $this->submit($endpoint)->assertStatus($success);
+        $this->submit($endpoint, ['otp' => '333333'])->assertStatus($success);
         $this->assertApplied($endpoint);
     }
 

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\FamilyMemberStatus;
 use App\Exceptions\FamilyException;
+use App\Exceptions\RecipientKeyChangedException;
 use App\Exceptions\RevisionConflictException;
 use App\Helpers\EncryptionHelper;
 use App\Http\Controllers\Controller;
@@ -383,25 +384,28 @@ class FamilyController extends Controller
             .'as an envelope v3 signed by the caller with context (family_member_keys, user_id, wrapped_private_key, '
             .'family id, key_version). Wrap only to a public key whose fingerprint the admin verified. key_version '
             .'names the family key the wrap was sealed for; if a rotation got there first the answer is 409 with '
-            .'data.key_version, and the admin re-wraps the current key.',
+            .'data.key_version, and the admin re-wraps the current key. recipient_public_key is the member public '
+            .'key (from pending-keys) the wrap was sealed to; if the member has replaced it since (credential reset), '
+            .'the answer is 409 without data.key_version, and the admin fetches pending-keys and verifies the new key.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['user_id', 'wrapped_private_key', 'key_version'],
+                required: ['user_id', 'wrapped_private_key', 'key_version', 'recipient_public_key'],
                 properties: [
                     new OA\Property(property: 'user_id', type: 'string'),
                     new OA\Property(property: 'wrapped_private_key', type: 'string', description: 'Envelope v3'),
                     new OA\Property(property: 'key_version', type: 'integer', description: 'The family key version the wrap was sealed for (the stored one)'),
+                    new OA\Property(property: 'recipient_public_key', type: 'string', description: 'The member public key the wrap was sealed to, exactly as pending-keys returned it'),
                 ]
             )
         ),
         responses: [
             new OA\Response(response: 200, description: 'Success grant family key', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'key_version is not the stored one; data.key_version is the stored one', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'key_version is not the stored one (data.key_version is the stored one), or recipient_public_key is no longer the member key', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -411,6 +415,7 @@ class FamilyController extends Controller
             'user_id' => 'required|string',
             'wrapped_private_key' => ['required', new EnvelopeV3((string) auth('api')->id())],
             'key_version' => 'required|integer|min:1',
+            'recipient_public_key' => 'required|string',
         ]);
 
         if ($validator->fails()) {
@@ -423,12 +428,15 @@ class FamilyController extends Controller
                 userId: $request->user_id,
                 wrappedPrivateKey: $request->wrapped_private_key,
                 keyVersion: $request->integer('key_version'),
+                recipientPublicKey: $request->string('recipient_public_key')->toString(),
                 token: $request->bearerToken()
             );
 
             return response()->json(new BaseResponse(200, 'Success grant family key.'));
         } catch (RevisionConflictException $e) {
             return response()->json(new BaseResponse(409, $e->getMessage(), ['key_version' => $e->currentRevision]), 409);
+        } catch (RecipientKeyChangedException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage()), 409);
         } catch (FamilyException $e) {
             Log::error('Failed to grant family key: '.$e->getMessage());
 

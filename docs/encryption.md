@@ -576,8 +576,8 @@ sequenceDiagram
     S ->> O: [{ user_id, public_key, sign_public_key }]
     O ->> O: fingerprint(member) — wajib Verified di KeyPinStore (Changed → blok)
     O ->> O: wrapped_for_member = EnvelopeV3(member.pub, famPriv, ctx member/id/key_version)
-    O ->> S: POST /family/{id}/member-key { user_id, wrapped_private_key, key_version }
-    S ->> S: key_version harus = tersimpan (baris family_keys dikunci saat menulis; selain itu 409)
+    O ->> S: POST /family/{id}/member-key { user_id, wrapped_private_key, key_version, recipient_public_key }
+    S ->> S: key_version harus = tersimpan dan recipient_public_key = public key member saat ini (baris family_keys dan user_keys dikunci saat menulis; selain itu 409)
     M ->> S: GET /family/{id}/my-key (poll)
     S ->> M: { public_key, wrapped_private_key, key_version, key_status: "granted" }
     M ->> M: verifikasi sig dengan sign_public_key admin (kid) dari pin lokal
@@ -677,7 +677,7 @@ flowchart LR
 | `POST /family/join`                     | `{ invitation_id, family_id }` (undangan sekali pakai)                                                                         | `{ public_key, wrapped_private_key?, key_status }`                            |
 | `GET /family/{id}/my-key`               | —                                                                                                                              | `{ public_key, wrapped_private_key?, key_version, key_status }`               |
 | `GET /family/{id}/pending-keys` (admin) | —                                                                                                                              | `[{ user_id, public_key, sign_public_key }]`                                  |
-| `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env), key_version }` — versi yang dipakai saat menyegel                                       | ok; `409` + `data.key_version` bila bukan versi tersimpan                     |
+| `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env), key_version, recipient_public_key }` — versi dan public key member yang dipakai saat menyegel | ok; `409` + `data.key_version` bila bukan versi tersimpan; `409` tanpa data bila member sudah mengganti key (reset) |
 | `POST /family/{id}/rotate-key` (admin)  | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env)}] }` (wajib semua pemegang kunci)                | `{ key_version }`; `409` + `data.key_version` bila bukan tersimpan + 1        |
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
@@ -705,7 +705,9 @@ Urutannya: `POST /auth/pin/init` → `POST /otp/send/pin` (mengembalikan `uuid`)
 
 - OTP salah, `uuid` salah, PIN salah, sesi kedaluwarsa (5 menit), atau field kosong → `400`, PIN tetap aktif.
 - PIN baru diperiksa setelah OTP dan `uuid` valid. Sesi OTP baru dihapus setelah berhasil, jadi PIN yang salah ketik bisa
-  dicoba ulang dengan OTP yang sama.
+  dicoba ulang dengan OTP yang sama. Tebakan PIN punya batas sendiri per sesi OTP (5 kali; tebakan PIN salah ke-5 →
+  `400 Too many invalid PIN attempts, please request a new OTP!`, sesi dihanguskan), dan OTP yang benar tidak memakan
+  jatah tebakan OTP.
 - Batas 5 request/menit dihitung per user dan **berbagi kuota** dengan `POST /auth/pin/verify` (lebih dari itu → `429`).
 
 **"Reset PIN" dari admin panel** menghapus hash PIN dan menonaktifkan PIN (`is_pin_enabled = false`). User membuat PIN
@@ -718,8 +720,11 @@ reset PIN oleh user.
 - `otp` wajib 6 digit dan `uuid` wajib string; keduanya dibandingkan persis (`hash_equals`).
 - **Batas tebakan per OTP:** 5 kali OTP/`uuid` salah untuk satu OTP yang diterbitkan → sesi dihanguskan
   (`OtpAttempts`, `400 Too many invalid OTP attempts, please request a new OTP!`) dan user harus meminta OTP baru.
-  Penghitungnya atomik di Redis, jadi tebakan paralel tidak bisa lolos di bawah batas. Berlaku untuk OTP register,
-  reset/ganti password, dan PIN. Throttle per route di bawah tetap berlaku di atasnya.
+  Penghitungnya atomik di Redis, jadi tebakan paralel tidak bisa lolos di bawah batas: setiap tebakan mengambil slot
+  bernomor sebelum dibandingkan, tebakan ke-6 ditolak tanpa dibandingkan, dan hanya tebakan salah di slot terakhir yang
+  menghanguskan sesi. Penghitung terikat ke satu sesi yang diterbitkan (namanya memuat hash nilai sesi), jadi OTP baru
+  langsung mendapat jatah baru, dan request yang membaca sesi lama tidak bisa menghitung atau menghanguskan penggantinya.
+  Berlaku untuk OTP register, reset/ganti password, dan PIN. Throttle per route di bawah tetap berlaku di atasnya.
 - Sesi yang belum pernah dikirimi OTP (`/otp/send/*` belum dipanggil) membalas `400 Invalid OTP!`. OTP salah pada
   register tetap `409`, pada reset dan ganti password `400`.
 - Route publik (`/auth/register`, `/auth/reset-password`, `/otp/send/register`, `/otp/send/forgot-password`): 10

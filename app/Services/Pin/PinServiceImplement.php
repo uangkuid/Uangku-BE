@@ -110,7 +110,7 @@ class PinServiceImplement extends Service implements PinService
         }
 
         // A session created by initPin() holds no OTP until /otp/send/pin is called.
-        $this->assertValidOtp("{$otpKey->value}:$email", $otpData, $otp, $uuid, 'Invalid OTP');
+        $this->assertValidOtp("{$otpKey->value}:$email", $isExist, $otp, $uuid, 'Invalid OTP');
 
         if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email", $isExist)) {
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
@@ -139,8 +139,9 @@ class PinServiceImplement extends Service implements PinService
      * (with its uuid) and the current PIN.
      *
      * The PIN is only evaluated once the OTP is valid, and the OTP session is
-     * only consumed on success so a mistyped PIN can be retried (the route is
-     * rate limited).
+     * only consumed on success so a mistyped PIN can be retried with the same
+     * OTP. PIN guesses are bounded per session (OtpAttempts::KIND_PIN) and do
+     * not use up the OTP guess budget.
      *
      * @throws AuthException|SecurityException
      */
@@ -156,10 +157,8 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException('PIN session expired please try again!');
         }
 
-        $otpData = json_decode($isExist, true);
-
         // A session created by initPin() holds no OTP until /otp/send/pin is called.
-        $this->assertValidOtp("{$otpKey->value}:$email", $otpData, $otp, $uuid, 'Invalid OTP');
+        $this->assertValidOtp("{$otpKey->value}:$email", $isExist, $otp, $uuid, 'Invalid OTP');
 
         $userConfig = $this->userConfigRepository->getUserConfig($user->id);
 
@@ -173,8 +172,30 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException('User Key not found');
         }
 
+        $sessionKey = "{$otpKey->value}:$email";
+
+        // The PIN guesses have their own budget on this OTP session, reserved before the PIN
+        // is compared, so a stolen OTP never buys unlimited PIN guesses.
+        $pinSlot = OtpAttempts::reserve($this->redisRepository, $sessionKey, $isExist, OtpAttempts::KIND_PIN);
+
+        if ($pinSlot === OtpAttempts::STALE) {
+            throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+        }
+
+        if ($pinSlot === OtpAttempts::BURNED) {
+            throw new AuthException(OtpAttempts::PIN_BURNED_MESSAGE);
+        }
+
         // The flag can be on without a hash on accounts reset by an older admin "Reset PIN".
         if ($userKey->hashed_pin === null || ! EncryptionHelper::validateSecret($pin, $userKey->hashed_pin)) {
+            // The OTP was right: hand its slot back, so correcting a mistyped PIN never eats
+            // the OTP budget. The PIN failure is charged to the PIN budget instead.
+            OtpAttempts::release($this->redisRepository, $sessionKey, $isExist);
+
+            if (OtpAttempts::recordFailure($this->redisRepository, $sessionKey, $isExist, $pinSlot, OtpAttempts::KIND_PIN)) {
+                throw new AuthException(OtpAttempts::PIN_BURNED_MESSAGE);
+            }
+
             throw new AuthException('Invalid PIN');
         }
 
@@ -243,10 +264,8 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException('Forgot PIN session expired please try again!');
         }
 
-        $otpData = json_decode($isExist, true);
-
         // A session created by forgotPin() holds no OTP until /otp/send/forgot-pin is called.
-        $this->assertValidOtp("{$otpKey->value}:$email", $otpData, $otp, $uuid, 'Invalid OTP!');
+        $this->assertValidOtp("{$otpKey->value}:$email", $isExist, $otp, $uuid, 'Invalid OTP!');
 
         if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email", $isExist)) {
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
@@ -264,15 +283,23 @@ class PinServiceImplement extends Service implements PinService
      *
      * @throws AuthException
      */
-    private function assertValidOtp(string $sessionKey, ?array $otpData, string $otp, string $uuid, string $invalidMessage): void
+    private function assertValidOtp(string $sessionKey, string $session, string $otp, string $uuid, string $invalidMessage): void
     {
+        $otpData = json_decode($session, true);
+
         if (! isset($otpData['otp'], $otpData['uuid'])) {
             throw new AuthException($invalidMessage);
         }
 
-        // Every guess takes a slot before it is compared, so concurrent requests can never
-        // get more than OtpAttempts::MAX_FAILURES guesses evaluated against one session.
-        if (! OtpAttempts::reserve($this->redisRepository, $sessionKey)) {
+        // Every guess takes a slot of this exact session before it is compared, so concurrent
+        // requests can never get more than OtpAttempts::MAX_FAILURES guesses evaluated.
+        $slot = OtpAttempts::reserve($this->redisRepository, $sessionKey, $session);
+
+        if ($slot === OtpAttempts::STALE) {
+            throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+        }
+
+        if ($slot === OtpAttempts::BURNED) {
             throw new AuthException(OtpAttempts::BURNED_MESSAGE);
         }
 
@@ -284,7 +311,7 @@ class PinServiceImplement extends Service implements PinService
             return;
         }
 
-        if (OtpAttempts::recordFailure($this->redisRepository, $sessionKey)) {
+        if (OtpAttempts::recordFailure($this->redisRepository, $sessionKey, $session, $slot)) {
             throw new AuthException(OtpAttempts::BURNED_MESSAGE);
         }
 

@@ -59,8 +59,8 @@ class PinOtpTest extends TestCase
     protected function tearDown(): void
     {
         foreach (['pin', 'forgot-pin'] as $prefix) {
+            // Guess counters are bound to their session (OtpAttempts::key()) and expire with it.
             app(RedisRepository::class)->deleteRedis("{$prefix}:{$this->email}");
-            app(RedisRepository::class)->deleteRedis(OtpAttempts::key("{$prefix}:{$this->email}"));
         }
 
         parent::tearDown();

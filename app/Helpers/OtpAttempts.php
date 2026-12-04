@@ -7,18 +7,27 @@ use App\Repositories\Redis\RedisRepository;
 /**
  * Caps guesses per issued OTP. Route throttles alone only slow guessing down:
  * a 6-digit OTP with an unlimited number of sessions falls to a patient
- * attacker. A session evaluates at most MAX_FAILURES guesses; the one that
- * uses up the budget with a wrong OTP burns it, and the user has to request a
- * new OTP.
+ * attacker. A session evaluates at most MAX_FAILURES guesses; a wrong guess in
+ * the last slot burns it, and the user has to request a new OTP.
  *
- * Every guess, right or wrong, first takes a slot with reserve() (one atomic
- * INCR) and is only compared once it holds one. Concurrency therefore cannot
- * stretch the budget: a sixth request is refused before its OTP is looked at,
- * whatever order the earlier five finish in. Burning and consuming are each
- * one Redis script as well, so a request that read the session before it was
- * burned, consumed or replaced cannot claim it. A burn removes the counter with
- * the session: the claim compares the session itself, so a fresh count against a
- * session that no longer exists can never win.
+ * Every guess, right or wrong, first takes a numbered slot with reserve() (one
+ * atomic INCR) and is only compared once it holds one. Concurrency therefore
+ * cannot stretch the budget: a sixth request is refused before its OTP is looked
+ * at, whatever order the earlier five finish in. Only the guess that holds the
+ * last slot can burn the session, so a late failure from an earlier slot never
+ * burns a session that a correct guess in the last slot is about to claim.
+ *
+ * The budget belongs to one issued session: its counter is named after a hash of
+ * the session value. A new OTP therefore starts with a fresh counter the moment
+ * it is stored (no separate reset to race with), and every script first checks
+ * that the session still holds the value the request read. A request that read
+ * an older session can neither charge nor burn its replacement, and one that
+ * read a session since burned, consumed or replaced cannot claim it.
+ *
+ * deletePin() needs a second factor after the OTP (the current PIN). Its PIN
+ * guesses have their own budget (KIND_PIN) on the same session, and a correct OTP
+ * hands its slot back (release()), so mistyping the PIN does not eat the OTP
+ * budget while the PIN guesses stay bounded.
  */
 final class OtpAttempts
 {
@@ -27,69 +36,117 @@ final class OtpAttempts
     /** Same lifetime as an OTP session (OtpServiceImplement::$ttl). */
     public const TTL = 300;
 
+    public const KIND_OTP = 'otp';
+
+    public const KIND_PIN = 'pin';
+
     public const BURNED_MESSAGE = 'Too many invalid OTP attempts, please request a new OTP!';
+
+    public const PIN_BURNED_MESSAGE = 'Too many invalid PIN attempts, please request a new OTP!';
 
     public const CONSUMED_MESSAGE = 'OTP session expired, please request a new OTP!';
 
+    /** reserve(): the session no longer holds the value the request read. */
+    public const STALE = -1;
+
+    /** reserve(): the budget is spent and the session has been burned. */
+    public const BURNED = 0;
+
     /**
-     * KEYS: session, counter. ARGV: ttl, max. Returns 1 while the guess fits the budget; past
-     * it the session is deleted (burned) and 0 is returned.
+     * KEYS: session, counter. ARGV: expected session, ttl, max. Returns the slot taken (1..max);
+     * past the budget the session is burned and 0 is returned; -1 when the session is stale.
      */
     private const RESERVE = <<<'LUA'
+        if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end
         local n = redis.call('INCR', KEYS[2])
-        if n == 1 then redis.call('EXPIRE', KEYS[2], ARGV[1]) end
-        if n > tonumber(ARGV[2]) then
+        if n == 1 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
+        if n > tonumber(ARGV[3]) then
             redis.call('DEL', KEYS[1], KEYS[2])
             return 0
         end
-        return 1
+        return n
         LUA;
 
-    /** KEYS: session, counter. ARGV: max. Burns the session once the budget is used up. */
+    /**
+     * KEYS: session, counter. ARGV: expected session, slot, max. Burns the session only for a
+     * wrong guess in the last slot, and only while the session is the one that was guessed at.
+     */
     private const RECORD_FAILURE = <<<'LUA'
-        if tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[1]) then
+        if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+        if tonumber(ARGV[2]) >= tonumber(ARGV[3]) then
             redis.call('DEL', KEYS[1], KEYS[2])
             return 1
         end
         return 0
         LUA;
 
-    /** KEYS: session, counter. ARGV: validated session. Returns 1 when claimed. */
+    /** KEYS: session, counter. ARGV: expected session. Hands a slot back. */
+    private const RELEASE = <<<'LUA'
+        if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+        if tonumber(redis.call('GET', KEYS[2]) or '0') > 0 then
+            redis.call('DECR', KEYS[2])
+            return 1
+        end
+        return 0
+        LUA;
+
+    /** KEYS: session, counters... ARGV: validated session. Returns 1 when claimed. */
     private const CONSUME = <<<'LUA'
         if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-        redis.call('DEL', KEYS[1], KEYS[2])
+        redis.call('DEL', unpack(KEYS))
         return 1
         LUA;
 
-    public static function key(string $sessionKey): string
+    /** The counter of one issued session: a new OTP never shares it. */
+    public static function key(string $sessionKey, string $session, string $kind = self::KIND_OTP): string
     {
-        return "{$sessionKey}:attempts";
+        return "{$sessionKey}:attempts:{$kind}:".hash('sha256', $session);
     }
 
     /**
-     * Take one guess from the session's budget, before comparing the OTP. False means the
-     * budget is spent (the session is burned): refuse without looking at the OTP.
+     * Take one guess from the session's budget, before comparing anything. Returns the slot
+     * (1..MAX_FAILURES); BURNED means the budget is spent and the session was burned, STALE
+     * that $session is no longer the stored session. Refuse without comparing unless > 0.
      */
-    public static function reserve(RedisRepository $redis, string $sessionKey): bool
-    {
+    public static function reserve(
+        RedisRepository $redis,
+        string $sessionKey,
+        string $session,
+        string $kind = self::KIND_OTP,
+    ): int {
         return (int) $redis->evalRedis(
             self::RESERVE,
-            [$sessionKey, self::key($sessionKey)],
-            [self::TTL, self::MAX_FAILURES],
-        ) === 1;
+            [$sessionKey, self::key($sessionKey, $session, $kind)],
+            [$session, self::TTL, self::MAX_FAILURES],
+        );
     }
 
     /**
-     * A reserved guess turned out wrong. Returns true when it was the last one in the
-     * budget, in which case the OTP session has been deleted in the same step.
+     * The guess in $slot turned out wrong. Returns true when it held the last slot, in which
+     * case the session has been deleted in the same step.
      */
-    public static function recordFailure(RedisRepository $redis, string $sessionKey): bool
-    {
+    public static function recordFailure(
+        RedisRepository $redis,
+        string $sessionKey,
+        string $session,
+        int $slot,
+        string $kind = self::KIND_OTP,
+    ): bool {
         return (int) $redis->evalRedis(
             self::RECORD_FAILURE,
-            [$sessionKey, self::key($sessionKey)],
-            [self::MAX_FAILURES],
+            [$sessionKey, self::key($sessionKey, $session, $kind)],
+            [$session, $slot, self::MAX_FAILURES],
         ) === 1;
+    }
+
+    /** Hand a reserved slot back: the guess in it was right. */
+    public static function release(
+        RedisRepository $redis,
+        string $sessionKey,
+        string $session,
+        string $kind = self::KIND_OTP,
+    ): void {
+        $redis->evalRedis(self::RELEASE, [$sessionKey, self::key($sessionKey, $session, $kind)], [$session]);
     }
 
     /**
@@ -103,14 +160,12 @@ final class OtpAttempts
     {
         return (int) $redis->evalRedis(
             self::CONSUME,
-            [$sessionKey, self::key($sessionKey)],
+            [
+                $sessionKey,
+                self::key($sessionKey, $validatedSession, self::KIND_OTP),
+                self::key($sessionKey, $validatedSession, self::KIND_PIN),
+            ],
             [$validatedSession],
         ) === 1;
-    }
-
-    /** Forget past guesses: a fresh OTP was issued. */
-    public static function reset(RedisRepository $redis, string $sessionKey): void
-    {
-        $redis->deleteRedis(self::key($sessionKey));
     }
 }
