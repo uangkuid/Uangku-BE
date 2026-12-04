@@ -25,4 +25,12 @@ interface RedisRepository extends Repository
      * left alone, and of two concurrent claims only one wins.
      */
     public function claimRedis(string $key, string $expected): bool;
+
+    /**
+     * Run a Lua script atomically: no other Redis command runs between its steps.
+     *
+     * @param  list<string>  $keys
+     * @param  list<string|int>  $args
+     */
+    public function evalRedis(string $script, array $keys, array $args = []): mixed;
 }

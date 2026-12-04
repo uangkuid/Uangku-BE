@@ -257,13 +257,13 @@ class AuthOtpTest extends TestCase
         {
             public function __construct(private string $replacement) {}
 
-            public function claimRedis(string $key, string $expected): bool
+            public function evalRedis(string $script, array $keys, array $args = []): mixed
             {
                 // Between this request's read and its claim, the session it validated was
                 // consumed and a newer OTP session was written under the same key.
-                $this->storeRedis($key, $this->replacement, 300);
+                $this->storeRedis($keys[0], $this->replacement, 300);
 
-                return parent::claimRedis($key, $expected);
+                return parent::evalRedis($script, $keys, $args);
             }
         });
 
@@ -274,6 +274,41 @@ class AuthOtpTest extends TestCase
         // The stale claim must not delete the newer session.
         $this->assertSame($replacement, app(RedisRepository::class)->getRedis($this->sessionKey($endpoint)));
 
+        $this->assertNothingChanged();
+    }
+
+    /**
+     * The interleaving of the failure cap: a correct request read the session, then the fifth
+     * wrong guess (from a concurrent request) was counted before the correct one claimed it.
+     * The burn and the claim are each atomic, so the correct request finds nothing to claim.
+     */
+    #[DataProvider('endpoints')]
+    public function test_a_correct_otp_cannot_claim_a_session_burned_after_it_was_read(string $endpoint, int $success, int $rejected): void
+    {
+        $this->seedOtpSession($endpoint);
+        $redis = app(RedisRepository::class);
+        for ($guess = 1; $guess < OtpAttempts::MAX_FAILURES; $guess++) {
+            $this->assertFalse(OtpAttempts::recordFailure($redis, $this->sessionKey($endpoint)));
+        }
+
+        $this->app->instance(RedisRepository::class, new class extends RedisRepositoryImplement
+        {
+            public function evalRedis(string $script, array $keys, array $args = []): mixed
+            {
+                if (str_contains($script, '~= ARGV[1]')) {
+                    // The concurrent fifth wrong guess lands right before this claim.
+                    OtpAttempts::recordFailure($this, $keys[0]);
+                }
+
+                return parent::evalRedis($script, $keys, $args);
+            }
+        });
+
+        $this->submit($endpoint)
+            ->assertStatus($rejected)
+            ->assertJsonPath('message', OtpAttempts::CONSUMED_MESSAGE);
+
+        $this->assertNull($redis->getRedis($this->sessionKey($endpoint)));
         $this->assertNothingChanged();
     }
 

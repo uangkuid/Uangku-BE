@@ -274,8 +274,8 @@ class PinServiceImplement extends Service implements PinService
         $uuidMatches = hash_equals((string) $otpData['uuid'], $uuid);
 
         if ($otpMatches && $uuidMatches) {
-            OtpAttempts::reset($this->redisRepository, $sessionKey);
-
+            // The counter is cleared only by OtpAttempts::consume(), atomically with the claim:
+            // a match must not reset it while a concurrent wrong guess is burning the session.
             return;
         }
 

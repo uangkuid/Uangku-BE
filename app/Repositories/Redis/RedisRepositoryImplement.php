@@ -42,6 +42,11 @@ class RedisRepositoryImplement extends Eloquent implements RedisRepository
             return 0
             LUA;
 
-        return (int) Redis::eval($script, 1, $key, $expected) === 1;
+        return (int) $this->evalRedis($script, [$key], [$expected]) === 1;
+    }
+
+    public function evalRedis(string $script, array $keys, array $args = []): mixed
+    {
+        return Redis::eval($script, count($keys), ...$keys, ...$args);
     }
 }
