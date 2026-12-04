@@ -46,13 +46,15 @@ final class OtpAttempts
     public const CONSUMED_MESSAGE = 'OTP session expired, please request a new OTP!';
 
     /**
-     * Atomically claim the OTP session before anything is written. Only one request can
-     * win: a concurrent request with the same OTP, or one that read the session before
-     * a fifth wrong guess burned it, gets false and must not change anything.
+     * Atomically claim the OTP session before anything is written, and only if it still holds
+     * $validatedSession (the exact value the OTP was checked against). Only one request can
+     * win: a concurrent request with the same OTP, one that read the session before a fifth
+     * wrong guess burned it, or one whose session was replaced by a newer OTP gets false and
+     * must not change anything (a replacement session is left untouched).
      */
-    public static function consume(RedisRepository $redis, string $sessionKey): bool
+    public static function consume(RedisRepository $redis, string $sessionKey, string $validatedSession): bool
     {
-        if (! $redis->claimRedis($sessionKey)) {
+        if (! $redis->claimRedis($sessionKey, $validatedSession)) {
             return false;
         }
 

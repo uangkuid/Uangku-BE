@@ -19,8 +19,10 @@ interface RedisRepository extends Repository
     public function incrementRedis(string $key, int $expire): int;
 
     /**
-     * Delete a key and report whether this call is the one that removed it.
-     * Use it to consume a one-time value (e.g. an invitation) race-free.
+     * Delete $key only while it still holds $expected (one atomic compare-and-delete), and
+     * report whether this call removed it. Use it to consume the one-time value that was
+     * validated (an OTP session, an invitation): a replacement written in the meantime is
+     * left alone, and of two concurrent claims only one wins.
      */
-    public function claimRedis(string $key): bool;
+    public function claimRedis(string $key, string $expected): bool;
 }

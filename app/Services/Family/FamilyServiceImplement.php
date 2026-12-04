@@ -243,21 +243,22 @@ class FamilyServiceImplement extends Service implements FamilyService
         }
 
         $invitationKey = RedisKey::FamilyInvitation->value.":{$familyId}";
-        $familyInvitation = $this->redisRepository->getRedis(key: $invitationKey);
+        $storedInvitation = $this->redisRepository->getRedis(key: $invitationKey);
 
-        if ($familyInvitation == null) {
+        if ($storedInvitation == null) {
             throw new FamilyException('Family invitation not found');
         }
 
-        $familyInvitation = json_decode($familyInvitation, true);
+        $familyInvitation = json_decode($storedInvitation, true);
 
         if (! is_array($familyInvitation) || ! hash_equals((string) ($familyInvitation['id'] ?? ''), $invitationId)) {
             throw new FamilyException('Family invitation not valid');
         }
 
-        // An invitation admits one person. Claiming it is the DEL itself, so of
-        // two concurrent joins only the one that actually removed the key wins.
-        if (! $this->redisRepository->claimRedis($invitationKey)) {
+        // An invitation admits one person. Claiming it is an atomic compare-and-delete of
+        // the invitation validated above: of two concurrent joins only one wins, and a
+        // newer invitation stored in the meantime is left for its own recipient.
+        if (! $this->redisRepository->claimRedis($invitationKey, $storedInvitation)) {
             throw new FamilyException('Family invitation not found');
         }
 
@@ -341,13 +342,18 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User not found');
         }
 
-        $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
+        // One snapshot: a shared lock on the family key row means a rotation (which holds it
+        // exclusively) cannot commit between the two reads, so the wrap always matches the
+        // returned public key and key_version.
+        [$familyKey, $memberKey] = DB::transaction(function () use ($familyId, $user) {
+            $familyKey = FamilyKey::where('family', $familyId)->sharedLock()->first();
+
+            return [$familyKey, $familyKey ? $this->familyMemberKeyRepository->getMemberKey($familyId, $user->id) : null];
+        });
 
         if ($familyKey == null) {
             throw new FamilyException('Family Key not found');
         }
-
-        $memberKey = $this->familyMemberKeyRepository->getMemberKey($familyId, $user->id);
 
         return [
             'public_key' => $familyKey->public_key,
@@ -400,16 +406,21 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
         }
 
-        $missing = array_diff(
-            $this->familyMemberKeyRepository->getKeyedActiveUserIds($familyId),
-            array_column($memberKeys, 'user_id')
-        );
-
-        if ($missing !== []) {
-            throw new FamilyException('Every member holding the family key must get the rotated key');
-        }
-
         DB::transaction(function () use ($familyKey, $familyId, $publicKey, $keyVersion, $memberKeys) {
+            // Same row lock as grantMemberKey, taken before the coverage check and held until
+            // the wraps are replaced: a grant that committed first makes its member required
+            // here, and one that comes later waits and then gets a 409.
+            FamilyKey::whereKey($familyKey->getKey())->lockForUpdate()->first();
+
+            $missing = array_diff(
+                $this->familyMemberKeyRepository->getKeyedActiveUserIds($familyId),
+                array_column($memberKeys, 'user_id')
+            );
+
+            if ($missing !== []) {
+                throw new FamilyException('Every member holding the family key must get the rotated key');
+            }
+
             $affected = FamilyKey::whereKey($familyKey->getKey())
                 ->where('key_version', $keyVersion - 1)
                 ->update(['public_key' => $publicKey, 'key_version' => $keyVersion]);

@@ -112,7 +112,7 @@ class PinServiceImplement extends Service implements PinService
         // A session created by initPin() holds no OTP until /otp/send/pin is called.
         $this->assertValidOtp("{$otpKey->value}:$email", $otpData, $otp, $uuid, 'Invalid OTP');
 
-        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email")) {
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email", $isExist)) {
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 
@@ -178,7 +178,7 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException('Invalid PIN');
         }
 
-        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email")) {
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email", $isExist)) {
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 
@@ -248,7 +248,7 @@ class PinServiceImplement extends Service implements PinService
         // A session created by forgotPin() holds no OTP until /otp/send/forgot-pin is called.
         $this->assertValidOtp("{$otpKey->value}:$email", $otpData, $otp, $uuid, 'Invalid OTP!');
 
-        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email")) {
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email", $isExist)) {
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 

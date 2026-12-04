@@ -252,19 +252,27 @@ class AuthOtpTest extends TestCase
     public function test_a_correct_otp_whose_session_was_claimed_meanwhile_changes_nothing(string $endpoint, int $success, int $rejected): void
     {
         $this->seedOtpSession($endpoint);
-        $this->app->instance(RedisRepository::class, new class extends RedisRepositoryImplement
+        $replacement = json_encode(['email' => 'x', 'otp' => '999999', 'uuid' => 'newer-session']);
+        $this->app->instance(RedisRepository::class, new class($replacement) extends RedisRepositoryImplement
         {
-            public function claimRedis(string $key): bool
-            {
-                parent::claimRedis($key);
+            public function __construct(private string $replacement) {}
 
-                return false; // A concurrent request got there first.
+            public function claimRedis(string $key, string $expected): bool
+            {
+                // Between this request's read and its claim, the session it validated was
+                // consumed and a newer OTP session was written under the same key.
+                $this->storeRedis($key, $this->replacement, 300);
+
+                return parent::claimRedis($key, $expected);
             }
         });
 
         $this->submit($endpoint)
             ->assertStatus($rejected)
             ->assertJsonPath('message', OtpAttempts::CONSUMED_MESSAGE);
+
+        // The stale claim must not delete the newer session.
+        $this->assertSame($replacement, app(RedisRepository::class)->getRedis($this->sessionKey($endpoint)));
 
         $this->assertNothingChanged();
     }

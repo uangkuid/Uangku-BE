@@ -79,7 +79,7 @@ class AuthServiceImplement extends Service implements AuthService
 
             $this->assertValidOtp("{$otpKey->value}:{$email}", $otpData, $otp, $uuid);
 
-            if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}")) {
+            if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}", $otpData)) {
                 throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
             }
         }
@@ -297,7 +297,7 @@ class AuthServiceImplement extends Service implements AuthService
 
         $this->assertValidOtp("{$otpKey->value}:{$email}", $isExist, $otp, $uuid);
 
-        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}")) {
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}", $isExist)) {
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 
@@ -364,7 +364,7 @@ class AuthServiceImplement extends Service implements AuthService
 
         $this->assertValidOtp("{$otpKey->value}:{$email}", $isExist, $otp, $uuid);
 
-        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}")) {
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}", $isExist)) {
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 

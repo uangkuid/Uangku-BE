@@ -2,12 +2,14 @@
 
 namespace Tests\Feature\Api;
 
+use App\Enums\RedisKey;
 use App\Helpers\EncryptionHelper;
 use App\Models\FamilyMemberKey;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Repositories\FamilyMemberKey\FamilyMemberKeyRepository;
 use App\Repositories\Redis\RedisRepository;
+use App\Repositories\Redis\RedisRepositoryImplement;
 use App\Services\Auth\AuthService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -84,6 +86,33 @@ class FamilyKeyHardeningTest extends TestCase
             ->assertStatus(400)
             ->assertJsonPath('message', 'Family invitation not found');
         $this->assertDatabaseMissing('family_members', ['user' => $second->id]);
+    }
+
+    /** A join validated against invitation A must not consume invitation B issued in the meantime. */
+    public function test_a_join_never_consumes_a_newer_invitation(): void
+    {
+        $invitationId = $this->invite($this->owner);
+        $replacement = json_encode(['id' => 'newer-invitation']);
+        $this->app->instance(RedisRepository::class, new class($replacement) extends RedisRepositoryImplement
+        {
+            public function __construct(private string $replacement) {}
+
+            public function claimRedis(string $key, string $expected): bool
+            {
+                // The admin re-invited between this join's read and its claim.
+                $this->storeRedis($key, $this->replacement, 300);
+
+                return parent::claimRedis($key, $expected);
+            }
+        });
+
+        $joiner = $this->createUser();
+        $this->join($joiner, $invitationId)
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Family invitation not found');
+
+        $this->assertDatabaseMissing('family_members', ['user' => $joiner->id]);
+        $this->assertSame($replacement, app(RedisRepository::class)->getRedis(RedisKey::FamilyInvitation->value.":{$this->family->id}"));
     }
 
     public function test_a_wrong_invitation_id_does_not_use_up_the_invitation(): void
