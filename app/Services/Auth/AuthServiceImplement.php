@@ -443,12 +443,17 @@ class AuthServiceImplement extends Service implements AuthService
             throw new OtpNotIssuedException('Invalid OTP!');
         }
 
+        // Every guess takes a slot before it is compared, so concurrent requests can never
+        // get more than OtpAttempts::MAX_FAILURES guesses evaluated against one session.
+        if (! OtpAttempts::reserve($this->redisRepository, $sessionKey)) {
+            throw new AuthException(OtpAttempts::BURNED_MESSAGE);
+        }
+
         $otpMatches = hash_equals((string) $otpData['otp'], $otp);
         $uuidMatches = hash_equals((string) $otpData['uuid'], $uuid);
 
         if ($otpMatches && $uuidMatches) {
-            // The counter is cleared only by OtpAttempts::consume(), atomically with the claim:
-            // a match must not reset it while a concurrent wrong guess is burning the session.
+            // The counter is cleared only by OtpAttempts::consume(), atomically with the claim.
             return;
         }
 

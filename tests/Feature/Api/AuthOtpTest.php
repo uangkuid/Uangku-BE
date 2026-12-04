@@ -277,10 +277,18 @@ class AuthOtpTest extends TestCase
         $this->assertNothingChanged();
     }
 
+    /** A wrong guess as a concurrent request makes it: a reserved slot, then the failure. */
+    private static function wrongGuess(RedisRepository $redis, string $sessionKey): void
+    {
+        if (OtpAttempts::reserve($redis, $sessionKey)) {
+            OtpAttempts::recordFailure($redis, $sessionKey);
+        }
+    }
+
     /**
-     * The interleaving of the failure cap: a correct request read the session, then the fifth
-     * wrong guess (from a concurrent request) was counted before the correct one claimed it.
-     * The burn and the claim are each atomic, so the correct request finds nothing to claim.
+     * A correct request read the session, then a concurrent fifth wrong guess burned it before
+     * the correct one took its slot. The burn deletes the session atomically, so the correct
+     * request, though its stale copy matches, has nothing left to claim and writes nothing.
      */
     #[DataProvider('endpoints')]
     public function test_a_correct_otp_cannot_claim_a_session_burned_after_it_was_read(string $endpoint, int $success, int $rejected): void
@@ -288,16 +296,21 @@ class AuthOtpTest extends TestCase
         $this->seedOtpSession($endpoint);
         $redis = app(RedisRepository::class);
         for ($guess = 1; $guess < OtpAttempts::MAX_FAILURES; $guess++) {
-            $this->assertFalse(OtpAttempts::recordFailure($redis, $this->sessionKey($endpoint)));
+            self::wrongGuess($redis, $this->sessionKey($endpoint));
         }
 
         $this->app->instance(RedisRepository::class, new class extends RedisRepositoryImplement
         {
+            private bool $raced = false;
+
             public function evalRedis(string $script, array $keys, array $args = []): mixed
             {
-                if (str_contains($script, '~= ARGV[1]')) {
-                    // The concurrent fifth wrong guess lands right before this claim.
-                    OtpAttempts::recordFailure($this, $keys[0]);
+                if (! $this->raced && str_contains($script, 'INCR')) {
+                    // The concurrent fifth wrong guess lands right before this request's slot.
+                    $this->raced = true;
+                    if (OtpAttempts::reserve($this, $keys[0])) {
+                        OtpAttempts::recordFailure($this, $keys[0]);
+                    }
                 }
 
                 return parent::evalRedis($script, $keys, $args);
@@ -307,6 +320,29 @@ class AuthOtpTest extends TestCase
         $this->submit($endpoint)
             ->assertStatus($rejected)
             ->assertJsonPath('message', OtpAttempts::CONSUMED_MESSAGE);
+
+        $this->assertNull($redis->getRedis($this->sessionKey($endpoint)));
+        $this->assertNothingChanged();
+    }
+
+    /**
+     * The other order: four failures are counted and a fifth wrong request holds its slot but
+     * has not reported its failure yet. A correct sixth guess must still be refused, without
+     * being compared: the budget counts guesses evaluated, not failures reported.
+     */
+    #[DataProvider('endpoints')]
+    public function test_a_sixth_guess_is_refused_while_the_fifth_is_still_in_flight(string $endpoint, int $success, int $rejected): void
+    {
+        $this->seedOtpSession($endpoint);
+        $redis = app(RedisRepository::class);
+        for ($guess = 1; $guess < OtpAttempts::MAX_FAILURES; $guess++) {
+            self::wrongGuess($redis, $this->sessionKey($endpoint));
+        }
+        $this->assertTrue(OtpAttempts::reserve($redis, $this->sessionKey($endpoint))); // fifth, in flight
+
+        $this->submit($endpoint)
+            ->assertStatus($rejected)
+            ->assertJsonPath('message', OtpAttempts::BURNED_MESSAGE);
 
         $this->assertNull($redis->getRedis($this->sessionKey($endpoint)));
         $this->assertNothingChanged();
