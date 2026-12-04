@@ -19,6 +19,7 @@ use App\Models\WalletTransaction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\BuildsFamilies;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 /**
@@ -29,6 +30,7 @@ use Tests\TestCase;
 class FamilyMembershipStatusTest extends TestCase
 {
     use BuildsFamilies, RefreshDatabase;
+    use CryptoFixtures;
 
     protected function setUp(): void
     {
@@ -45,8 +47,9 @@ class FamilyMembershipStatusTest extends TestCase
 
         $this->asUser($this->member)
             ->postJson('/api/wallet', [
-                'name' => 'ciphertext-name',
-                'amount' => 'ciphertext-amount',
+                'id' => self::clientId(),
+                'name' => self::envelope($this->member->id),
+                'amount' => self::envelope($this->member->id),
                 'family_id' => $this->family->id,
             ])
             ->assertStatus(400)
@@ -352,10 +355,11 @@ class FamilyMembershipStatusTest extends TestCase
 
         $this->asUser($this->owner)
             ->postJson("/api/family/{$this->family->id}/rotate-key", [
-                'public_key' => 'new-public-key',
+                'public_key' => self::rsaPublicKey('b'),
+                'key_version' => 2,
                 'member_keys' => [
-                    ['user_id' => $this->owner->id, 'wrapped_private_key' => 'new-owner-key'],
-                    ['user_id' => $this->member->id, 'wrapped_private_key' => 'new-member-key'],
+                    ['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->owner->id)],
+                    ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id)],
                 ],
             ])
             ->assertStatus(400)
@@ -385,10 +389,16 @@ class FamilyMembershipStatusTest extends TestCase
         UserKey::factory()->create(['users' => $this->member->id]);
 
         $this->asUser($this->member)
-            ->postJson('/api/wallet', ['name' => 'ciphertext-name', 'amount' => 'ciphertext-amount'])
+            ->postJson('/api/wallet', [
+                'id' => $id = self::clientId(),
+                'name' => self::envelope($this->member->id),
+                'amount' => self::envelope($this->member->id),
+            ])
             ->assertStatus(201)
             ->assertJsonPath('status', 201)
-            ->assertJsonPath('message', 'Wallet created successfully.');
+            ->assertJsonPath('message', 'Wallet created successfully.')
+            ->assertJsonPath('data.id', $id)
+            ->assertJsonPath('data.revision', 1);
     }
 
     private function setMembership(User $user, FamilyMemberStatus $status, ?RoleFamily $role = null): void

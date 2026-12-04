@@ -14,9 +14,11 @@ class EncryptionHelperTest extends TestCase
         parent::setUp();
         // >= 32 chars: AppServiceProvider::assertMinimumPepperLength() rejects
         // a shorter-but-set value at boot.
-        putenv('MAIN_SALT_KEY=test_salt_key_67890_extended_32ch');
-        putenv('MAIN_SYSTEM_KEY=test_system_key_12345_extended_32c');
-        putenv('MAIN_BLIND_INDEX_KEY=test_blind_index_key_abcde_ext32c');
+        config([
+            'uangku.salt_key' => 'test_salt_key_67890_extended_32ch',
+            'uangku.system_key' => 'test_system_key_12345_extended_32c',
+            'uangku.blind_index_key' => 'test_blind_index_key_abcde_ext32c',
+        ]);
     }
 
     public function test_aes_gcm_encrypt_decrypt_round_trip(): void
@@ -144,7 +146,7 @@ class EncryptionHelperTest extends TestCase
      */
     public function test_hash_secret_rejects_wrong_secret_even_with_long_pepper(): void
     {
-        putenv('MAIN_SALT_KEY='.str_repeat('A', 88));
+        config(['uangku.salt_key' => str_repeat('A', 88)]);
 
         $hashed = EncryptionHelper::hashSecret('123456');
 
@@ -195,7 +197,7 @@ class EncryptionHelperTest extends TestCase
 
     public function test_encrypt_system_throws_when_key_not_configured(): void
     {
-        $this->unsetEnv('MAIN_SYSTEM_KEY');
+        config(['uangku.system_key' => null]);
 
         $this->expectException(EncryptionException::class);
         EncryptionHelper::encryptSystem('data');
@@ -203,19 +205,9 @@ class EncryptionHelperTest extends TestCase
 
     public function test_blind_index_throws_when_key_not_configured(): void
     {
-        $this->unsetEnv('MAIN_BLIND_INDEX_KEY');
+        config(['uangku.blind_index_key' => null]);
 
         $this->expectException(EncryptionException::class);
         EncryptionHelper::blindIndex('someone@example.com');
-    }
-
-    /**
-     * putenv() alone doesn't clear $_ENV/$_SERVER, which phpunit.xml <env>
-     * values populate — env() checks those first, so all three must be cleared.
-     */
-    private function unsetEnv(string $key): void
-    {
-        putenv($key);
-        unset($_ENV[$key], $_SERVER[$key]);
     }
 }

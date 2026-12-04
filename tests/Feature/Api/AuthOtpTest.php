@@ -3,13 +3,18 @@
 namespace Tests\Feature\Api;
 
 use App\Helpers\EncryptionHelper;
+use App\Helpers\OtpAttempts;
+use App\Helpers\TokenHelper;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Repositories\Otp\OtpRepository;
 use App\Repositories\Redis\RedisRepository;
+use App\Services\UserSession\UserSessionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 /**
@@ -20,6 +25,7 @@ use Tests\TestCase;
  */
 class AuthOtpTest extends TestCase
 {
+    use CryptoFixtures;
     use RefreshDatabase;
 
     private const OTP = '111111';
@@ -66,8 +72,10 @@ class AuthOtpTest extends TestCase
         $redis = app(RedisRepository::class);
 
         foreach (['register', 'forgot-password', 'change-password', 'pin', 'forgot-pin'] as $prefix) {
-            $redis->deleteRedis("{$prefix}:{$this->email}");
-            $redis->deleteRedis("{$prefix}:{$this->newEmail}");
+            foreach ([$this->email, $this->newEmail] as $email) {
+                $redis->deleteRedis("{$prefix}:{$email}");
+                $redis->deleteRedis(OtpAttempts::key("{$prefix}:{$email}"));
+            }
         }
 
         foreach ($this->redisKeys as $key) {
@@ -136,21 +144,26 @@ class AuthOtpTest extends TestCase
                 'email' => $this->newEmail,
                 'salt' => base64_encode(random_bytes(16)),
                 'auth_key' => self::NEW_AUTH_KEY,
-                'public_key' => base64_encode('public-key'),
+                'public_key' => self::rsaPublicKey(),
                 'wrapped_private_key' => 'ciphertext',
+                'sign_public_key' => self::ecPublicKey(),
+                'wrapped_sign_private_key' => 'ciphertext',
             ],
             self::RESET => [
                 'email' => $this->email,
                 'new_salt' => base64_encode(random_bytes(16)),
                 'new_auth_key' => self::NEW_AUTH_KEY,
-                'new_public_key' => base64_encode('public-key'),
+                'new_public_key' => self::rsaPublicKey(),
                 'new_wrapped_private_key' => 'ciphertext',
+                'new_sign_public_key' => self::ecPublicKey(),
+                'new_wrapped_sign_private_key' => 'ciphertext',
             ],
             self::CHANGE => [
                 'old_auth_key' => self::OLD_AUTH_KEY,
                 'new_salt' => base64_encode(random_bytes(16)),
                 'new_auth_key' => self::NEW_AUTH_KEY,
                 'new_wrapped_private_key' => 'ciphertext',
+                'new_wrapped_sign_private_key' => 'ciphertext',
             ],
         };
 
@@ -230,6 +243,56 @@ class AuthOtpTest extends TestCase
         $this->assertNull(app(RedisRepository::class)->getRedis($this->sessionKey($endpoint)));
     }
 
+    /** @return array<string, array{0: string}> */
+    public static function credentialChanges(): array
+    {
+        return [
+            'reset password' => [self::RESET],
+            'change password' => [self::CHANGE],
+        ];
+    }
+
+    /**
+     * New credentials end every session: a device that knew the old password (or
+     * stole a refresh token) must not stay logged in. The device that made the
+     * change logs in again too.
+     */
+    #[DataProvider('credentialChanges')]
+    public function test_changing_credentials_revokes_every_session(string $endpoint): void
+    {
+        $sessions = [$this->issueSession(), $this->issueSession()];
+        $this->seedOtpSession($endpoint);
+
+        $this->submit($endpoint)->assertStatus(200);
+
+        $this->assertDatabaseMissing('user_seasons', ['users' => $this->user->id]);
+
+        foreach ($sessions as $refreshToken) {
+            $this->withCleanAuth()
+                ->postJson('/api/auth/refresh-token', ['refresh_token' => $refreshToken])
+                ->assertStatus(401);
+        }
+    }
+
+    private function issueSession(): string
+    {
+        $refreshToken = TokenHelper::generateRefreshToken($this->user);
+        app(UserSessionService::class)->create(['users' => $this->user->id, 'refresh_token' => $refreshToken]);
+
+        return $refreshToken;
+    }
+
+    /** The guard and JWT instances otherwise remember the previous request's token. */
+    private function withCleanAuth(): static
+    {
+        $this->app['auth']->forgetGuards();
+        $this->app->forgetScopedInstances();
+        Facade::clearResolvedInstance('tymon.jwt.auth');
+        $this->flushHeaders();
+
+        return $this;
+    }
+
     #[DataProvider('endpoints')]
     public function test_a_wrong_otp_or_uuid_is_rejected(string $endpoint, int $success, int $rejected): void
     {
@@ -287,9 +350,79 @@ class AuthOtpTest extends TestCase
         $this->submit($endpoint)->assertStatus(429);
 
         $this->assertNothingChanged();
+    }
+
+    /**
+     * The route throttle only slows guessing down; on its own it lets a
+     * patient attacker grind one OTP session after another. The fifth wrong
+     * guess burns the session, so waiting out the throttle is not enough:
+     * the right OTP of the burned session no longer works either.
+     */
+    #[DataProvider('endpoints')]
+    public function test_the_fifth_wrong_guess_burns_the_otp_session(string $endpoint, int $success, int $rejected): void
+    {
+        $this->seedOtpSession($endpoint);
+
+        for ($attempt = 1; $attempt <= 4; $attempt++) {
+            $this->submit($endpoint, ['otp' => '222222'])
+                ->assertStatus($rejected)
+                ->assertJsonPath('message', 'Invalid OTP!');
+        }
+
+        $this->submit($endpoint, ['uuid' => 'another-uuid'])
+            ->assertStatus($rejected)
+            ->assertJsonPath('message', OtpAttempts::BURNED_MESSAGE);
+
+        $this->assertNull(app(RedisRepository::class)->getRedis($this->sessionKey($endpoint)));
 
         $this->travel(61)->seconds();
+        $this->submit($endpoint)->assertStatus($endpoint === self::REGISTER ? 409 : 400);
+        $this->assertNothingChanged();
+    }
+
+    #[DataProvider('endpoints')]
+    public function test_a_new_otp_gets_a_fresh_guess_budget(string $endpoint, int $success, int $rejected): void
+    {
+        $this->seedOtpSession($endpoint);
+
+        for ($attempt = 1; $attempt <= 4; $attempt++) {
+            $this->submit($endpoint, ['otp' => '222222'])->assertStatus($rejected);
+        }
+
+        // What /otp/send/* does when it issues a new OTP.
+        OtpAttempts::reset(app(RedisRepository::class), $this->sessionKey($endpoint));
+        $this->seedOtpSession($endpoint);
+        $this->travel(61)->seconds();
+
+        $this->submit($endpoint, ['otp' => '222222'])
+            ->assertStatus($rejected)
+            ->assertJsonPath('message', 'Invalid OTP!');
         $this->submit($endpoint)->assertStatus($success);
+        $this->assertApplied($endpoint);
+    }
+
+    public function test_forgot_password_answers_the_same_for_an_unknown_email(): void
+    {
+        $sent = $this->mock(OtpRepository::class);
+        $sent->shouldReceive('sendEmail')->once()->withArgs(fn (string $email) => $email === $this->email);
+
+        $unknown = 'nobody-'.uniqid().'@example.com';
+        $this->redisKeys[] = "forgot-password:{$unknown}";
+
+        $known = $this->postJson('/api/auth/forgot-password', ['email' => $this->email]);
+        $ghost = $this->postJson('/api/auth/forgot-password', ['email' => $unknown]);
+
+        $known->assertStatus(200);
+        $ghost->assertStatus(200);
+        $this->assertSame($known->json('message'), $ghost->json('message'));
+
+        // The OTP step answers alike too; only the known address gets mail.
+        $knownSend = $this->postJson('/api/otp/send/forgot-password', ['email' => $this->email]);
+        $ghostSend = $this->postJson('/api/otp/send/forgot-password', ['email' => $unknown]);
+
+        $knownSend->assertStatus(200);
+        $ghostSend->assertStatus(200);
+        $this->assertSame(array_keys($knownSend->json('data')), array_keys($ghostSend->json('data')));
     }
 
     #[DataProvider('publicEndpoints')]

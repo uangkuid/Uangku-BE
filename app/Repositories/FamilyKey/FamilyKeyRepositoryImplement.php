@@ -28,7 +28,7 @@ class FamilyKeyRepositoryImplement extends Eloquent implements FamilyKeyReposito
     public function getFamilyKey(string $familyId): ?FamilyKey
     {
         return $this->model
-            ->select('id', 'public_key', 'family')
+            ->select('id', 'public_key', 'key_version', 'family')
             ->where('family', $familyId)
             ->first();
     }

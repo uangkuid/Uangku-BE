@@ -3,6 +3,7 @@
 namespace App\Services\Family;
 
 use App\Exceptions\FamilyException;
+use App\Exceptions\RevisionConflictException;
 use App\Models\FamilyMember;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Collection;
@@ -18,13 +19,15 @@ use LaravelEasyRepository\BaseService;
 interface FamilyService extends BaseService
 {
     /**
-     * @param  string  $name  Client ciphertext (encrypted to the new family public key).
+     * @param  string  $id  Client-generated family id (part of every family envelope context).
+     * @param  string  $name  Envelope v3 to the new family public key, context (families, id, name, id, 1).
      * @param  string  $publicKey  Base64 public key (plaintext by definition).
-     * @param  string  $wrappedPrivateKey  Family private key wrapped to the owner's own public key.
+     * @param  string  $wrappedPrivateKey  Envelope v3 of the family private key to the owner's own public
+     *                                     key, context (family_member_keys, owner id, wrapped_private_key, id, 1).
      *
      * @throws FamilyException
      */
-    public function createFamily(string $token, string $name, string $publicKey, string $wrappedPrivateKey): array;
+    public function createFamily(string $token, string $id, string $name, string $publicKey, string $wrappedPrivateKey): array;
 
     public function getMember(string $id, int $perPage = 10): AnonymousResourceCollection;
 
@@ -35,9 +38,12 @@ interface FamilyService extends BaseService
     public function isHasAdminAccess(string $id, string $token): bool;
 
     /**
+     * Replace the name envelope; $revision must be the stored revision + 1.
+     *
      * @throws FamilyException
+     * @throws RevisionConflictException
      */
-    public function updateFamily(string $familyId, string $name): void;
+    public function updateFamily(string $familyId, string $name, int $revision): void;
 
     /**
      * @throws FamilyException
@@ -80,11 +86,13 @@ interface FamilyService extends BaseService
      * for each remaining member). Use after revoking a member so their old
      * copy can no longer decrypt newly-encrypted family data.
      *
+     * @param  int  $keyVersion  The stored key_version + 1, which every wrapped key was sealed for.
      * @param  array<int, array{user_id: string, wrapped_private_key: string}>  $memberKeys
      *
      * @throws FamilyException
+     * @throws RevisionConflictException
      */
-    public function rotateKey(string $familyId, string $publicKey, array $memberKeys, string $token): void;
+    public function rotateKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys, string $token): void;
 
     public function grantAdmin(string $familyId, string $userId, string $token): void;
 

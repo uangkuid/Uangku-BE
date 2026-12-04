@@ -4,9 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
+use App\Exceptions\RevisionConflictException;
+use App\Helpers\EncryptionHelper;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
 use App\Http\Resources\PaginationResponse;
+use App\Rules\EnvelopeV3;
 use App\Services\Transaction\TransactionService;
 use App\Services\User\UserService;
 use App\Services\Wallet\WalletService;
@@ -103,18 +106,18 @@ class TransactionController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['category', 'wallet', 'transaction_type', 'amount'],
+                required: ['transaction_id', 'category', 'wallet', 'transaction_type', 'amount', 'balance'],
                 properties: [
+                    new OA\Property(property: 'transaction_id', type: 'string', format: 'uuid', description: 'Client-generated transaction id (lowercase UUID); part of the envelope context'),
                     new OA\Property(property: 'category', type: 'string', format: 'uuid'),
                     new OA\Property(property: 'wallet', type: 'string', format: 'uuid'),
                     new OA\Property(property: 'transaction_type', type: 'string', format: 'uuid'),
-                    new OA\Property(property: 'amount', type: 'string'),
-                    new OA\Property(property: 'snapshot_id', type: 'string', nullable: true),
-                    new OA\Property(property: 'description', type: 'string', nullable: true),
+                    new OA\Property(property: 'amount', type: 'string', description: 'Envelope v3, context (transactions, transaction_id, amount, wallet, 1)'),
+                    new OA\Property(property: 'snapshot_id', type: 'string', nullable: true, description: 'The wallet\'s last snapshot; required once the wallet has one'),
+                    new OA\Property(property: 'description', type: 'string', nullable: true, description: 'Envelope v3, context (transactions, transaction_id, note, wallet, 1)'),
                     new OA\Property(property: 'family_id', type: 'string', nullable: true, description: 'Family that owns `wallet`. Omit it for a personal wallet.'),
                     new OA\Property(property: 'sub_category_id', type: 'string', nullable: true),
-                    new OA\Property(property: 'transaction_id', type: 'string', nullable: true),
-                    new OA\Property(property: 'balance', type: 'string', nullable: true),
+                    new OA\Property(property: 'balance', type: 'string', description: 'Envelope v3 of the new balance, context (wallet_snapshots, wallet, balance, wallet, last snapshot revision + 1)'),
                 ]
             )
         ),
@@ -127,11 +130,16 @@ class TransactionController extends Controller
     )]
     public function store(Request $request)
     {
+        $writer = (string) auth('api')->id();
+
         $validator = Validator::make($request->all(), [
+            'transaction_id' => ['required', 'string', 'regex:'.EncryptionHelper::UUID_PATTERN, 'unique:transactions,id'],
             'category' => 'required|uuid',
             'wallet' => 'required|uuid',
             'transaction_type' => 'required|uuid',
-            'amount' => 'required',
+            'amount' => ['required', new EnvelopeV3($writer)],
+            'description' => ['nullable', new EnvelopeV3($writer)],
+            'balance' => ['required', new EnvelopeV3($writer)],
         ]);
 
         if ($validator->fails()) {
@@ -153,7 +161,7 @@ class TransactionController extends Controller
                 description: $request->get('description'),
                 family: $request->get('family_id'),
                 subCategoryId: $request->get('sub_category_id'),
-                transactionId: $request->get('transaction_id')
+                transactionId: $request->transaction_id
             );
 
             // Create Wallet Transaction
@@ -167,17 +175,20 @@ class TransactionController extends Controller
             );
 
             // Create Wallet Snapshot
-            $this->walletService->createWalletSnapshot(
+            $snapshot = $this->walletService->createWalletSnapshot(
                 wallet: $request->wallet,
                 walletTransaction: $walletTransaction->id,
-                amount: $request->amount,
-                balance: $request->get('balance'),
+                balance: $request->balance,
                 snapshotId: $request->get('snapshot_id')
             );
 
             DB::commit();
 
-            return response()->json(new BaseResponse(201, 'Transaction created successfully', $transaction), 201);
+            return response()->json(new BaseResponse(201, 'Transaction created successfully', [
+                ...$transaction->toArray(),
+                'revision' => 1,
+                'snapshot' => ['id' => $snapshot->id, 'revision' => $snapshot->revision],
+            ]), 201);
         } catch (FamilyException|GeneralException $e) {
             DB::rollBack();
 
@@ -210,14 +221,15 @@ class TransactionController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['category', 'wallet', 'snapshot_id', 'amount', 'balance'],
+                required: ['category', 'wallet', 'snapshot_id', 'amount', 'balance', 'revision'],
                 properties: [
                     new OA\Property(property: 'category', type: 'string', format: 'uuid'),
                     new OA\Property(property: 'wallet', type: 'string', format: 'uuid'),
                     new OA\Property(property: 'snapshot_id', type: 'string', format: 'uuid'),
-                    new OA\Property(property: 'amount', type: 'string'),
-                    new OA\Property(property: 'balance', type: 'string'),
-                    new OA\Property(property: 'description', type: 'string', nullable: true),
+                    new OA\Property(property: 'revision', type: 'integer', description: 'Stored transaction revision + 1 (409 otherwise)'),
+                    new OA\Property(property: 'amount', type: 'string', description: 'Envelope v3 for that revision'),
+                    new OA\Property(property: 'balance', type: 'string', description: 'Envelope v3 of the new balance for the next snapshot revision'),
+                    new OA\Property(property: 'description', type: 'string', nullable: true, description: 'Envelope v3 for that revision; omitted or null clears the note'),
                     new OA\Property(property: 'sub_category_id', type: 'string', nullable: true),
                 ]
             )
@@ -226,17 +238,22 @@ class TransactionController extends Controller
             new OA\Response(response: 200, description: 'Transaction updated successfully', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error, e.g. the transaction is not found in `wallet`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 403, description: 'No access to the wallet', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Revision is not stored + 1; data.revision is the stored one', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function update(Request $request, string $id)
     {
+        $writer = (string) auth('api')->id();
+
         $validator = Validator::make($request->all(), [
             'category' => 'required|uuid',
             'wallet' => 'required|uuid',
             'snapshot_id' => 'required|uuid',
-            'amount' => 'required',
-            'balance' => 'required',
+            'revision' => 'required|integer|min:2',
+            'amount' => ['required', new EnvelopeV3($writer)],
+            'description' => ['nullable', new EnvelopeV3($writer)],
+            'balance' => ['required', new EnvelopeV3($writer)],
         ]);
 
         if ($validator->fails()) {
@@ -270,6 +287,7 @@ class TransactionController extends Controller
                 walletId: $request->wallet,
                 amount: $request->amount,
                 snapshotId: $request->snapshot_id,
+                revision: $request->integer('revision'),
                 description: $request->get('description'),
                 subCategoryId: $request->get('sub_category_id'),
             );
@@ -278,7 +296,6 @@ class TransactionController extends Controller
             $this->walletService->createWalletSnapshot(
                 wallet: $request->wallet,
                 walletTransaction: $walletTransaction->id,
-                amount: $request->amount,
                 balance: $request->balance,
                 snapshotId: $request->snapshot_id
             );
@@ -289,6 +306,10 @@ class TransactionController extends Controller
             DB::commit();
 
             return response()->json(new BaseResponse(200, 'Transaction updated successfully', $transaction), 200);
+        } catch (RevisionConflictException $e) {
+            DB::rollBack();
+
+            return response()->json(new BaseResponse(409, $e->getMessage(), ['revision' => $e->currentRevision]), 409);
         } catch (GeneralException $e) {
             DB::rollBack();
 
@@ -333,7 +354,7 @@ class TransactionController extends Controller
         $validator = Validator::make($request->all(), [
             'wallet' => 'required|uuid',
             'snapshot_id' => 'required|uuid',
-            'balance' => 'required',
+            'balance' => ['required', new EnvelopeV3((string) auth('api')->id())],
         ]);
 
         if ($validator->fails()) {
@@ -372,7 +393,6 @@ class TransactionController extends Controller
             $this->walletService->createWalletSnapshot(
                 wallet: $request->wallet,
                 walletTransaction: $walletTransaction->id,
-                amount: $transaction->amount,
                 balance: $request->balance,
                 snapshotId: $request->snapshot_id
             );

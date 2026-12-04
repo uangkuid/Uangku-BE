@@ -6,6 +6,7 @@ use App\Enums\RoleFamily;
 use App\Enums\RoleWallet;
 use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
+use App\Exceptions\RevisionConflictException;
 use App\Exceptions\UserException;
 use App\Http\Resources\Models\FamilyMemberResource;
 use App\Http\Resources\Models\WalletMemberResource;
@@ -84,7 +85,7 @@ class WalletServiceImplement extends Service implements WalletService
      * @throws UserException
      * @throws GeneralException
      */
-    public function createWallet(string $name, string $amount, string $userId, ?string $familyId = null): array
+    public function createWallet(string $id, string $name, string $amount, string $userId, ?string $familyId = null): array
     {
         if ($familyId != null) {
             $isHasAdmin = $this->familyMemberRepository->isHasAdmin($userId, $familyId);
@@ -106,6 +107,7 @@ class WalletServiceImplement extends Service implements WalletService
             }
 
             $wallet = $this->mainRepository->createWallet(
+                id: $id,
                 name: $name,
                 amount: $amount,
                 userId: $userId,
@@ -125,6 +127,7 @@ class WalletServiceImplement extends Service implements WalletService
             }
 
             $wallet = $this->mainRepository->createWallet(
+                id: $id,
                 name: $name,
                 amount: $amount,
                 userId: $userId
@@ -194,8 +197,9 @@ class WalletServiceImplement extends Service implements WalletService
      *
      * @throws FamilyException
      * @throws UserException
+     * @throws RevisionConflictException
      */
-    public function updateWallet(string $walletId, string $name, ?string $familyId = null): void
+    public function updateWallet(string $walletId, string $name, int $revision, ?string $familyId = null): void
     {
         if ($familyId != null) {
             $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
@@ -207,6 +211,7 @@ class WalletServiceImplement extends Service implements WalletService
             $this->mainRepository->updateWallet(
                 name: $name,
                 walletId: $walletId,
+                revision: $revision,
                 familyId: $familyId
             );
         } else {
@@ -219,6 +224,7 @@ class WalletServiceImplement extends Service implements WalletService
             $this->mainRepository->updateWallet(
                 name: $name,
                 walletId: $walletId,
+                revision: $revision,
             );
         }
     }
@@ -391,29 +397,23 @@ class WalletServiceImplement extends Service implements WalletService
     public function createWalletSnapshot(
         string $wallet,
         string $walletTransaction,
-        string $amount,
-        ?string $balance = null,
+        string $balance,
         ?string $snapshotId = null
     ): WalletSnapshot {
-        if ($snapshotId != null) {
-            $lastSnapshot = $this->walletSnapshotRepository->getLastSnapshot($wallet);
+        $lastSnapshot = $this->walletSnapshotRepository->getLastSnapshot($wallet);
 
-            if ($lastSnapshot != null && $lastSnapshot->id != $snapshotId) {
-                throw new GeneralException('Snapshot not found or does not match the last snapshot');
-            }
-
-            if ($balance == null) {
-                throw new GeneralException('Balance is required when snapshot ID is provided');
-            }
-
-            // amount with balance
-            $amount = $balance;
+        if ($lastSnapshot != null && $lastSnapshot->id != $snapshotId) {
+            throw new GeneralException('Snapshot not found or does not match the last snapshot');
         }
 
+        // The client sealed $balance for this number, so it must be exactly the next one. The
+        // old fallback that stored the transaction amount as the balance is gone: that envelope
+        // carries the transaction's context and would never open as a snapshot.
         return $this->walletSnapshotRepository->createWalletSnapshot(
             wallet: $wallet,
             walletTransaction: $walletTransaction,
-            balance: $amount
+            balance: $balance,
+            revision: ($lastSnapshot?->revision ?? 0) + 1,
         );
     }
 

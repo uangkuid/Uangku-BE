@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
+use App\Exceptions\RevisionConflictException;
 use App\Exceptions\UserException;
+use App\Helpers\EncryptionHelper;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
 use App\Http\Resources\PaginationResponse;
+use App\Rules\EnvelopeV3;
 use App\Services\User\UserService;
 use App\Services\Wallet\WalletService;
 use Exception;
@@ -70,16 +73,19 @@ class WalletController extends Controller
     #[OA\Post(
         path: '/wallet',
         summary: 'Create wallet',
-        description: 'name/amount are ciphertext already encrypted client-side to the right public key.',
+        description: 'name/amount are envelopes v3 (docs/encryption.md §4.3) sealed client-side to the right '
+            .'public key and signed by the caller (kid = caller id), with context (wallets, id, field, id, 1). '
+            .'The client picks the wallet id up front because it is part of that context.',
         security: [['bearerAuth' => []]],
         tags: ['Wallet'],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['name', 'amount'],
+                required: ['id', 'name', 'amount'],
                 properties: [
-                    new OA\Property(property: 'name', type: 'string', description: 'Client-encrypted wallet name'),
-                    new OA\Property(property: 'amount', type: 'string', description: 'Client-encrypted initial amount'),
+                    new OA\Property(property: 'id', type: 'string', format: 'uuid', description: 'Client-generated wallet id (lowercase UUID)'),
+                    new OA\Property(property: 'name', type: 'string', description: 'Envelope v3 of the wallet name'),
+                    new OA\Property(property: 'amount', type: 'string', description: 'Envelope v3 of the initial amount'),
                     new OA\Property(property: 'family_id', type: 'string', nullable: true),
                 ]
             )
@@ -92,10 +98,12 @@ class WalletController extends Controller
     )]
     public function store(Request $request)
     {
+        $writer = (string) auth('api')->id();
 
         $validator = Validator::make($request->all(), [
-            'name' => 'required',
-            'amount' => 'required',
+            'id' => ['required', 'string', 'regex:'.EncryptionHelper::UUID_PATTERN, 'unique:wallets,id'],
+            'name' => ['required', new EnvelopeV3($writer)],
+            'amount' => ['required', new EnvelopeV3($writer)],
         ]);
 
         // if validation fails
@@ -109,6 +117,7 @@ class WalletController extends Controller
             $user = $this->userService->getUserByToken($request->bearerToken());
 
             $wallet = $this->walletService->createWallet(
+                id: $request->id,
                 name: $request->name,
                 amount: $request->amount,
                 userId: $user->id,
@@ -124,6 +133,7 @@ class WalletController extends Controller
                     'id' => $wallet['wallet']->id,
                     'name' => $request->name,
                     'amount' => $request->amount,
+                    'revision' => 1,
                 ]
             ), 201);
         } catch (FamilyException|GeneralException|UserException $e) {
@@ -143,16 +153,18 @@ class WalletController extends Controller
     #[OA\Put(
         path: '/wallet/{id}',
         summary: 'Update wallet',
-        description: 'Requires wallet-admin role.',
+        description: 'Requires wallet-admin role. name is an envelope v3 signed by the caller for context '
+            .'(wallets, id, name, id, revision), and revision must be the stored revision + 1 (409 otherwise).',
         security: [['bearerAuth' => []]],
         tags: ['Wallet'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['name'],
+                required: ['name', 'revision'],
                 properties: [
-                    new OA\Property(property: 'name', type: 'string'),
+                    new OA\Property(property: 'name', type: 'string', description: 'Envelope v3 of the new name'),
+                    new OA\Property(property: 'revision', type: 'integer', description: 'Stored revision + 1'),
                     new OA\Property(property: 'family_id', type: 'string', nullable: true),
                 ]
             )
@@ -160,13 +172,15 @@ class WalletController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Wallet updated successfully', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Revision is not stored + 1; data.revision is the stored one', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function update(Request $request, string $id)
     {
         $validator = Validator::make($request->all(), [
-            'name' => 'required',
+            'name' => ['required', new EnvelopeV3((string) auth('api')->id())],
+            'revision' => 'required|integer|min:2',
         ]);
 
         // if validation fails
@@ -178,13 +192,17 @@ class WalletController extends Controller
             $this->walletService->updateWallet(
                 walletId: $id,
                 name: $request->name,
+                revision: $request->integer('revision'),
                 familyId: $request->family_id ?? null
             );
 
             return response()->json(new BaseResponse(
                 200,
-                'Wallet updated successfully.'
+                'Wallet updated successfully.',
+                ['id' => $id, 'revision' => $request->integer('revision')]
             ));
+        } catch (RevisionConflictException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage(), ['revision' => $e->currentRevision]), 409);
         } catch (FamilyException|UserException|GeneralException $e) {
             return response()->json(new BaseResponse(400, $e->getMessage(), null), 400);
         } catch (Exception $e) {

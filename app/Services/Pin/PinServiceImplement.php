@@ -7,6 +7,7 @@ use App\Exceptions\AuthException;
 use App\Exceptions\PinException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
+use App\Helpers\OtpAttempts;
 use App\Models\User;
 use App\Repositories\Pin\PinRepository;
 use App\Repositories\Redis\RedisRepository;
@@ -109,13 +110,7 @@ class PinServiceImplement extends Service implements PinService
         }
 
         // A session created by initPin() holds no OTP until /otp/send/pin is called.
-        if (! isset($otpData['otp'], $otpData['uuid']) || ! hash_equals((string) $otpData['otp'], $otp)) {
-            throw new AuthException('Invalid OTP');
-        }
-
-        if (! hash_equals((string) $otpData['uuid'], $uuid)) {
-            throw new AuthException('Illegal OTP access!');
-        }
+        $this->assertValidOtp("{$otpKey->value}:$email", $otpData, $otp, $uuid, 'Invalid OTP');
 
         $this->redisRepository->deleteRedis("{$otpKey->value}:$email");
 
@@ -162,13 +157,7 @@ class PinServiceImplement extends Service implements PinService
         $otpData = json_decode($isExist, true);
 
         // A session created by initPin() holds no OTP until /otp/send/pin is called.
-        if (! isset($otpData['otp'], $otpData['uuid']) || ! hash_equals((string) $otpData['otp'], $otp)) {
-            throw new AuthException('Invalid OTP');
-        }
-
-        if (! hash_equals((string) $otpData['uuid'], $uuid)) {
-            throw new AuthException('Illegal OTP access!');
-        }
+        $this->assertValidOtp("{$otpKey->value}:$email", $otpData, $otp, $uuid, 'Invalid OTP');
 
         $userConfig = $this->userConfigRepository->getUserConfig($user->id);
 
@@ -253,13 +242,7 @@ class PinServiceImplement extends Service implements PinService
         $otpData = json_decode($isExist, true);
 
         // A session created by forgotPin() holds no OTP until /otp/send/forgot-pin is called.
-        if (! isset($otpData['otp'], $otpData['uuid']) || ! hash_equals((string) $otpData['otp'], $otp)) {
-            throw new AuthException('Invalid OTP!');
-        }
-
-        if (! hash_equals((string) $otpData['uuid'], $uuid)) {
-            throw new AuthException('Illegal OTP access!');
-        }
+        $this->assertValidOtp("{$otpKey->value}:$email", $otpData, $otp, $uuid, 'Invalid OTP!');
 
         $this->redisRepository->deleteRedis("{$otpKey->value}:$email");
 
@@ -267,6 +250,34 @@ class PinServiceImplement extends Service implements PinService
 
         $userKey->hashed_pin = EncryptionHelper::hashSecret($pin);
         $userKey->save();
+    }
+
+    /**
+     * Check a submitted OTP against its session. Wrong guesses are counted and
+     * burn the session at OtpAttempts::MAX_FAILURES (see OtpAttempts).
+     *
+     * @throws AuthException
+     */
+    private function assertValidOtp(string $sessionKey, ?array $otpData, string $otp, string $uuid, string $invalidMessage): void
+    {
+        if (! isset($otpData['otp'], $otpData['uuid'])) {
+            throw new AuthException($invalidMessage);
+        }
+
+        $otpMatches = hash_equals((string) $otpData['otp'], $otp);
+        $uuidMatches = hash_equals((string) $otpData['uuid'], $uuid);
+
+        if ($otpMatches && $uuidMatches) {
+            OtpAttempts::reset($this->redisRepository, $sessionKey);
+
+            return;
+        }
+
+        if (OtpAttempts::recordFailure($this->redisRepository, $sessionKey)) {
+            throw new AuthException(OtpAttempts::BURNED_MESSAGE);
+        }
+
+        throw new AuthException($otpMatches ? 'Illegal OTP access!' : $invalidMessage);
     }
 
     /**

@@ -2,12 +2,10 @@
 
 namespace Database\Seeders;
 
-use App\Enums\RoleWallet;
 use App\Helpers\EncryptionHelper;
 use App\Services\Auth\AuthService;
 use App\Services\UserConfig\UserConfigService;
 use App\Services\UserSession\UserSessionService;
-use App\Services\Wallet\WalletService;
 use Exception;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -28,11 +26,10 @@ class UserSeeder extends Seeder
     public function run(): void
     {
         $authService = app(AuthService::class);
-        $walletService = app(WalletService::class);
         $userSessionService = app(UserSessionService::class);
         $userConfigService = app(UserConfigService::class);
 
-        DB::transaction(function () use ($userConfigService, $authService, $walletService, $userSessionService) {
+        DB::transaction(function () use ($userConfigService, $authService, $userSessionService) {
             $password = 'Password123';
             $secretKey = env('ADMIN_SECRET_KEY', 'UANGKU-SEEDED-ADMIN0-00000-00000-00000');
             $salt = random_bytes(16);
@@ -56,6 +53,10 @@ class UserSeeder extends Seeder
             $publicKeyPem = openssl_pkey_get_details($keyPair)['key'];
 
             $wrappedPrivateKey = EncryptionHelper::aesGcmEncrypt($privateKeyPem, $unlockKey);
+
+            // Envelope v3 signing keypair (docs/encryption.md §4.3).
+            $signingKey = EncryptionHelper::generateSigningKeyPair();
+            $wrappedSignPrivateKey = EncryptionHelper::wrapSigningKey($signingKey['private_key_der'], $unlockKey);
             // --- end simulated client-side work ---
 
             $registerResult = $authService->register(
@@ -65,6 +66,8 @@ class UserSeeder extends Seeder
                 salt: base64_encode($salt),
                 publicKey: base64_encode($publicKeyPem),
                 wrappedPrivateKey: $wrappedPrivateKey,
+                signPublicKey: $signingKey['public_key'],
+                wrappedSignPrivateKey: $wrappedSignPrivateKey,
                 otp: '000000',
                 uuid: '00000000-0000-0000-0000-000000000000',
                 isSeeder: true,
@@ -78,19 +81,10 @@ class UserSeeder extends Seeder
                 'start_date_month' => null,
             ]);
 
-            $wallet = $walletService->create([
-                // Client-encrypted values in the real flow; plaintext here since
-                // the seed admin account has no real client to decrypt them.
-                'name' => "Administrator's Cash",
-                'amount' => '0',
-                'created_by' => $user->id,
-            ]);
-
-            $walletService->grantAccess(
-                userId: $user->id,
-                walletId: $wallet->id,
-                accessType: RoleWallet::Admin
-            );
+            // No seeded wallet: its name/amount must be envelopes v3 (RSA-OAEP-SHA256
+            // key wrap + signature), and a plaintext one would only fail to open on
+            // every client. The admin's client creates the first wallet after login,
+            // like any newly registered account (POST /wallet).
 
             $userSessionService->create([
                 'refresh_token' => $registerResult['refresh_token'],

@@ -2,6 +2,7 @@
 
 namespace App\Repositories\Transaction;
 
+use App\Exceptions\RevisionConflictException;
 use App\Models\Transaction;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -64,6 +65,7 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
         string $userId,
         string $categoryId,
         string $amount,
+        int $revision,
         ?string $description = null,
         ?string $subCategoryId = null
     ) {
@@ -71,17 +73,19 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
             'users' => $userId,
             'categories' => $categoryId,
             'amount' => $amount,
+            'note' => $description,
+            'revision' => $revision,
         ];
-
-        if ($description) {
-            $data['note'] = $description;
-        }
 
         if ($subCategoryId) {
             $data['sub_categories'] = $subCategoryId;
         }
 
-        $this->model->where('id', $id)->update($data);
+        $affected = $this->model->where('id', $id)->where('revision', $revision - 1)->update($data);
+
+        if ($affected === 0) {
+            throw new RevisionConflictException((int) $this->model->whereKey($id)->value('revision'));
+        }
     }
 
     /**
@@ -97,6 +101,7 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
                 'transaction_type',
                 'amount',
                 'note',
+                'revision',
                 'sub_categories',
                 'created_at',
                 'updated_at',
@@ -136,6 +141,7 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
                 'transaction_type',
                 'amount',
                 'note',
+                'revision',
                 'sub_categories',
                 'created_at',
                 'updated_at',

@@ -6,6 +6,7 @@ use App\Enums\OtpType;
 use App\Exceptions\AuthException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
+use App\Helpers\OtpAttempts;
 use App\Repositories\Otp\OtpRepository;
 use App\Repositories\Redis\RedisRepository;
 use Exception;
@@ -54,7 +55,8 @@ class OtpServiceImplement extends Service implements OtpService
     private function sendEmail(
         string $email,
         string $subject,
-        OtpType $otpKey
+        OtpType $otpKey,
+        bool $deliver = true
     ): array {
         $otp = $this->generate();
         $uuid = Str::uuid()->toString();
@@ -70,13 +72,18 @@ class OtpServiceImplement extends Service implements OtpService
             'uuid' => $uuid,
         ]), $this->ttl);
 
-        $html = view('emails.otp', ['otp' => $otp])->render();
+        // A new OTP gets a fresh budget of wrong guesses.
+        OtpAttempts::reset($this->redisRepository, "{$otpKey->value}:{$email}");
 
-        $this->mainRepository->sendEmail(
-            email: $email,
-            subject: "Uangku: $subject",
-            content: $html,
-        );
+        if ($deliver) {
+            $html = view('emails.otp', ['otp' => $otp])->render();
+
+            $this->mainRepository->sendEmail(
+                email: $email,
+                subject: "Uangku: $subject",
+                content: $html,
+            );
+        }
 
         return [
             'email' => $email,
@@ -162,10 +169,15 @@ class OtpServiceImplement extends Service implements OtpService
             throw new SecurityException('Forgot Password expired please try again!');
         }
 
+        // A session for an unregistered email (AuthServiceImplement::forgotPassword)
+        // answers exactly like a real one but never sends mail.
+        $isGhost = (bool) (json_decode($isExist, true)['ghost'] ?? false);
+
         return $this->sendEmail(
             email: $email,
             subject: 'Forgot Password Verification',
             otpKey: $otpKey,
+            deliver: ! $isGhost,
         );
     }
 

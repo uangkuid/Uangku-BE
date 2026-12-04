@@ -145,6 +145,7 @@ class TransactionServiceImplement extends Service implements TransactionService
         string $walletId,
         string $amount,
         string $snapshotId,
+        int $revision,
         ?string $description = null,
         ?string $subCategoryId = null,
     ): void {
@@ -168,6 +169,7 @@ class TransactionServiceImplement extends Service implements TransactionService
             userId: $userId,
             categoryId: $categoryId,
             amount: $amount,
+            revision: $revision,
             description: $description,
             subCategoryId: $subCategoryId
         );
