@@ -66,23 +66,33 @@ class OtpServiceImplement extends Service implements OtpService
          */
         $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
 
-        $this->redisRepository->storeRedis("{$otpKey->value}:{$email}", json_encode([
+        $session = [
             'email' => $email,
             'otp' => $otp,
             'uuid' => $uuid,
-        ]), $this->ttl);
+        ];
+        if (! $deliver) {
+            // Keep a ghost session a ghost: a resend must not mail an unregistered address.
+            $session['ghost'] = true;
+        }
+        $this->redisRepository->storeRedis("{$otpKey->value}:{$email}", json_encode($session), $this->ttl);
 
         // A new OTP gets a fresh budget of wrong guesses.
         OtpAttempts::reset($this->redisRepository, "{$otpKey->value}:{$email}");
 
         if ($deliver) {
-            $html = view('emails.otp', ['otp' => $otp])->render();
-
-            $this->mainRepository->sendEmail(
-                email: $email,
-                subject: "Uangku: $subject",
-                content: $html,
-            );
+            // Sent after the response, so the mail provider's latency never shows in the
+            // response time (it would tell a registered email from a ghost one). A deferred
+            // callback, not a queued closure: nothing is serialized, and it runs once, after
+            // the response has been sent.
+            $repository = $this->mainRepository;
+            defer(function () use ($repository, $email, $subject, $otp) {
+                $repository->sendEmail(
+                    email: $email,
+                    subject: "Uangku: $subject",
+                    content: view('emails.otp', ['otp' => $otp])->render(),
+                );
+            });
         }
 
         return [

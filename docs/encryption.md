@@ -276,7 +276,7 @@ lp(x)   = uint32_be(len(x)) ‖ x
 3. Verifikasi `sig` atas `msg` yang dibangun ulang dari konteks **yang dihitung pembaca sendiri** (bukan
    konteks dari server). Gagal → `SignatureInvalid`, **berhenti sebelum dekripsi apa pun**.
 4. `dataKey = RSA-OAEP-decrypt(ek)`, lalu AES-GCM-open dengan AAD yang sama.
-5. **Anti-rollback:** klien menyimpan `revision` tertinggi yang pernah ia lihat per `(table, record_id)` dan
+5. **Anti-rollback:** klien menyimpan `revision` tertinggi yang pernah ia lihat per `(table, record_id, scope)` dan
    menolak revisi yang lebih rendah. Server tidak bisa menaikkan revisi tanpa tanda tangan baru dari
    penulis yang sah.
 
@@ -293,8 +293,9 @@ memindahkan data.
 konteks yang wajib ditolak, layout `msg`, keypair tanda tangan + `wrapped_sign_private_key`-nya, envelope v3
 bertanda tangan buatan PHP yang wajib lolos verifikasi dan terbuka dengan `dataKey` yang diberikan, dan tujuh
 varian rusak (revisi mundur, record/field lain, `kid` lain, bit `ct`/`ek`/`sig` dibalik) yang wajib ditolak.
-`ek` di Set F hanya byte pengisi: openssl PHP cuma bisa OAEP-SHA1, jadi langkah RSA tidak ikut di-vector-kan
-(sama seperti Set E). Core lib menyalin Set F ke `support/KdfVectors.kt` dan mengujinya di
+`ek` di Set F hanya byte pengisi: langkah RSA-OAEP-SHA256 belum di-vector-kan (sama seperti Set E). Sejak PHP 8.5
+`openssl_public_encrypt()` menerima `digest_algo`, jadi PHP bisa menghasilkan `ek` OAEP-SHA256; menggantinya dengan
+`ek` asli adalah pekerjaan terpisah (checklist §15). Core lib menyalin Set F ke `support/KdfVectors.kt` dan mengujinya di
 `EnvelopeV3VectorTest` (Android host + JS).
 
 ### 4.2 Kontrak derivasi kunci (WAJIB identik di semua klien)
@@ -468,8 +469,9 @@ Akibat lain dari reset:
   kembali ke daftar `pending-keys`, dan admin family harus me-wrap ulang untuk key baru. Karena fingerprint ikut
   berubah, klien admin melihat status `Changed` dan wajib memverifikasi ulang sebelum grant (§9).
 - `POST /auth/forgot-password` **tidak lagi membocorkan** apakah email terdaftar: selalu sukses dengan pesan yang
-  sama. Untuk email tak dikenal sesi dibuat dengan tanda `ghost`, dan `/otp/send/forgot-password` menjalankan alur
-  yang sama tanpa mengirim email.
+  sama. Untuk email tak dikenal sesi dibuat dengan tanda `ghost` (tetap terbawa saat OTP dikirim ulang), dan
+  `/otp/send/forgot-password` menjalankan alur yang sama tanpa mengirim email. Email OTP dikirim **setelah** respons
+  (`defer`), jadi waktu respons juga tidak membedakan email terdaftar dari yang tidak.
 
 **Implementasi:** `AuthServiceImplement::changeCredentials()` / `resetCredentials()`.
 
@@ -508,7 +510,9 @@ menerima `$name`/`$amount` sebagai envelope client dan menyimpannya apa adanya, 
 `PUT /transaction/{id}`, `PUT /family/{id}`) wajib mengirim `revision` = yang tersimpan + 1, dengan envelope yang
 disegel untuk revisi itu. Server memperbarui baris secara kondisional (`WHERE revision = revision - 1`); kalau
 penulis lain sudah lebih dulu, balasannya **`409`** dengan `data.revision` = revisi tersimpan saat ini. Klien
-mengambil ulang data, lalu menyegel ulang untuk revisi berikutnya.
+mengambil ulang data, lalu menyegel ulang untuk revisi berikutnya. Semua field envelope yang terikat ke revisi
+baris ikut disegel ulang: rename wallet wajib mengirim `name` **dan** `amount` untuk revisi baru (keduanya
+terikat ke `wallets.revision`), supaya `amount` lama tidak gagal dibuka setelah revisinya naik.
 
 **Snapshot saldo.** Setiap tulis transaksi (create/update/delete) wajib mengirim `balance` (envelope konteks
 `wallet_snapshots`, revision = nomor snapshot berikutnya) dan `snapshot_id` terakhir yang dilihat klien (boleh
@@ -572,7 +576,8 @@ sequenceDiagram
     S ->> O: [{ user_id, public_key, sign_public_key }]
     O ->> O: fingerprint(member) — wajib Verified di KeyPinStore (Changed → blok)
     O ->> O: wrapped_for_member = EnvelopeV3(member.pub, famPriv, ctx member/id/key_version)
-    O ->> S: POST /family/{id}/member-key { user_id, wrapped_private_key }
+    O ->> S: POST /family/{id}/member-key { user_id, wrapped_private_key, key_version }
+    S ->> S: key_version harus = tersimpan (baris family_keys dikunci saat menulis; selain itu 409)
     M ->> S: GET /family/{id}/my-key (poll)
     S ->> M: { public_key, wrapped_private_key, key_version, key_status: "granted" }
     M ->> M: verifikasi sig dengan sign_public_key admin (kid) dari pin lokal
@@ -672,10 +677,10 @@ flowchart LR
 | `POST /family/join`                     | `{ invitation_id, family_id }` (undangan sekali pakai)                                                                         | `{ public_key, wrapped_private_key?, key_status }`                            |
 | `GET /family/{id}/my-key`               | —                                                                                                                              | `{ public_key, wrapped_private_key?, key_version, key_status }`               |
 | `GET /family/{id}/pending-keys` (admin) | —                                                                                                                              | `[{ user_id, public_key, sign_public_key }]`                                  |
-| `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env) }`                                                                                       | ok                                                                            |
+| `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env), key_version }` — versi yang dipakai saat menyegel                                       | ok; `409` + `data.key_version` bila bukan versi tersimpan                     |
 | `POST /family/{id}/rotate-key` (admin)  | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env)}] }` (wajib semua pemegang kunci)                | `{ key_version }`; `409` + `data.key_version` bila bukan tersimpan + 1        |
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id? }`                                                                                 | wallet + `revision: 1`                                                        |
-| `PUT /wallet/{id}` (admin wallet)       | `{ name (env), revision }`                                                                                                     | `{ id, revision }`; `409` + `data.revision`                                   |
+| `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
 | `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id?, ... }`                    | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
 | `PUT /transaction/{id}`                 | `{ wallet, category, amount (env), description? (env, kosong = hapus), balance (env), snapshot_id, revision, ... }`            | transaksi; `409` + `data.revision`                                            |
 | `DELETE /transaction/{id}`              | `{ wallet, snapshot_id, balance (env) }`                                                                                       | ok                                                                            |
@@ -890,7 +895,8 @@ Greenfield → migrasi diedit langsung (tanpa dual-read/backward-compat shim).
 - [x] Core lib `EnvelopeV3VectorTest` lulus Set F buatan PHP di Android host dan JS (Node): AAD, `msg`,
   verifikasi tanda tangan PHP, `wrapped_sign_private_key`, dan ketujuh varian rusak ditolak. Belum dijalankan di
   iOS simulator (butuh macOS).
-- [ ] Langkah RSA-OAEP-SHA256 di `ek` belum di-vector-kan lintas PHP↔klien (openssl PHP hanya OAEP-SHA1);
-  round-trip-nya hanya diuji di dalam core lib.
+- [ ] Langkah RSA-OAEP-SHA256 di `ek` belum di-vector-kan lintas PHP↔klien (Set E/F masih memakai `ek` pengisi;
+  PHP 8.5 bisa membuatnya lewat `openssl_public_encrypt(..., digest_algo: 'sha256')`); round-trip-nya baru diuji
+  di dalam core lib.
 - [ ] End-to-end setelah aplikasi terintegrasi: grant family key dengan fingerprint ter-scan berhasil; server yang
   menukar `public_key` member berujung `Changed` dan grant diblokir.

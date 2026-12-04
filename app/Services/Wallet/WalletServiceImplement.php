@@ -21,6 +21,7 @@ use App\Repositories\Wallet\WalletRepository;
 use App\Repositories\WalletAccess\WalletAccessRepository;
 use App\Repositories\WalletSnapshot\WalletSnapshotRepository;
 use App\Repositories\WalletTransaction\WalletTransactionRepository;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use LaravelEasyRepository\Service;
 
@@ -193,13 +194,14 @@ class WalletServiceImplement extends Service implements WalletService
     }
 
     /**
-     * Update a wallet's data. $name is client ciphertext, stored as-is.
+     * Update a wallet's data. $name and $amount are client envelopes sealed for $revision
+     * (both are bound to wallets.revision), stored as-is.
      *
      * @throws FamilyException
      * @throws UserException
      * @throws RevisionConflictException
      */
-    public function updateWallet(string $walletId, string $name, int $revision, ?string $familyId = null): void
+    public function updateWallet(string $walletId, string $name, string $amount, int $revision, ?string $familyId = null): void
     {
         if ($familyId != null) {
             $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
@@ -210,6 +212,7 @@ class WalletServiceImplement extends Service implements WalletService
 
             $this->mainRepository->updateWallet(
                 name: $name,
+                amount: $amount,
                 walletId: $walletId,
                 revision: $revision,
                 familyId: $familyId
@@ -223,6 +226,7 @@ class WalletServiceImplement extends Service implements WalletService
 
             $this->mainRepository->updateWallet(
                 name: $name,
+                amount: $amount,
                 walletId: $walletId,
                 revision: $revision,
             );
@@ -409,12 +413,18 @@ class WalletServiceImplement extends Service implements WalletService
         // The client sealed $balance for this number, so it must be exactly the next one. The
         // old fallback that stored the transaction amount as the balance is gone: that envelope
         // carries the transaction's context and would never open as a snapshot.
-        return $this->walletSnapshotRepository->createWalletSnapshot(
-            wallet: $wallet,
-            walletTransaction: $walletTransaction,
-            balance: $balance,
-            revision: ($lastSnapshot?->revision ?? 0) + 1,
-        );
+        try {
+            return $this->walletSnapshotRepository->createWalletSnapshot(
+                wallet: $wallet,
+                walletTransaction: $walletTransaction,
+                balance: $balance,
+                revision: ($lastSnapshot?->revision ?? 0) + 1,
+            );
+        } catch (UniqueConstraintViolationException) {
+            // A concurrent write took this revision between the read above and this insert:
+            // the same outdated-snapshot answer, and the caller rolls the whole write back.
+            throw new GeneralException('Snapshot not found or does not match the last snapshot');
+        }
     }
 
     /**

@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\UserKey;
 use App\Repositories\Otp\OtpRepository;
 use App\Repositories\Redis\RedisRepository;
+use App\Repositories\Redis\RedisRepositoryImplement;
 use App\Services\UserSession\UserSessionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Facade;
@@ -243,6 +244,31 @@ class AuthOtpTest extends TestCase
         $this->assertNull(app(RedisRepository::class)->getRedis($this->sessionKey($endpoint)));
     }
 
+    /**
+     * Two requests read the same session: only the one that claims it may write. The other
+     * (here: the session was claimed, or burned, between its read and its write) changes nothing.
+     */
+    #[DataProvider('endpoints')]
+    public function test_a_correct_otp_whose_session_was_claimed_meanwhile_changes_nothing(string $endpoint, int $success, int $rejected): void
+    {
+        $this->seedOtpSession($endpoint);
+        $this->app->instance(RedisRepository::class, new class extends RedisRepositoryImplement
+        {
+            public function claimRedis(string $key): bool
+            {
+                parent::claimRedis($key);
+
+                return false; // A concurrent request got there first.
+            }
+        });
+
+        $this->submit($endpoint)
+            ->assertStatus($rejected)
+            ->assertJsonPath('message', OtpAttempts::CONSUMED_MESSAGE);
+
+        $this->assertNothingChanged();
+    }
+
     /** @return array<string, array{0: string}> */
     public static function credentialChanges(): array
     {
@@ -423,6 +449,9 @@ class AuthOtpTest extends TestCase
         $knownSend->assertStatus(200);
         $ghostSend->assertStatus(200);
         $this->assertSame(array_keys($knownSend->json('data')), array_keys($ghostSend->json('data')));
+
+        // A resend keeps the ghost a ghost (still only the one mail above).
+        $this->postJson('/api/otp/send/forgot-password', ['email' => $unknown])->assertStatus(200);
     }
 
     #[DataProvider('publicEndpoints')]

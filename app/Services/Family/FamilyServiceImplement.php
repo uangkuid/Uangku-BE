@@ -298,7 +298,7 @@ class FamilyServiceImplement extends Service implements FamilyService
     /**
      * @throws FamilyException
      */
-    public function grantMemberKey(string $familyId, string $userId, string $wrappedPrivateKey, string $token): void
+    public function grantMemberKey(string $familyId, string $userId, string $wrappedPrivateKey, int $keyVersion, string $token): void
     {
         $admin = JWTAuth::setToken($token)->user();
 
@@ -312,7 +312,22 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User is not a member of this family');
         }
 
-        $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
+        // The wrap was sealed for $keyVersion. The family key row stays locked while the wrap is
+        // written, so a rotation (which updates that row, then replaces every member key) runs
+        // wholly before or wholly after: a wrap for an older key can never outlive a rotation.
+        DB::transaction(function () use ($familyId, $userId, $wrappedPrivateKey, $keyVersion) {
+            $current = FamilyKey::where('family', $familyId)->lockForUpdate()->value('key_version');
+
+            if ($current === null) {
+                throw new FamilyException('Family Key not found');
+            }
+
+            if ((int) $current !== $keyVersion) {
+                throw new RevisionConflictException((int) $current);
+            }
+
+            $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
+        });
     }
 
     /**

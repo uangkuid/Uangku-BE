@@ -72,7 +72,7 @@ interface FamilyService extends BaseService
      *
      * @throws FamilyException
      */
-    public function grantMemberKey(string $familyId, string $userId, string $wrappedPrivateKey, string $token): void;
+    public function grantMemberKey(string $familyId, string $userId, string $wrappedPrivateKey, int $keyVersion, string $token): void;
 
     /**
      * Fetch the current user's own wrapped family private key.

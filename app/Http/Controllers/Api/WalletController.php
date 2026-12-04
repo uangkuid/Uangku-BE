@@ -153,17 +153,19 @@ class WalletController extends Controller
     #[OA\Put(
         path: '/wallet/{id}',
         summary: 'Update wallet',
-        description: 'Requires wallet-admin role. name is an envelope v3 signed by the caller for context '
-            .'(wallets, id, name, id, revision), and revision must be the stored revision + 1 (409 otherwise).',
+        description: 'Requires wallet-admin role. name and amount are envelopes v3 signed by the caller for context '
+            .'(wallets, id, name|amount, id, revision): both are bound to the wallet revision, so a rename re-seals '
+            .'the amount too. revision must be the stored revision + 1 (409 otherwise).',
         security: [['bearerAuth' => []]],
         tags: ['Wallet'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['name', 'revision'],
+                required: ['name', 'amount', 'revision'],
                 properties: [
                     new OA\Property(property: 'name', type: 'string', description: 'Envelope v3 of the new name'),
+                    new OA\Property(property: 'amount', type: 'string', description: 'Envelope v3 of the amount, re-sealed for the new revision'),
                     new OA\Property(property: 'revision', type: 'integer', description: 'Stored revision + 1'),
                     new OA\Property(property: 'family_id', type: 'string', nullable: true),
                 ]
@@ -180,6 +182,7 @@ class WalletController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'name' => ['required', new EnvelopeV3((string) auth('api')->id())],
+            'amount' => ['required', new EnvelopeV3((string) auth('api')->id())],
             'revision' => 'required|integer|min:2',
         ]);
 
@@ -192,6 +195,7 @@ class WalletController extends Controller
             $this->walletService->updateWallet(
                 walletId: $id,
                 name: $request->name,
+                amount: $request->amount,
                 revision: $request->integer('revision'),
                 familyId: $request->family_id ?? null
             );

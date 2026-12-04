@@ -217,7 +217,7 @@ class GenerateKdfVectors extends Command
             ],
             'public_key_b64' => base64_encode($publicKeyPem),
             'private_key_pem_b64' => base64_encode($privateKeyPem),
-            'note' => 'Envelope v2 is no longer accepted anywhere (envelope v3, docs/encryption.md §4.3, see setF); this set stays as the AES-GCM-without-AAD and RSA keypair vector. envelope.ek is intentionally omitted: the server never performs RSA-OAEP-SHA256 itself (docs/encryption.md §4 — "Klien saja"), and PHP\'s built-in openssl_public_encrypt() OAEP padding is fixed to SHA-1, not SHA-256, so a PHP-produced ek would be actively misleading rather than authoritative. To validate: RSA-OAEP-SHA256-encrypt data_key_hex with public_key_b64 using YOUR implementation, confirm RSA-OAEP-SHA256-decrypt with private_key_pem_b64 recovers the same data_key_hex, and confirm aesGcmDecrypt(ct, data_key_hex) recovers plaintext.',
+            'note' => 'Envelope v2 is no longer accepted anywhere (envelope v3, docs/encryption.md §4.3, see setF); this set stays as the AES-GCM-without-AAD and RSA keypair vector. envelope.ek is intentionally omitted: the server never performs RSA-OAEP-SHA256 itself (docs/encryption.md §4 — "Klien saja"), and a real RSA-OAEP-SHA256 ek (possible since PHP 8.5 via the digest_algo parameter of openssl_public_encrypt()) is still a deferred item (docs/encryption.md §15). To validate: RSA-OAEP-SHA256-encrypt data_key_hex with public_key_b64 using YOUR implementation, confirm RSA-OAEP-SHA256-decrypt with private_key_pem_b64 recovers the same data_key_hex, and confirm aesGcmDecrypt(ct, data_key_hex) recovers plaintext.',
         ];
     }
 

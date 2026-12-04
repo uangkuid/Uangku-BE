@@ -39,6 +39,7 @@ interface WalletRepository extends Repository
      */
     public function updateWallet(
         string $name,
+        string $amount,
         string $walletId,
         int $revision,
         ?string $familyId = null,

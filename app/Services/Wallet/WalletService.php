@@ -73,6 +73,7 @@ interface WalletService extends BaseService
     public function updateWallet(
         string $walletId,
         string $name,
+        string $amount,
         int $revision,
         ?string $familyId = null
     ): void;

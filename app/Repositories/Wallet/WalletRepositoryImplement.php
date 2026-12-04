@@ -103,7 +103,7 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
     /**
      * @throws GeneralException
      */
-    public function updateWallet(string $name, string $walletId, int $revision, ?string $familyId = null): void
+    public function updateWallet(string $name, string $amount, string $walletId, int $revision, ?string $familyId = null): void
     {
         // Bangun query dasar
         $query = $this->model->where('id', $walletId);
@@ -123,8 +123,9 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
         }
 
         // Hanya 1 query UPDATE, bersyarat pada revisi lama: penulis kedua kalah.
+        // name dan amount sama-sama terikat ke wallets.revision, jadi keduanya ditulis ulang.
         $affected = $query->where('revision', $revision - 1)
-            ->update(['name' => $name, 'revision' => $revision]);
+            ->update(['name' => $name, 'amount' => $amount, 'revision' => $revision]);
 
         if ($affected === 0) {
             throw new RevisionConflictException((int) $this->model->whereKey($walletId)->value('revision'));

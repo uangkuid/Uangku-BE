@@ -11,6 +11,8 @@ use App\Models\User;
 use App\Models\UserKey;
 use App\Models\Wallet;
 use App\Models\WalletSnapshot;
+use App\Repositories\WalletSnapshot\WalletSnapshotRepository;
+use App\Repositories\WalletSnapshot\WalletSnapshotRepositoryImplement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -104,6 +106,25 @@ class EnvelopeV3ApiTest extends TestCase
         $this->assertDatabaseHas('wallets', ['id' => $wallet->id, 'name' => $name]);
     }
 
+    /** name and amount are both bound to wallets.revision, so a rename re-seals the amount too. */
+    public function test_a_wallet_rename_also_stores_the_amount_sealed_for_the_new_revision(): void
+    {
+        $wallet = $this->ownWallet();
+
+        $this->asUser($this->owner)
+            ->putJson("/api/wallet/{$wallet->id}", ['name' => self::envelope($this->owner->id), 'revision' => 2])
+            ->assertStatus(400)
+            ->assertJsonStructure(['data' => ['amount']]);
+        $this->rename($wallet, 2, amount: self::envelope($this->member->id))
+            ->assertStatus(400)
+            ->assertJsonStructure(['data' => ['amount']]);
+        $this->assertDatabaseHas('wallets', ['id' => $wallet->id, 'revision' => 1]);
+
+        $this->rename($wallet, 2, $name = self::envelope($this->owner->id, 'renamed'), $amount = self::envelope($this->owner->id, '100'))
+            ->assertOk();
+        $this->assertDatabaseHas('wallets', ['id' => $wallet->id, 'name' => $name, 'amount' => $amount, 'revision' => 2]);
+    }
+
     public function test_the_wallet_list_reports_the_revision(): void
     {
         $wallet = $this->ownWallet();
@@ -137,6 +158,37 @@ class EnvelopeV3ApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.revision', 2)
             ->assertJsonPath('data.balance', $balance);
+    }
+
+    /** Two writers read the same last snapshot: the one that loses the unique (wallet, revision) gets 400. */
+    public function test_a_lost_snapshot_race_is_an_outdated_snapshot_and_rolls_back(): void
+    {
+        // Bound before the first request, so every service resolved later reads through it.
+        $snapshots = new class(new WalletSnapshot) extends WalletSnapshotRepositoryImplement
+        {
+            public ?WalletSnapshot $stale = null;
+
+            public function getLastSnapshot(string $walletId): ?WalletSnapshot
+            {
+                return $this->stale ?? parent::getLastSnapshot($walletId);
+            }
+        };
+        $this->app->instance(WalletSnapshotRepository::class, $snapshots);
+
+        $wallet = $this->ownWallet();
+        $first = $this->record($wallet)->assertCreated();
+        $stale = WalletSnapshot::find($first->json('data.snapshot.id'));
+
+        // The other writer committed revision 2 after this request read revision 1 as the last one.
+        WalletSnapshot::create(['wallet' => $wallet->id, 'wallet_transaction' => $stale->wallet_transaction, 'balance' => 'other', 'revision' => 2]);
+        $snapshots->stale = $stale;
+
+        $this->record($wallet, ['snapshot_id' => $stale->id, 'transaction_id' => $lost = self::clientId()])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Snapshot not found or does not match the last snapshot');
+
+        $this->assertDatabaseMissing('transactions', ['id' => $lost]);
+        $this->assertSame(1, Transaction::count());
     }
 
     /**
@@ -266,12 +318,13 @@ class EnvelopeV3ApiTest extends TestCase
         $url = "/api/family/{$this->family->id}/member-key";
 
         $this->asUser($this->owner)
-            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => 'ciphertext'])
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => 'ciphertext', 'key_version' => 1])
             ->assertStatus(400)
             ->assertJsonStructure(['data' => ['wrapped_private_key']]);
 
+        // Changed with the contract: a grant names the key version it was sealed for.
         $this->asUser($this->owner)
-            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => $wrapped = self::envelope($this->owner->id)])
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => $wrapped = self::envelope($this->owner->id), 'key_version' => 1])
             ->assertOk();
 
         $this->asUser($this->member)->getJson("/api/family/{$this->family->id}/my-key")
@@ -279,6 +332,28 @@ class EnvelopeV3ApiTest extends TestCase
             ->assertJsonPath('data.key_status', 'granted')
             ->assertJsonPath('data.key_version', 1)
             ->assertJsonPath('data.wrapped_private_key', $wrapped);
+    }
+
+    /** A wrap sealed for a key that has since been rotated must not be stored under the new version. */
+    public function test_a_grant_for_another_key_version_is_a_conflict(): void
+    {
+        $url = "/api/family/{$this->family->id}/member-key";
+        FamilyKey::where('family', $this->family->id)->update(['key_version' => 2]);
+
+        $this->asUser($this->owner)
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id)])
+            ->assertStatus(400)
+            ->assertJsonStructure(['data' => ['key_version']]);
+
+        $this->asUser($this->owner)
+            ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1])
+            ->assertStatus(409)
+            ->assertJsonPath('data.key_version', 2);
+
+        $this->assertDatabaseMissing('family_member_keys', ['family' => $this->family->id, 'users' => $this->member->id]);
+        $this->asUser($this->member)->getJson("/api/family/{$this->family->id}/my-key")
+            ->assertOk()
+            ->assertJsonPath('data.key_status', 'pending');
     }
 
     public function test_my_key_reports_the_key_version_after_a_rotation(): void
@@ -368,10 +443,11 @@ class EnvelopeV3ApiTest extends TestCase
         return $wallet;
     }
 
-    private function rename(Wallet $wallet, int $revision, ?string $name = null): TestResponse
+    private function rename(Wallet $wallet, int $revision, ?string $name = null, ?string $amount = null): TestResponse
     {
         return $this->asUser($this->owner)->putJson("/api/wallet/{$wallet->id}", [
             'name' => $name ?? self::envelope($this->owner->id),
+            'amount' => $amount ?? self::envelope($this->owner->id),
             'revision' => $revision,
         ]);
     }

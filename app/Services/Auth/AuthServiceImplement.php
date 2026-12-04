@@ -79,7 +79,9 @@ class AuthServiceImplement extends Service implements AuthService
 
             $this->assertValidOtp("{$otpKey->value}:{$email}", $otpData, $otp, $uuid);
 
-            $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
+            if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}")) {
+                throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+            }
         }
 
         if ($this->mainRepository->isBlindIndexExist($blindIndex)) {
@@ -295,7 +297,9 @@ class AuthServiceImplement extends Service implements AuthService
 
         $this->assertValidOtp("{$otpKey->value}:{$email}", $isExist, $otp, $uuid);
 
-        $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}")) {
+            throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+        }
 
         $userKey = $this->mainRepository->getUserKey($user->id);
 
@@ -360,7 +364,9 @@ class AuthServiceImplement extends Service implements AuthService
 
         $this->assertValidOtp("{$otpKey->value}:{$email}", $isExist, $otp, $uuid);
 
-        $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}")) {
+            throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+        }
 
         $blindIndex = EncryptionHelper::blindIndex($email);
         $user = $this->mainRepository->getUserByBlindIndex($blindIndex);
