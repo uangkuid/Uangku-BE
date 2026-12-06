@@ -258,6 +258,28 @@ class JwtHardeningTest extends TestCase
         $this->refresh($newSession)->assertStatus(200);
     }
 
+    /**
+     * A refresh locks the users row before it deletes its session, the order reuse detection,
+     * session creation and credential changes use, so none of them can deadlock with it.
+     */
+    public function test_a_refresh_locks_the_user_before_deleting_its_session(): void
+    {
+        $user = User::factory()->create();
+        $refresh = $this->issueSession($user);
+        $order = [];
+        DB::listen(function ($query) use (&$order) {
+            if (preg_match('/^select [`"]token_version[`"] from [`"]users[`"] where [`"]id[`"] = \? limit 1( for update)?$/i', $query->sql)) {
+                $order[] = 'users';
+            } elseif (preg_match('/^delete from [`"]user_seasons[`"]/i', $query->sql)) {
+                $order[] = 'session';
+            }
+        });
+
+        $this->refresh($refresh)->assertStatus(200);
+
+        $this->assertSame(['users', 'session'], array_slice($order, 0, 2));
+    }
+
     public function test_a_session_is_not_stored_for_a_token_issued_before_a_credential_change(): void
     {
         $user = User::factory()->create();

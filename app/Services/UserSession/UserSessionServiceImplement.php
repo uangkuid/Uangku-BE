@@ -125,15 +125,18 @@ class UserSessionServiceImplement extends Service implements UserSessionService
         }
 
         $tokens = DB::transaction(function () use ($user, $refreshToken, $tokenVersion) {
-            if (! $this->mainRepository->deleteByUserIdAndRefreshToken($user->id, $refreshToken)) {
-                return null;
-            }
-
-            // Re-checked under the user row lock: a reset that bumped the version after the
-            // check above must not get a fresh token pair minted from the old session.
+            // Lock order users -> user_seasons, as in rejectReusedToken(), create() and the
+            // credential changes. Re-checked under that lock: a reset that bumped the version
+            // after the check above must not get a fresh token pair minted from the old session.
             $current = DB::table('users')->where('id', $user->id)->lockForUpdate()->value('token_version');
             if ((int) $current !== $tokenVersion) {
+                $this->mainRepository->deleteByUserIdAndRefreshToken($user->id, $refreshToken);
+
                 return false;
+            }
+
+            if (! $this->mainRepository->deleteByUserIdAndRefreshToken($user->id, $refreshToken)) {
+                return null;
             }
 
             $tokens = [

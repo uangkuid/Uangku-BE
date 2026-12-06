@@ -647,9 +647,17 @@ class WebRefreshCookieTest extends TestCase
      */
     private function mockCredentialChange(User $user): void
     {
-        $this->mock(AuthService::class, function ($mock) use ($user) {
-            $mock->shouldReceive('changeCredentials')->andReturn($user);
-            $mock->shouldReceive('resetCredentials')->andReturn($user);
+        // Changed with the contract: ending every session is now part of the credential
+        // change itself (AuthService, inside its transaction), no longer the controller's
+        // job, so the double does it too. The real cleanup is covered by AuthOtpTest.
+        $endSessions = function () use ($user) {
+            UserSeasons::where('users', $user->id)->delete();
+
+            return $user;
+        };
+        $this->mock(AuthService::class, function ($mock) use ($endSessions) {
+            $mock->shouldReceive('changeCredentials')->andReturnUsing($endSessions);
+            $mock->shouldReceive('resetCredentials')->andReturnUsing($endSessions);
         });
     }
 

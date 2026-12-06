@@ -17,6 +17,7 @@ use App\Repositories\FamilyMemberKey\FamilyMemberKeyRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\S3\S3Repository;
 use App\Repositories\User\UserRepository;
+use App\Repositories\UserSession\UserSessionRepository;
 use Exception;
 use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
@@ -39,12 +40,16 @@ class AuthServiceImplement extends Service implements AuthService
 
     protected FamilyMemberKeyRepository $familyMemberKeyRepository;
 
+    protected UserSessionRepository $userSessionRepository;
+
     public function __construct(
         UserRepository $mainRepository,
         RedisRepository $redisRepository,
         S3Repository $s3Repository,
-        FamilyMemberKeyRepository $familyMemberKeyRepository
+        FamilyMemberKeyRepository $familyMemberKeyRepository,
+        UserSessionRepository $userSessionRepository
     ) {
+        $this->userSessionRepository = $userSessionRepository;
         $this->mainRepository = $mainRepository;
         $this->redisRepository = $redisRepository;
         $this->s3Repository = $s3Repository;
@@ -334,8 +339,12 @@ class AuthServiceImplement extends Service implements AuthService
             $userKey->wrapped_sign_private_key = $newWrappedSignPrivateKey;
             $userKey->save();
 
-            // Every access token issued so far, on every device, stops working now.
+            // Every access token issued so far, on every device, stops working now, and every
+            // session ends. Both under the users row lock: a login that stores its session
+            // (UserSessionService::create() takes the same lock) lands either before, and is
+            // dropped here, or after, with the new version, and is never dropped.
             $user->revokeAccessTokens();
+            $this->userSessionRepository->deleteAllSession($user->id);
         });
 
         JWTAuth::setToken($token)->invalidate();
@@ -425,8 +434,10 @@ class AuthServiceImplement extends Service implements AuthService
             // the admin's client sees the key change (fingerprint) before it does.
             $this->familyMemberKeyRepository->deleteAllForUser($user->id);
 
-            // Access tokens of every device stop working now, not at expiry.
+            // Access tokens of every device stop working now, not at expiry, and every session
+            // ends, under the users row lock (see changeCredentials()).
             $user->revokeAccessTokens();
+            $this->userSessionRepository->deleteAllSession($user->id);
         });
 
         return $user;

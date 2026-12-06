@@ -633,7 +633,7 @@ class AuthController extends Controller
         }
 
         try {
-            $user = $this->authService->changeCredentials(
+            $this->authService->changeCredentials(
                 token: $request->bearerToken(),
                 oldAuthKey: $request->old_auth_key,
                 newSalt: $request->new_salt,
@@ -645,7 +645,7 @@ class AuthController extends Controller
                 newIterations: $request->integer('new_iterations') ?: EncryptionHelper::PBKDF2_ITERATIONS,
             );
 
-            $this->userSessionService->revokeAllSession($user);
+            // Every session was ended inside the credential change (AuthService).
 
             return response()->json(new BaseResponse(
                 200,
@@ -776,7 +776,7 @@ class AuthController extends Controller
         }
 
         try {
-            $user = $this->authService->resetCredentials(
+            $this->authService->resetCredentials(
                 email: $request->email,
                 newSalt: $request->new_salt,
                 newAuthKey: $request->new_auth_key,
@@ -789,7 +789,7 @@ class AuthController extends Controller
                 newIterations: $request->integer('new_iterations') ?: EncryptionHelper::PBKDF2_ITERATIONS,
             );
 
-            $this->userSessionService->revokeAllSession($user);
+            // Every session was ended inside the reset (AuthService).
 
             return response()->json(new BaseResponse(
                 status: 200,

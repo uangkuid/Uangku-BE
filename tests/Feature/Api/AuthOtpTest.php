@@ -12,7 +12,9 @@ use App\Repositories\Redis\RedisRepository;
 use App\Repositories\Redis\RedisRepositoryImplement;
 use App\Services\Auth\AuthServiceImplement;
 use App\Services\UserSession\UserSessionService;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -501,6 +503,33 @@ class AuthOtpTest extends TestCase
         $this->assertSame('reset-sign-public-key', $userKey->sign_public_key);
         $this->assertSame('reset-wrapped-sign-key', $userKey->wrapped_sign_private_key);
         $this->assertTrue(EncryptionHelper::validateSecret('reset-auth-key', $this->user->fresh()->password));
+    }
+
+    /**
+     * The session cleanup runs inside the credential transaction, under the users row lock,
+     * not after it commits: otherwise a login storing a session with the NEW version between
+     * the commit and the cleanup would be signed out by it.
+     */
+    #[DataProvider('credentialChanges')]
+    public function test_sessions_are_ended_inside_the_credential_transaction(string $endpoint): void
+    {
+        $this->issueSession();
+        $this->seedOtpSession($endpoint);
+        $outside = DB::transactionLevel();
+        $levels = [];
+        DB::listen(function (QueryExecuted $query) use (&$levels) {
+            if (preg_match('/^delete from [`"]user_seasons[`"] where [`"]users[`"] = \?/i', $query->sql)) {
+                $levels[] = DB::transactionLevel();
+            }
+        });
+
+        $this->withCleanAuth()->submit($endpoint)->assertStatus(200);
+
+        $this->assertNotEmpty($levels, 'no session cleanup ran');
+        foreach ($levels as $level) {
+            $this->assertGreaterThan($outside, $level);
+        }
+        $this->assertDatabaseMissing('user_seasons', ['users' => $this->user->id]);
     }
 
     private function issueSession(): string
