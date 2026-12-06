@@ -5,10 +5,14 @@ namespace Tests\Unit\Helpers;
 use App\Exceptions\EncryptionException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 class EncryptionHelperTest extends TestCase
 {
+    use CryptoFixtures;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -70,6 +74,35 @@ class EncryptionHelperTest extends TestCase
     {
         $this->expectException(EncryptionException::class);
         EncryptionHelper::aesGcmEncrypt('data', 'too-short-key');
+    }
+
+    public function test_rsa_public_key_requires_base64_pem_spki_with_a_4096_bit_modulus(): void
+    {
+        $publicKey = self::rsaPublicKey();
+        $pem = base64_decode($publicKey);
+        $encodedDer = preg_replace('/-----[^-]+-----|\s+/', '', $pem);
+
+        $this->assertTrue(EncryptionHelper::isRsaPublicKey($publicKey));
+        $this->assertFalse(EncryptionHelper::isRsaPublicKey($pem), 'Unencoded PEM');
+        $this->assertFalse(EncryptionHelper::isRsaPublicKey($encodedDer), 'Base64 SPKI DER');
+        $this->assertFalse(EncryptionHelper::isRsaPublicKey(self::rsa2048PublicKey()), 'RSA with a 2048 bit modulus');
+    }
+
+    public static function rawSaltInputs(): array
+    {
+        return [
+            '16 raw bytes including null bytes' => [base64_encode(str_repeat("\0", 16)), true],
+            '15 raw bytes' => [base64_encode(str_repeat('s', 15)), false],
+            '17 raw bytes' => [base64_encode(str_repeat('s', 17)), false],
+            'invalid base64 with an otherwise valid decoded length' => [base64_encode(str_repeat('s', 16)).'!', false],
+            'array instead of a string' => [['salt'], false],
+        ];
+    }
+
+    #[DataProvider('rawSaltInputs')]
+    public function test_raw_salt_must_be_base64_of_exactly_sixteen_bytes(mixed $value, bool $expected): void
+    {
+        $this->assertSame($expected, EncryptionHelper::isRawSalt($value));
     }
 
     public function test_pbkdf2_is_deterministic_for_same_inputs(): void

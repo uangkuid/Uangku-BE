@@ -156,6 +156,20 @@ class EnvelopeV3Test extends TestCase
         $this->assertFalse(EncryptionHelper::isEnvelopeV3($json, '00000000-0000-4000-8000-000000000000'));
     }
 
+    public function test_an_envelope_for_empty_plaintext_has_a_valid_gcm_container(): void
+    {
+        $this->assertTrue(EncryptionHelper::isEnvelopeV3(json_encode($this->sealed('')), self::USER));
+    }
+
+    public function test_the_envelope_limit_counts_the_entire_json_string(): void
+    {
+        // Add JSON whitespace so the only difference is the encoded length.
+        $atLimit = str_pad(json_encode($this->sealed()), EncryptionHelper::ENVELOPE_MAX_LENGTH);
+
+        $this->assertTrue(EncryptionHelper::isEnvelopeV3($atLimit, self::USER));
+        $this->assertFalse(EncryptionHelper::isEnvelopeV3($atLimit.' ', self::USER));
+    }
+
     /**
      * @return array<string, array{0: mixed}>
      */
@@ -173,8 +187,11 @@ class EnvelopeV3Test extends TestCase
             'ek of the wrong size' => [['ek' => base64_encode(random_bytes(256))]],
             'ek that is not base64' => [['ek' => '!!!']],
             'missing ek (the v2 envelope had it nullable)' => [['ek' => null]],
+            'ct as a list' => [['ct' => ['ciphertext']]],
             'ct without the GCM version byte' => [['ct' => base64_encode("\x01".random_bytes(40))]],
             'ct too short for iv and tag' => [['ct' => base64_encode("\x02".random_bytes(20))]],
+            'missing sig' => [['sig' => null]],
+            'sig with an invalid base64 character' => [['sig' => base64_encode(str_repeat('a', 64)).'!']],
             'sig of the wrong size' => [['sig' => base64_encode(random_bytes(72))]],
             'oversized' => [['pad' => str_repeat('A', EncryptionHelper::ENVELOPE_MAX_LENGTH)]],
         ];
@@ -223,10 +240,10 @@ class EnvelopeV3Test extends TestCase
     /**
      * @return array{v: int, kid: string, ek: string, ct: string, sig: string}
      */
-    private function sealed(): array
+    private function sealed(string $plaintext = 'x'): array
     {
         return EncryptionHelper::sealEnvelope(
-            'x',
+            $plaintext,
             random_bytes(32),
             random_bytes(512),
             EncryptionHelper::envelopeAad('wallets', self::WALLET, 'name', self::WALLET, 1),
