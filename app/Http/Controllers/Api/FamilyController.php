@@ -386,7 +386,7 @@ class FamilyController extends Controller
             .'names the family key the wrap was sealed for; if a rotation got there first the answer is 409 with '
             .'data.key_version, and the admin re-wraps the current key. recipient_public_key is the member public '
             .'key (from pending-keys) the wrap was sealed to; if the member has replaced it since (credential reset), '
-            .'the answer is 409 without data.key_version, and the admin fetches pending-keys and verifies the new key.',
+            .'the answer is 409 with data.user_id instead, and the admin fetches pending-keys and verifies the new key.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -436,7 +436,7 @@ class FamilyController extends Controller
         } catch (RevisionConflictException $e) {
             return response()->json(new BaseResponse(409, $e->getMessage(), ['key_version' => $e->currentRevision]), 409);
         } catch (RecipientKeyChangedException $e) {
-            return response()->json(new BaseResponse(409, $e->getMessage()), 409);
+            return response()->json(new BaseResponse(409, $e->getMessage(), ['user_id' => $e->userId]), 409);
         } catch (FamilyException $e) {
             Log::error('Failed to grant family key: '.$e->getMessage());
 
@@ -461,7 +461,9 @@ class FamilyController extends Controller
             .'them reading newly-encrypted family data. Rejected as a whole (400) if member_keys names someone '
             .'who is not an active member, or leaves out an active member. Applied atomically. key_version must be '
             .'the stored key_version + 1 (409 otherwise), and every wrapped_private_key is an envelope v3 signed by '
-            .'the caller for context (family_member_keys, user_id, wrapped_private_key, family id, key_version).',
+            .'the caller for context (family_member_keys, user_id, wrapped_private_key, family id, key_version). '
+            .'Each entry names the member public key it was sealed to (recipient_public_key); if any member has '
+            .'replaced their key since, the whole rotation is refused with 409 and data.user_id.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -476,10 +478,11 @@ class FamilyController extends Controller
                         property: 'member_keys',
                         type: 'array',
                         items: new OA\Items(
-                            required: ['user_id', 'wrapped_private_key'],
+                            required: ['user_id', 'wrapped_private_key', 'recipient_public_key'],
                             properties: [
                                 new OA\Property(property: 'user_id', type: 'string'),
                                 new OA\Property(property: 'wrapped_private_key', type: 'string'),
+                                new OA\Property(property: 'recipient_public_key', type: 'string', description: 'The member public key this wrap was sealed to'),
                             ],
                             type: 'object'
                         )
@@ -501,6 +504,7 @@ class FamilyController extends Controller
             'member_keys' => 'required|array|min:1',
             'member_keys.*.user_id' => 'required|string|distinct',
             'member_keys.*.wrapped_private_key' => ['required', new EnvelopeV3((string) auth('api')->id())],
+            'member_keys.*.recipient_public_key' => 'required|string',
         ]);
 
         if ($validator->fails()) {
@@ -519,6 +523,8 @@ class FamilyController extends Controller
             return response()->json(new BaseResponse(200, 'Success rotate family key.', ['key_version' => $request->integer('key_version')]));
         } catch (RevisionConflictException $e) {
             return response()->json(new BaseResponse(409, $e->getMessage(), ['key_version' => $e->currentRevision]), 409);
+        } catch (RecipientKeyChangedException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage(), ['user_id' => $e->userId]), 409);
         } catch (FamilyException $e) {
             Log::error('Failed to rotate family key: '.$e->getMessage());
 

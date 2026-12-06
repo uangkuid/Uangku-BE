@@ -61,6 +61,11 @@ class FamilyKeyHardeningTest extends TestCase
 
     private function rotate(array $memberKeys, ?string $publicKey = null, int $keyVersion = 2): TestResponse
     {
+        // Changed with the contract: each wrap names the member key it was sealed to.
+        $memberKeys = array_map(fn (array $key) => $key + [
+            'recipient_public_key' => $this->recipientKey(User::findOrFail($key['user_id'])),
+        ], $memberKeys);
+
         return $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotate-key", [
             'public_key' => $publicKey ?? self::rsaPublicKey('b'),
             'key_version' => $keyVersion,
@@ -200,6 +205,27 @@ class FamilyKeyHardeningTest extends TestCase
             ['user_id' => $this->owner->id, 'wrapped_private_key' => $this->wrapped('new-owner-key')],
             ['user_id' => $this->member->id, 'wrapped_private_key' => $this->wrapped('new-member-key')],
         ])->assertStatus(500);
+
+        $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'public_key' => 'family-public-key', 'key_version' => 1]);
+        $this->assertDatabaseHas('family_member_keys', ['users' => $this->owner->id, 'wrapped_private_key' => 'old-owner-key']);
+        $this->assertDatabaseHas('family_member_keys', ['users' => $this->member->id, 'wrapped_private_key' => 'old-member-key']);
+    }
+
+    /**
+     * A rotation prepared before a member reset their credentials still carries a wrap sealed
+     * to their old key. It must be refused as a whole, leaving the old key and wraps in place.
+     */
+    public function test_rotation_with_a_wrap_for_a_replaced_member_key_changes_nothing(): void
+    {
+        $this->grantKey($this->owner, 'old-owner-key');
+        $this->grantKey($this->member, 'old-member-key');
+        $oldMemberKey = $this->recipientKey($this->member);
+        UserKey::where('users', $this->member->id)->update(['public_key' => self::rsaPublicKey('b')]);
+
+        $this->rotate([
+            ['user_id' => $this->owner->id, 'wrapped_private_key' => $this->wrapped('new-owner-key')],
+            ['user_id' => $this->member->id, 'wrapped_private_key' => $this->wrapped('new-member-key'), 'recipient_public_key' => $oldMemberKey],
+        ])->assertStatus(409)->assertJsonPath('data.user_id', $this->member->id);
 
         $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'public_key' => 'family-public-key', 'key_version' => 1]);
         $this->assertDatabaseHas('family_member_keys', ['users' => $this->owner->id, 'wrapped_private_key' => 'old-owner-key']);

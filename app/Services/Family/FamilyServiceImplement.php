@@ -334,11 +334,7 @@ class FamilyServiceImplement extends Service implements FamilyService
                 throw new RevisionConflictException((int) $current);
             }
 
-            $memberPublicKey = UserKey::where('users', $userId)->lockForUpdate()->value('public_key');
-
-            if ($memberPublicKey === null || ! hash_equals($memberPublicKey, $recipientPublicKey)) {
-                throw new RecipientKeyChangedException;
-            }
+            $this->assertRecipientKey($userId, $recipientPublicKey);
 
             $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
         });
@@ -434,6 +430,13 @@ class FamilyServiceImplement extends Service implements FamilyService
                 throw new FamilyException('Every member holding the family key must get the rotated key');
             }
 
+            // Every wrap must be sealed to the member's current key, checked under the same
+            // user_keys row lock a credential reset takes (see grantMemberKey): one stale wrap
+            // rejects the whole rotation, so no member is left "granted" a key they cannot open.
+            foreach ($memberKeys as $memberKey) {
+                $this->assertRecipientKey($memberKey['user_id'], $memberKey['recipient_public_key']);
+            }
+
             $affected = FamilyKey::whereKey($familyKey->getKey())
                 ->where('key_version', $keyVersion - 1)
                 ->update(['public_key' => $publicKey, 'key_version' => $keyVersion]);
@@ -452,6 +455,21 @@ class FamilyServiceImplement extends Service implements FamilyService
                 );
             }
         });
+    }
+
+    /**
+     * Lock the member's key row (until the caller's transaction ends) and check that a wrap
+     * was sealed to their current public key.
+     *
+     * @throws RecipientKeyChangedException
+     */
+    private function assertRecipientKey(string $userId, string $recipientPublicKey): void
+    {
+        $memberPublicKey = UserKey::where('users', $userId)->lockForUpdate()->value('public_key');
+
+        if ($memberPublicKey === null || ! hash_equals($memberPublicKey, $recipientPublicKey)) {
+            throw new RecipientKeyChangedException($userId);
+        }
     }
 
     public function grantAdmin(string $familyId, string $userId, string $token): void

@@ -9,6 +9,7 @@ use App\Models\Family;
 use App\Models\FamilyKey;
 use App\Models\FamilyMember;
 use App\Models\User;
+use App\Models\UserKey;
 use App\Models\Wallet;
 use App\Models\WalletAccess;
 use Illuminate\Support\Facades\Facade;
@@ -68,6 +69,13 @@ trait BuildsFamilies
     private function createUser(): User
     {
         return User::factory()->create();
+    }
+
+    /** The public key a family key wrap for $user is sealed to (their current one). */
+    private function recipientKey(User $user): string
+    {
+        return (string) (UserKey::where('users', $user->id)->value('public_key')
+            ?? UserKey::factory()->create(['users' => $user->id])->public_key);
     }
 
     private function createFamily(User $owner): Family

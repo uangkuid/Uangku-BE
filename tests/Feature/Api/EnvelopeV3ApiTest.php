@@ -375,7 +375,7 @@ class EnvelopeV3ApiTest extends TestCase
         $this->asUser($this->owner)
             ->postJson($url, ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1, 'recipient_public_key' => $oldKey])
             ->assertStatus(409)
-            ->assertJsonPath('data', null);
+            ->assertJsonPath('data.user_id', $this->member->id);
 
         $this->assertDatabaseMissing('family_member_keys', ['family' => $this->family->id, 'users' => $this->member->id]);
         $pending = collect($this->asUser($this->owner)->getJson("/api/family/{$this->family->id}/pending-keys")->assertOk()->json('data'))

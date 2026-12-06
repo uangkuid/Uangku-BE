@@ -358,8 +358,8 @@ class FamilyMembershipStatusTest extends TestCase
                 'public_key' => self::rsaPublicKey('b'),
                 'key_version' => 2,
                 'member_keys' => [
-                    ['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->owner->id)],
-                    ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id)],
+                    ['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->owner)],
+                    ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->member)],
                 ],
             ])
             ->assertStatus(400)

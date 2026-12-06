@@ -260,9 +260,12 @@ class AuthOtpTest extends TestCase
 
             public function evalRedis(string $script, array $keys, array $args = []): mixed
             {
-                // Between this request's read and its claim, the session it validated was
-                // consumed and a newer OTP session was written under the same key.
-                $this->storeRedis($keys[0], $this->replacement, 300);
+                // The guess reserved its slot and matched. Between that and its claim, the
+                // session it validated was consumed and a newer OTP session was written under
+                // the same key. Only the claim script deletes every key it is given.
+                if (str_contains($script, 'unpack(KEYS)')) {
+                    $this->storeRedis($keys[0], $this->replacement, 300);
+                }
 
                 return parent::evalRedis($script, $keys, $args);
             }

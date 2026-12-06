@@ -677,8 +677,8 @@ flowchart LR
 | `POST /family/join`                     | `{ invitation_id, family_id }` (undangan sekali pakai)                                                                         | `{ public_key, wrapped_private_key?, key_status }`                            |
 | `GET /family/{id}/my-key`               | —                                                                                                                              | `{ public_key, wrapped_private_key?, key_version, key_status }`               |
 | `GET /family/{id}/pending-keys` (admin) | —                                                                                                                              | `[{ user_id, public_key, sign_public_key }]`                                  |
-| `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env), key_version, recipient_public_key }` — versi dan public key member yang dipakai saat menyegel | ok; `409` + `data.key_version` bila bukan versi tersimpan; `409` tanpa data bila member sudah mengganti key (reset) |
-| `POST /family/{id}/rotate-key` (admin)  | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env)}] }` (wajib semua pemegang kunci)                | `{ key_version }`; `409` + `data.key_version` bila bukan tersimpan + 1        |
+| `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env), key_version, recipient_public_key }` — versi dan public key member yang dipakai saat menyegel | ok; `409` + `data.key_version` bila bukan versi tersimpan; `409` + `data.user_id` bila member sudah mengganti key (reset) |
+| `POST /family/{id}/rotate-key` (admin)  | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}] }` (wajib semua pemegang kunci) | `{ key_version }`; `409` + `data.key_version` bila bukan tersimpan + 1; `409` + `data.user_id` bila ada member yang sudah mengganti key (seluruh rotasi ditolak) |
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
 | `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id?, ... }`                    | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
@@ -721,8 +721,10 @@ reset PIN oleh user.
 - **Batas tebakan per OTP:** 5 kali OTP/`uuid` salah untuk satu OTP yang diterbitkan → sesi dihanguskan
   (`OtpAttempts`, `400 Too many invalid OTP attempts, please request a new OTP!`) dan user harus meminta OTP baru.
   Penghitungnya atomik di Redis, jadi tebakan paralel tidak bisa lolos di bawah batas: setiap tebakan mengambil slot
-  bernomor sebelum dibandingkan, tebakan ke-6 ditolak tanpa dibandingkan, dan hanya tebakan salah di slot terakhir yang
-  menghanguskan sesi. Penghitung terikat ke satu sesi yang diterbitkan (namanya memuat hash nilai sesi), jadi OTP baru
+  bernomor sebelum dibandingkan. Sesi hangus lewat dua jalan: tebakan salah di slot terakhir (ke-5), atau request ke-6
+  yang datang selagi kelima slot sudah terpakai, walau tebakan ke-5 belum selesai dinilai; request ke-6 itu ditolak
+  tanpa dibandingkan. Keduanya membalas pesan di atas, dan klien harus meminta OTP baru. Kegagalan dari slot sebelumnya
+  tidak pernah menghanguskan sesi. Penghitung terikat ke satu sesi yang diterbitkan (namanya memuat hash nilai sesi), jadi OTP baru
   langsung mendapat jatah baru, dan request yang membaca sesi lama tidak bisa menghitung atau menghanguskan penggantinya.
   Berlaku untuk OTP register, reset/ganti password, dan PIN. Throttle per route di bawah tetap berlaku di atasnya.
 - Sesi yang belum pernah dikirimi OTP (`/otp/send/*` belum dipanggil) membalas `400 Invalid OTP!`. OTP salah pada
