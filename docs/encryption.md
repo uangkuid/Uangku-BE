@@ -531,17 +531,21 @@ Aturan klien:
    Endpoint itu juga meminta field bertanda tangan lain yang ikut disegel ulang oleh penyegel ulang. Misalnya
    `PUT /transaction/{id}` meminta `balance` untuk snapshot baru, dan `PUT /wallet/{id}` meminta `amount` selain `name`.
    Nilai field itu **wajib** dibangun dari data yang sudah terverifikasi di perangkat ini, sama ketatnya dengan
-   langkah 2. Contohnya `balance` = snapshot terakhir yang terverifikasi ditambah transaksi sesudahnya yang
-   terverifikasi; karena isi transaksi tidak berubah, saldonya juga tetap. Kalau perangkat tidak bisa memastikan nilai itu
-   (misalnya snapshot terakhir ditandatangani orang lain yang key lamanya tidak ia simpan), **jangan re-seal**. Record
-   tetap "menunggu verifikasi ulang" sampai perangkat lain yang bisa memastikannya melakukan re-seal. Jangan pernah
-   menandatangani nilai yang hanya diambil dari server.
+   langkah 2. Untuk `balance`, itu berarti saldo **setelah snapshot dengan revisi terbaru** wallet itu, bukan setelah
+   snapshot terverifikasi yang terakhir. Snapshot terbaru itu harus lolos verifikasi di perangkat ini. Karena isi
+   transaksinya tidak berubah, `balance` yang disegel ulang = saldo di snapshot itu. Kalau snapshot revisi terbaru tidak
+   bisa diverifikasi (misalnya ditandatangani orang lain yang key lamanya tidak disimpan), **jangan re-seal**. Itu
+   berlaku walaupun ada snapshot lama yang terverifikasi: snapshot terbaru bisa mencatat perubahan yang tidak terlihat
+   oleh perangkat ini, seperti transaksi yang dihapus, dan saldo dari snapshot lama akan menghapus perubahan itu. Record
+   tetap "menunggu verifikasi ulang" sampai perangkat yang bisa memverifikasi snapshot terbaru melakukan re-seal.
+   Jangan pernah menandatangani nilai yang hanya diambil dari server.
 5. Sebaiknya otomatis di latar belakang: penulis setelah login ulang, anggota lain saat membuka family.
 
 Pengecualian:
 
 - **`wallet_snapshots`** tidak pernah diupdate. Snapshot dari transaksi berikutnya menggantikannya. Snapshot lama yang
-  tidak terverifikasi diabaikan, dan saldo dihitung dari transaksi yang terverifikasi.
+  tidak terverifikasi diabaikan, dan saldo dihitung dari transaksi yang terverifikasi. Saldo hitungan itu hanya untuk
+  ditampilkan, dan **tidak pernah** dipakai sebagai `balance` yang ditandatangani. Re-seal mengikuti langkah 4 di atas.
 - **Wrap `family_member_keys` dari admin yang reset:** admin lain menjalankan `rotate-key`, sehingga semua wrap baru
   ditandatangani pelaku rotasi. Kalau satu-satunya admin yang reset, wrap miliknya sudah dihapus (§7.2) dan ia tidak bisa
   merotasi. Anggota yang masih menyimpan key lama admin tetap bisa membuka wrap mereka, tapi admin itu baru bisa
