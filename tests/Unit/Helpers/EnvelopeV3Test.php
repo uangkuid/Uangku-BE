@@ -148,6 +148,54 @@ class EnvelopeV3Test extends TestCase
         );
     }
 
+    public static function signedParts(): array
+    {
+        return [
+            'context' => ['aad'],
+            'writer' => ['kid'],
+            'wrapped data key' => ['ek'],
+            'ciphertext' => ['ct'],
+        ];
+    }
+
+    #[DataProvider('signedParts')]
+    public function test_each_envelope_part_is_bound_to_the_signature(string $part): void
+    {
+        $pair = EncryptionHelper::generateSigningKeyPair();
+        $aad = EncryptionHelper::envelopeAad('wallets', self::WALLET, 'amount', self::WALLET, 1);
+        $envelope = EncryptionHelper::sealEnvelope(
+            '150000',
+            random_bytes(32),
+            random_bytes(512),
+            $aad,
+            self::USER,
+            $pair['private_key_der'],
+        );
+        $parts = [
+            'aad' => $aad,
+            'kid' => $envelope['kid'],
+            'ek' => base64_decode($envelope['ek']),
+            'ct' => base64_decode($envelope['ct']),
+        ];
+        $signature = base64_decode($envelope['sig']);
+
+        $this->assertTrue(EncryptionHelper::ecdsaVerify(
+            EncryptionHelper::envelopeSignedMessage(...array_values($parts)),
+            $signature,
+            $pair['public_key'],
+        ));
+
+        // Change one byte without changing the length of the signed part.
+        $offset = strlen($parts[$part]) - 1;
+        $parts[$part][$offset] = $parts[$part][$offset] ^ "\x01";
+
+        $this->assertFalse(EncryptionHelper::ecdsaVerify(
+            EncryptionHelper::envelopeSignedMessage(...array_values($parts)),
+            $signature,
+            $pair['public_key'],
+        ));
+    }
+
     public function test_the_shape_check_accepts_a_sealed_envelope_of_the_writer_only(): void
     {
         $json = json_encode($this->sealed());
