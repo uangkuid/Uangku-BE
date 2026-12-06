@@ -46,10 +46,22 @@ class User extends Authenticatable implements JWTSubject
         'suspended_at',
         'suspended_reason',
         'avatar',
+        'token_version',
         'created_at',
         'updated_at',
         'deleted_at',
     ];
+
+    /**
+     * End every access token issued so far (they carry the old `tv`). Atomic, and the model
+     * picks up the new value so tokens issued from it afterwards carry it.
+     */
+    public function revokeAccessTokens(): void
+    {
+        static::query()->whereKey($this->getKey())->increment('token_version');
+        $this->token_version = (int) static::query()->whereKey($this->getKey())->value('token_version');
+        $this->syncOriginalAttribute('token_version');
+    }
 
     public function newQuery(): Builder
     {
@@ -114,6 +126,10 @@ class User extends Authenticatable implements JWTSubject
             'data' => [
                 'user_id' => $this->id,
             ],
+            // Bumped when the credentials change; EnsureAccessToken rejects tokens with an older
+            // value. A model created in this request has no column value loaded yet: the DB
+            // default is 1.
+            'tv' => (int) ($this->token_version ?? 1),
         ];
     }
 

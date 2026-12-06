@@ -446,9 +446,10 @@ terkonsolidasi:
 Klien **masih punya** `unlockKey` lama (sedang login) → bisa dekripsi `private_key` dan signing key lama & re-wrap
 dengan `unlockKey` baru. Keypair tidak berubah, jadi fingerprint juga tidak. **Tidak ada data yang hilang.**
 
-Setelah berhasil, **semua sesi user dicabut** (`UserSessionService::revokeAllSession()`) dan access token yang
-dipakai di-invalidate: setiap perangkat, termasuk yang dipakai untuk mengganti, wajib login ulang dengan kredensial
-baru. Refresh token lama membalas `401`.
+Setelah berhasil, **semua sesi user dicabut** (`UserSessionService::revokeAllSession()`) dan **semua access token
+yang sudah terbit ikut mati saat itu juga**, bukan saat kedaluwarsa: setiap token membawa `token_version` user (claim
+`tv`), penggantian kredensial menaikkannya, dan `token.access` menolak `tv` yang tidak sama (`401`). Setiap perangkat,
+termasuk yang dipakai untuk mengganti, wajib login ulang dengan kredensial baru. Refresh token lama membalas `401`.
 
 ### 7.2 Lupa password (`forgot-password` / `reset-password`)
 
@@ -681,7 +682,7 @@ flowchart LR
 | `POST /family/{id}/rotate-key` (admin)  | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}] }` (wajib semua pemegang kunci) | `{ key_version }`; `409` + `data.key_version` bila bukan tersimpan + 1; `409` + `data.user_id` bila ada member yang sudah mengganti key (seluruh rotasi ditolak) |
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
-| `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id?, ... }`                    | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
+| `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id, ... }` — `snapshot_id` (snapshot terakhir wallet) boleh dikosongkan hanya bila wallet belum punya snapshot | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
 | `PUT /transaction/{id}`                 | `{ wallet, category, amount (env), description? (env, kosong = hapus), balance (env), snapshot_id, revision, ... }`            | transaksi; `409` + `data.revision`                                            |
 | `DELETE /transaction/{id}`              | `{ wallet, snapshot_id, balance (env) }`                                                                                       | ok                                                                            |
 | `POST /auth/pin/init`                   | (auth)                                                                                                                         | mulai sesi OTP                                                                |
@@ -719,11 +720,12 @@ reset PIN oleh user.
 
 - `otp` wajib 6 digit dan `uuid` wajib string; keduanya dibandingkan persis (`hash_equals`).
 - **Batas tebakan per OTP:** 5 kali OTP/`uuid` salah untuk satu OTP yang diterbitkan → sesi dihanguskan
-  (`OtpAttempts`, `400 Too many invalid OTP attempts, please request a new OTP!`) dan user harus meminta OTP baru.
+  (`OtpAttempts`, pesan `Too many invalid OTP attempts, please request a new OTP!`; status `409` pada register, `400`
+  pada reset/ganti password dan PIN) dan user harus meminta OTP baru.
   Penghitungnya atomik di Redis, jadi tebakan paralel tidak bisa lolos di bawah batas: setiap tebakan mengambil slot
   bernomor sebelum dibandingkan. Sesi hangus lewat dua jalan: tebakan salah di slot terakhir (ke-5), atau request ke-6
   yang datang selagi kelima slot sudah terpakai, walau tebakan ke-5 belum selesai dinilai; request ke-6 itu ditolak
-  tanpa dibandingkan. Keduanya membalas pesan di atas, dan klien harus meminta OTP baru. Kegagalan dari slot sebelumnya
+  tanpa dibandingkan. Keduanya membalas pesan dan status di atas, dan klien harus meminta OTP baru. Kegagalan dari slot sebelumnya
   tidak pernah menghanguskan sesi. Penghitung terikat ke satu sesi yang diterbitkan (namanya memuat hash nilai sesi), jadi OTP baru
   langsung mendapat jatah baru, dan request yang membaca sesi lama tidak bisa menghitung atau menghanguskan penggantinya.
   Berlaku untuk OTP register, reset/ganti password, dan PIN. Throttle per route di bawah tetap berlaku di atasnya.

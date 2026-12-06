@@ -317,6 +317,8 @@ class AuthServiceImplement extends Service implements AuthService
         $userKey->wrapped_sign_private_key = $newWrappedSignPrivateKey;
         $userKey->save();
 
+        // Every access token issued so far, on every device, stops working now.
+        $user->revokeAccessTokens();
         JWTAuth::setToken($token)->invalidate();
 
         return $user;
@@ -403,6 +405,9 @@ class AuthServiceImplement extends Service implements AuthService
             // admin has to wrap the family key again for the NEW public key, and
             // the admin's client sees the key change (fingerprint) before it does.
             $this->familyMemberKeyRepository->deleteAllForUser($user->id);
+
+            // Access tokens of every device stop working now, not at expiry.
+            $user->revokeAccessTokens();
         });
 
         return $user;

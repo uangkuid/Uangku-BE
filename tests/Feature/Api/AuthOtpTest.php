@@ -443,11 +443,16 @@ class AuthOtpTest extends TestCase
     public function test_changing_credentials_revokes_every_session(string $endpoint): void
     {
         $sessions = [$this->issueSession(), $this->issueSession()];
+        $otherDevice = auth('api')->login($this->user);
+        $this->withCleanAuth()->withToken($otherDevice)->getJson('/api/user')->assertOk();
         $this->seedOtpSession($endpoint);
 
-        $this->submit($endpoint)->assertStatus(200);
+        $this->withCleanAuth()->submit($endpoint)->assertStatus(200);
 
         $this->assertDatabaseMissing('user_seasons', ['users' => $this->user->id]);
+
+        // Another device's access token, still within its lifetime, stops working at once.
+        $this->withCleanAuth()->withToken($otherDevice)->getJson('/api/user')->assertStatus(401);
 
         foreach ($sessions as $refreshToken) {
             $this->withCleanAuth()

@@ -251,7 +251,8 @@ class EncryptionHelperTest extends TestCase
     /** A v3 envelope with a real ek opens the way a client opens it: unwrap, then GCM with the AAD. */
     public function test_seal_envelope_with_a_real_wrap_round_trips(): void
     {
-        [$privateKey, $publicPem] = $this->newKeyPair();
+        // RSA-4096 like real clients, so the envelope is one the API accepts (ek of 512 bytes).
+        [$privateKey, $publicPem] = $this->newKeyPair(EncryptionHelper::RSA_KEY_BITS);
         $signing = EncryptionHelper::generateSigningKeyPair();
         $id = '11111111-1111-4111-8111-111111111111';
         $aad = EncryptionHelper::envelopeAad('wallets', $id, 'name', $id, 1);
@@ -262,6 +263,7 @@ class EncryptionHelperTest extends TestCase
                 $plaintext, $dataKey, EncryptionHelper::rsaOaepWrap($dataKey, $publicPem), $aad, $id, $signing['private_key_der']
             );
 
+            $this->assertTrue(EncryptionHelper::isEnvelopeV3(json_encode($envelope), $id));
             $this->assertTrue(openssl_private_decrypt(
                 base64_decode($envelope['ek'], true), $opened, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'
             ));
@@ -274,9 +276,9 @@ class EncryptionHelperTest extends TestCase
      *
      * @return array{0: \OpenSSLAsymmetricKey, 1: string} private key, public key PEM
      */
-    private function newKeyPair(): array
+    private function newKeyPair(int $bits = 2048): array
     {
-        $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        $key = openssl_pkey_new(['private_key_bits' => $bits, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
 
         return [$key, openssl_pkey_get_details($key)['key']];
     }

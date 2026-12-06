@@ -39,6 +39,18 @@ class UserSeederTest extends TestCase
 
         $this->assertSame("Administrator's Cash", $this->openEnvelope($wallet, 'name', $privateKeyPem, $userKey));
         $this->assertSame('0', $this->openEnvelope($wallet, 'amount', $privateKeyPem, $userKey));
+
+        // The stored signing key unwraps with the same unlockKey and signs new records.
+        $signPrivateKeyDer = EncryptionHelper::aesGcmDecrypt(
+            $userKey->wrapped_sign_private_key,
+            EncryptionHelper::hkdf($unlockKey, EncryptionHelper::INFO_SIGN_WRAP),
+        );
+        $message = 'a fresh record';
+        $this->assertTrue(EncryptionHelper::ecdsaVerify(
+            $message,
+            EncryptionHelper::ecdsaSign($message, $signPrivateKeyDer),
+            $userKey->sign_public_key,
+        ));
     }
 
     /** The client's open: verify the signature over the context first, then unwrap and decrypt. */
