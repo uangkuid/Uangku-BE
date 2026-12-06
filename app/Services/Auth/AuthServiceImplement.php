@@ -307,21 +307,22 @@ class AuthServiceImplement extends Service implements AuthService
         // The credentials were checked against the version this request started from. A reset
         // that committed since then installed new keys (and bumped token_version): writing the
         // re-wrap of the old keys over them would leave a signing key that does not match the
-        // public one. So the writes run under the user's key row lock, the same lock
-        // resetCredentials() holds, and only while the version is still the one checked.
+        // public one. So the writes run under the user and key row locks that resetCredentials()
+        // holds, and only while the version is still the one checked.
         $checkedVersion = (int) ($user->token_version ?? 1);
 
         DB::transaction(function () use ($user, $checkedVersion, $newSalt, $newAuthKey, $newIterations, $newWrappedPrivateKey, $newWrappedSignPrivateKey) {
-            $userKey = UserKey::where('users', $user->id)->lockForUpdate()->first();
-
-            if ($userKey == null) {
-                throw new AuthException('User key not found!');
-            }
-
+            // Lock order users -> user_keys, as in resetCredentials(), so the two never deadlock.
             $currentVersion = DB::table('users')->where('id', $user->id)->lockForUpdate()->value('token_version');
 
             if ((int) $currentVersion !== $checkedVersion) {
                 throw new AuthException(self::CREDENTIALS_CHANGED_MESSAGE);
+            }
+
+            $userKey = UserKey::where('users', $user->id)->lockForUpdate()->first();
+
+            if ($userKey == null) {
+                throw new AuthException('User key not found!');
             }
 
             $user->password = EncryptionHelper::hashSecret($newAuthKey);
