@@ -496,13 +496,18 @@ family key tidak berubah, tapi tanda tangannya hanya bisa diverifikasi dengan ke
 
 Aturan klien:
 
-- **Simpan signing key yang pernah dipercaya.** Setiap `sign_public_key` yang cocok dengan pin seseorang (`Unverified`
-  atau `Verified`) disimpan per user: `KeyPinStore.retainSignKey()` saat memeriksa key orang lain, dan
-  `KeyPinStore.pinOwnKeys()` untuk key sendiri setelah login. `completeLogin` sudah membuktikan key itu milik password
-  yang diketik, jadi key sendiri yang berbeda dari pin adalah key lama sendiri, bukan tukaran server. Key yang
-  `Changed` **tidak pernah** disimpan.
+- **Simpan signing key yang pernah dipercaya, beserta tingkat kepercayaannya.** Setiap `sign_public_key` yang cocok
+  dengan pin seseorang disimpan per user bersama trust pin itu (`Unverified` atau `Verified`) dan fingerprint-nya:
+  `KeyPinStore.retainSignKey()` saat memeriksa key orang lain, dan `KeyPinStore.pinOwnKeys()` untuk key sendiri setelah
+  login (selalu `Verified`). `completeLogin` sudah membuktikan key itu milik password yang diketik, jadi key sendiri
+  yang berbeda dari pin adalah key lama sendiri, bukan tukaran server. Key yang disimpan saat `Unverified` naik ke
+  `Verified` begitu fingerprint-nya diverifikasi (`markVerified`). Key yang `Changed` **tidak pernah** disimpan.
+- **Tidak ada batas jumlah dan tidak ada eviction.** Key yang dibuang bisa jadi satu-satunya cara memverifikasi record
+  yang belum disegel ulang. `forget()` menghapus key yang disimpan lebih dulu, baru pin-nya.
 - **Membuka** memakai key saat ini plus key yang disimpan (`openWithAnyKey`). Perangkat yang menyimpan key lama penulis
-  tetap bisa memverifikasi data lamanya.
+  tetap bisa memverifikasi data lamanya. `KeyPinStore.retainedSignKeys()` defaultnya hanya mengembalikan key `Verified`.
+  Key `Unverified` (`includeUnverified = true`) hanya boleh dipakai untuk membaca, sesuai kebijakan baca aplikasi, dan
+  **tidak pernah** untuk re-seal.
 - **Perangkat tanpa key lama** (mis. HP baru) tidak bisa memverifikasi. Perangkat itu **tidak boleh** mendekripsi atau
   menampilkan isinya sebagai data sah, dan menampilkannya sebagai "menunggu verifikasi ulang" sampai record itu
   disegel ulang. Key lama **tidak** diminta dari server, karena key dari server tidak bisa dibuktikan asli. Itu juga
@@ -513,8 +518,10 @@ Aturan klien:
 1. Dilakukan perangkat yang **menyimpan key lama penulis** dan **berhak mengupdate** record itu. Utamanya penulis
    sendiri, di perangkat tempat ia pernah login sebelum reset (`pinOwnKeys` menyimpan key lamanya). Boleh juga anggota
    lain yang berhak: anggota wallet untuk transaksi, admin wallet untuk `wallets`, admin family untuk `families.name`.
-2. Verifikasi envelope lama dengan key yang disimpan. Kalau gagal, **berhenti** dan jangan tanda tangani apa pun:
-   menyegel ulang isi yang tidak terverifikasi sama dengan mengesahkan data buatan server.
+2. Verifikasi envelope lama **hanya dengan key `Verified`** yang disimpan (default `retainedSignKeys()`). Key yang
+   baru dikenal pertama kali tidak cukup, karena re-seal memberi tanda tangan baru pada isinya. Kalau gagal, **berhenti**
+   dan jangan tanda tangani apa pun: menyegel ulang isi yang tidak terverifikasi sama dengan mengesahkan data buatan
+   server.
 3. Segel isi yang sama untuk **revisi berikutnya** dari record, field, dan scope yang sama. Pindah record/field/scope
    ditolak (`InvalidEnvelopeContext("reseal")`), revisi mundur juga ditolak (`"revision"`). Envelope barunya ditandatangani
    penyegel ulang (`kid` = penyegel ulang).
@@ -970,7 +977,8 @@ Greenfield → migrasi diedit langsung (tanpa dual-read/backward-compat shim).
   menukar `public_key` member berujung `Changed` dan grant diblokir.
 - [x] Re-seal di core lib (§7.3): `HybridEnvelopeTest` (verifikasi dengan key yang disimpan, menolak isi yang tidak
   terverifikasi, tetap di record/field/scope yang sama, revisi tidak mundur), `KeyIdentityTest` (key disimpan hanya
-  bila cocok dengan pin, key tukaran tidak pernah disimpan, key lama sendiri tetap ada setelah login ulang), dan
+  bila cocok dengan pin, key tukaran tidak pernah disimpan, key lama sendiri tetap ada setelah login ulang, key
+  `Unverified` tidak ditawarkan untuk re-seal sampai diverifikasi, tidak ada eviction), dan
   `resealEnvelope` di `UangkuCryptoTest` (JS).
 - [ ] End-to-end re-seal setelah aplikasi terintegrasi: anggota reset password, perangkat baru anggota lain menampilkan
   "menunggu verifikasi ulang", lalu penulis (atau anggota yang menyimpan key lamanya) menyegel ulang dan perangkat baru
