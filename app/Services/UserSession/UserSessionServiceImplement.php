@@ -109,7 +109,7 @@ class UserSessionServiceImplement extends Service implements UserSessionService
         // Must run before the blacklist check: a rotated token is both
         // blacklisted and gone from the database.
         if (! $this->mainRepository->isRefreshTokenExist($refreshToken)) {
-            $this->rejectReusedToken($user);
+            $this->rejectReusedToken($user, $tokenVersion);
         }
 
         if (TokenHelper::isBlacklisted($payload)) {
@@ -151,7 +151,7 @@ class UserSessionServiceImplement extends Service implements UserSessionService
 
         // Outside the transaction, so the revocation is never rolled back.
         if ($tokens === null) {
-            $this->rejectReusedToken($user);
+            $this->rejectReusedToken($user, $tokenVersion);
         }
 
         if ($tokens === false) {
@@ -168,11 +168,29 @@ class UserSessionServiceImplement extends Service implements UserSessionService
     /**
      * @throws SessionException always
      */
-    private function rejectReusedToken(User $user): never
+    private function rejectReusedToken(User $user, int $tokenVersion): never
     {
-        Log::warning('Refresh token reuse detected, revoking all sessions', ['user_id' => $user->id]);
+        // A credential change can land between the version check and here: it drops this
+        // session and the next login stores a new one. The missing row is then not reuse, and
+        // revoking would sign out that new session. So the version is read again under the
+        // users row lock, which credential changes, resets and session creation (create())
+        // all take: either the change has not committed yet (and will drop every session
+        // itself), or it has, the version differs, and nothing is revoked.
+        $revoked = DB::transaction(function () use ($user, $tokenVersion) {
+            $current = DB::table('users')->where('id', $user->id)->lockForUpdate()->value('token_version');
 
-        $this->revokeAllSession($user);
+            if ((int) $current !== $tokenVersion) {
+                return false;
+            }
+
+            $this->revokeAllSession($user);
+
+            return true;
+        });
+
+        if ($revoked) {
+            Log::warning('Refresh token reuse detected, revoking all sessions', ['user_id' => $user->id]);
+        }
 
         throw new SessionException('Invalid refresh token');
     }

@@ -8,6 +8,8 @@ use App\Helpers\TokenHelper;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Models\UserSeasons;
+use App\Repositories\UserSession\UserSessionRepository;
+use App\Repositories\UserSession\UserSessionRepositoryImplement;
 use App\Services\UserSession\UserSessionService;
 use App\Services\UserSession\UserSessionServiceImplement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -212,6 +214,48 @@ class JwtHardeningTest extends TestCase
         // Only the stale session is dropped; the session issued after the change still works.
         $this->assertSame(1, UserSeasons::where('users', $user->id)->count());
         $this->refresh($current)->assertStatus(200);
+    }
+
+    /**
+     * The interleaving a sequential retry cannot show: the refresh passed the version check,
+     * then a credential change dropped its session and a new login stored one, before the
+     * refresh looked its row up. The missing row is not reuse: the new session survives.
+     */
+    public function test_a_credential_change_racing_a_refresh_does_not_revoke_the_new_session(): void
+    {
+        $user = User::factory()->create();
+        $raced = $this->issueSession($user);
+        $newSession = null;
+
+        $this->app->instance(UserSessionRepository::class, new class($user, $newSession) extends UserSessionRepositoryImplement
+        {
+            private bool $done = false;
+
+            public function __construct(private User $user, private ?string &$newSession)
+            {
+                parent::__construct(new UserSeasons);
+            }
+
+            public function isRefreshTokenExist($refreshToken): bool
+            {
+                if (! $this->done) {
+                    $this->done = true;
+                    // The credential change commits, then a new login stores its session.
+                    $this->deleteAllSession($this->user->id);
+                    $this->user->revokeAccessTokens();
+                    $this->newSession = TokenHelper::generateRefreshToken($this->user);
+                    $this->create(['users' => $this->user->id, 'refresh_token' => $this->newSession]);
+                }
+
+                return parent::isRefreshTokenExist($refreshToken);
+            }
+        });
+
+        $this->refresh($raced)->assertStatus(401);
+
+        $this->app->forgetInstance(UserSessionRepository::class);
+        $this->assertSame(1, UserSeasons::where('users', $user->id)->count());
+        $this->refresh($newSession)->assertStatus(200);
     }
 
     public function test_a_session_is_not_stored_for_a_token_issued_before_a_credential_change(): void
