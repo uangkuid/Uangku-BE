@@ -1,0 +1,12 @@
+{
+    "mcpServers": {
+        "laravel-boost": {
+            "command": "wsl.exe",
+            "args": [
+                "/nix/store/4fgzc7rh79j4hdwdbgbawjr8xashncrq-php-with-extensions-8.5.13/bin/php",
+                "/home/oratakashi/Uangku-BE/artisan",
+                "boost:mcp"
+            ]
+        }
+    }
+}
