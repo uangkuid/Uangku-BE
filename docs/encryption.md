@@ -528,6 +528,14 @@ Aturan klien:
 4. Kirim lewat endpoint update yang sudah ada, dengan `revision` = tersimpan + 1: `PUT /transaction/{id}`,
    `PUT /wallet/{id}`, `PUT /family/{id}`. **Tidak ada endpoint baru.** Server tetap hanya memeriksa bentuk envelope dan
    `kid` = pemanggil.
+   Endpoint itu juga meminta field bertanda tangan lain yang ikut disegel ulang oleh penyegel ulang. Misalnya
+   `PUT /transaction/{id}` meminta `balance` untuk snapshot baru, dan `PUT /wallet/{id}` meminta `amount` selain `name`.
+   Nilai field itu **wajib** dibangun dari data yang sudah terverifikasi di perangkat ini, sama ketatnya dengan
+   langkah 2. Contohnya `balance` = snapshot terakhir yang terverifikasi ditambah transaksi sesudahnya yang
+   terverifikasi; karena isi transaksi tidak berubah, saldonya juga tetap. Kalau perangkat tidak bisa memastikan nilai itu
+   (misalnya snapshot terakhir ditandatangani orang lain yang key lamanya tidak ia simpan), **jangan re-seal**. Record
+   tetap "menunggu verifikasi ulang" sampai perangkat lain yang bisa memastikannya melakukan re-seal. Jangan pernah
+   menandatangani nilai yang hanya diambil dari server.
 5. Sebaiknya otomatis di latar belakang: penulis setelah login ulang, anggota lain saat membuka family.
 
 Pengecualian:
