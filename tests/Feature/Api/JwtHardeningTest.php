@@ -3,11 +3,15 @@
 namespace Tests\Feature\Api;
 
 use App\Enums\UserStatus;
+use App\Exceptions\AuthException;
 use App\Helpers\TokenHelper;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Models\UserSeasons;
+use App\Repositories\UserSession\UserSessionRepository;
+use App\Repositories\UserSession\UserSessionRepositoryImplement;
 use App\Services\UserSession\UserSessionService;
+use App\Services\UserSession\UserSessionServiceImplement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
@@ -192,6 +196,104 @@ class JwtHardeningTest extends TestCase
         $this->assertSame(1, UserSeasons::where('users', $bystander->id)->count());
         $this->refresh($rotated)->assertStatus(401);
         $this->refresh($otherDevice)->assertStatus(401);
+    }
+
+    public function test_refresh_token_issued_before_a_credential_change_is_rejected(): void
+    {
+        $user = User::factory()->create();
+        $stale = $this->issueSession($user);
+        // What a credential change or reset does to the version (its session cleanup aside):
+        // a session that slipped in around the cleanup must still be useless.
+        $user->revokeAccessTokens();
+        $current = $this->issueSession($user);
+
+        $this->refresh($stale)->assertStatus(401);
+        // A retry finds no row left; it must not be taken for reuse of a rotated token.
+        $this->refresh($stale)->assertStatus(401);
+
+        // Only the stale session is dropped; the session issued after the change still works.
+        $this->assertSame(1, UserSeasons::where('users', $user->id)->count());
+        $this->refresh($current)->assertStatus(200);
+    }
+
+    /**
+     * The interleaving a sequential retry cannot show: the refresh passed the version check,
+     * then a credential change dropped its session and a new login stored one, before the
+     * refresh looked its row up. The missing row is not reuse: the new session survives.
+     */
+    public function test_a_credential_change_racing_a_refresh_does_not_revoke_the_new_session(): void
+    {
+        $user = User::factory()->create();
+        $raced = $this->issueSession($user);
+        $newSession = null;
+
+        $this->app->instance(UserSessionRepository::class, new class($user, $newSession) extends UserSessionRepositoryImplement
+        {
+            private bool $done = false;
+
+            public function __construct(private User $user, private ?string &$newSession)
+            {
+                parent::__construct(new UserSeasons);
+            }
+
+            public function isRefreshTokenExist($refreshToken): bool
+            {
+                if (! $this->done) {
+                    $this->done = true;
+                    // The credential change commits, then a new login stores its session.
+                    $this->deleteAllSession($this->user->id);
+                    $this->user->revokeAccessTokens();
+                    $this->newSession = TokenHelper::generateRefreshToken($this->user);
+                    $this->create(['users' => $this->user->id, 'refresh_token' => $this->newSession]);
+                }
+
+                return parent::isRefreshTokenExist($refreshToken);
+            }
+        });
+
+        $this->refresh($raced)->assertStatus(401);
+
+        $this->app->forgetInstance(UserSessionRepository::class);
+        $this->assertSame(1, UserSeasons::where('users', $user->id)->count());
+        $this->refresh($newSession)->assertStatus(200);
+    }
+
+    /**
+     * A refresh locks the users row before it deletes its session, the order reuse detection,
+     * session creation and credential changes use, so none of them can deadlock with it.
+     */
+    public function test_a_refresh_locks_the_user_before_deleting_its_session(): void
+    {
+        $user = User::factory()->create();
+        $refresh = $this->issueSession($user);
+        $order = [];
+        DB::listen(function ($query) use (&$order) {
+            if (preg_match('/^select [`"]token_version[`"] from [`"]users[`"] where [`"]id[`"] = \? limit 1( for update)?$/i', $query->sql)) {
+                $order[] = 'users';
+            } elseif (preg_match('/^delete from [`"]user_seasons[`"]/i', $query->sql)) {
+                $order[] = 'session';
+            }
+        });
+
+        $this->refresh($refresh)->assertStatus(200);
+
+        $this->assertSame(['users', 'session'], array_slice($order, 0, 2));
+    }
+
+    public function test_a_session_is_not_stored_for_a_token_issued_before_a_credential_change(): void
+    {
+        $user = User::factory()->create();
+        $stale = TokenHelper::generateRefreshToken($user);
+        $user->revokeAccessTokens();
+
+        try {
+            app(UserSessionService::class)->create(['users' => $user->id, 'refresh_token' => $stale]);
+            $this->fail('A session was stored for a refresh token older than the credentials');
+        } catch (AuthException $e) {
+            $this->assertSame(UserSessionServiceImplement::CREDENTIALS_CHANGED_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
     }
 
     public function test_expired_refresh_token_is_rejected(): void

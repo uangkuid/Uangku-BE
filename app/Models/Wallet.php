@@ -13,8 +13,10 @@ class Wallet extends Model
     use HasFactory, HasUuids;
 
     protected $fillable = [
+        'id',
         'name',
         'amount',
+        'revision',
         'created_by',
         'families',
         'type',

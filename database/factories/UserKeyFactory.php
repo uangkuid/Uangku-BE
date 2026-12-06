@@ -17,7 +17,9 @@ class UserKeyFactory extends Factory
         return [
             'users' => User::factory(),
             'public_key' => base64_encode('fake-public-key'),
+            'sign_public_key' => base64_encode('fake-sign-public-key'),
             'private_key' => base64_encode('fake-wrapped-private-key'),
+            'wrapped_sign_private_key' => base64_encode('fake-wrapped-sign-private-key'),
             'salt' => base64_encode(random_bytes(16)),
             'iterations' => EncryptionHelper::PBKDF2_ITERATIONS,
             'hashed_pin' => null,

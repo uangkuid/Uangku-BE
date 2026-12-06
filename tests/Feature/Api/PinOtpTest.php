@@ -3,6 +3,7 @@
 namespace Tests\Feature\Api;
 
 use App\Helpers\EncryptionHelper;
+use App\Helpers\OtpAttempts;
 use App\Models\User;
 use App\Models\UserConfig;
 use App\Models\UserKey;
@@ -57,8 +58,10 @@ class PinOtpTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(RedisRepository::class)->deleteRedis("pin:{$this->email}");
-        app(RedisRepository::class)->deleteRedis("forgot-pin:{$this->email}");
+        foreach (['pin', 'forgot-pin'] as $prefix) {
+            // Guess counters are bound to their session (OtpAttempts::key()) and expire with it.
+            app(RedisRepository::class)->deleteRedis("{$prefix}:{$this->email}");
+        }
 
         parent::tearDown();
     }
@@ -221,9 +224,35 @@ class PinOtpTest extends TestCase
         $this->submit($endpoint)->assertStatus(429);
 
         $this->assertNothingChanged($prefix);
+    }
+
+    /**
+     * The fifth wrong guess burns the session, so outwaiting the throttle
+     * does not help: a new OTP has to be requested.
+     */
+    #[DataProvider('endpoints')]
+    public function test_the_fifth_wrong_guess_burns_the_otp_session(string $endpoint, string $prefix): void
+    {
+        $this->prepareAccount($prefix);
+        $this->seedOtpSession($prefix);
+
+        for ($attempt = 1; $attempt <= 4; $attempt++) {
+            $this->submit($endpoint, ['otp' => '222222'])->assertStatus(400);
+        }
+
+        $this->submit($endpoint, ['otp' => '222222'])
+            ->assertStatus(400)
+            ->assertJsonPath('message', OtpAttempts::BURNED_MESSAGE);
+        $this->assertNull(app(RedisRepository::class)->getRedis("{$prefix}:{$this->email}"));
 
         $this->travel(61)->seconds();
+        $this->submit($endpoint)->assertStatus(400);
+        $this->assertNothingChanged($prefix);
+
+        // A freshly issued OTP works again.
+        $this->seedOtpSession($prefix);
         $this->submit($endpoint)->assertStatus(200);
+        $this->assertNewPinStored();
     }
 
     public function test_create_reset_and_verify_do_not_share_a_rate_limit(): void

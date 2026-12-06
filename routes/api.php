@@ -98,6 +98,7 @@ Route::controller(UserController::class)->prefix('user')->middleware(['auth:api'
     Route::put('/', 'updateProfile');
     Route::put('date', 'updateDate');
     Route::post('avatar', 'updateAvatar');
+    Route::get('{id}/keys', 'getKeys');
 });
 
 Route::controller(CategoryController::class)->group(function () {

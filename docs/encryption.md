@@ -52,8 +52,21 @@ digenerate **di klien**. Data dienkripsi dengan kunci yang hanya bisa diturunkan
 sekaligus** (Two-Secret-Key Derivation / 2SKD) — kehilangan salah satu faktor membuat data tidak bisa dibuka lagi.
 
 **Satu pengecualian eksplisit:** **email** dienkripsi dengan kunci milik sistem agar admin/customer-support dapat
-membacanya. Seluruh field lain (nama wallet, saldo, jumlah & catatan transaksi, private key, family key) bersifat ZK
-penuh.
+membacanya. **Isi** field finansial dan kunci (nama wallet, saldo, jumlah & catatan transaksi, nama family,
+private key, family key) bersifat ZK: server tidak bisa membacanya, dan sejak envelope v3 (§4.3) juga tidak bisa
+memalsukan, menukar, atau memundurkannya tanpa ketahuan.
+
+**Yang bukan ZK — metadata yang terlihat server** (disengaja; tidak dienkripsi):
+
+- Kategori dan sub-kategori transaksi, tipe transaksi (pemasukan/pengeluaran).
+- Timestamp (`created_at`/`updated_at`) dan `revision` setiap record.
+- Relasi: wallet milik siapa, wallet di family mana, siapa member family/wallet, siapa penulis transaksi
+  (`users`, dan `kid` di envelope).
+- Nama user, avatar, status akun, jumlah record per wallet/family, ukuran ciphertext.
+
+Dengan metadata ini server bisa menyimpulkan pola (mis. "user X belanja kategori Kesehatan tiap tanggal 5"),
+tapi tidak nominal, catatan, atau nama wallet-nya. Kalau suatu saat metadata harus ikut dirahasiakan, itu
+perubahan kontrak tersendiri (kategori dienkripsi klien, filter dipindah ke klien).
 
 ### Perbandingan dengan referensi industri
 
@@ -64,7 +77,8 @@ penuh.
 | Login                 | Challenge-based                         | Challenge-based                  | Challenge-based (`authKey`)      |
 | Cipher data           | AES-GCM (AEAD)                          | AES-GCM                          | AES-256-GCM (AEAD)               |
 | Sharing               | Wrap ke public key penerima             | —                                | Per-recipient wrap (family)      |
-| Metadata              | Minimal di server                       | —                                | Email dikecualikan (by design)   |
+| Integritas data       | AEAD                                    | AEAD                             | AEAD + AAD konteks + tanda tangan ECDSA penulis (§4.3) |
+| Metadata              | Minimal di server                       | —                                | Email dikecualikan (by design); kategori, waktu, relasi terlihat (lihat di atas) |
 
 ---
 
@@ -77,8 +91,29 @@ sniffing.
 untuk transport.
 
 **Kesimpulan:** bila server/DB bocor sepenuhnya, penyerang hanya mendapat: blob terenkripsi, `bcrypt(authKey)` (bukan
-authKey itu sendiri, apalagi password/secret key), dan email (yang memang sengaja bisa dibuka sistem). Tanpa **password
-DAN secret key** milik user, data finansial tak bisa dibuka — kompromi salah satu faktor saja tidak cukup.
+authKey itu sendiri, apalagi password/secret key), email (yang memang sengaja bisa dibuka sistem), dan metadata §1.
+Tanpa **password DAN secret key** milik user, data finansial tak bisa dibuka — kompromi salah satu faktor saja tidak
+cukup.
+
+**Server aktif yang jahat** (penyerang mengendalikan server, bukan sekadar membaca DB):
+
+| Serangan                                                     | Ditahan oleh                                                                 |
+|--------------------------------------------------------------|------------------------------------------------------------------------------|
+| Membuat/mengubah saldo atau transaksi                         | Tanda tangan penulis di envelope v3 (§4.3)                                   |
+| Memindahkan ciphertext ke record/field lain                   | AAD konteks (`table`, `record_id`, `field`, `scope`) di GCM dan tanda tangan |
+| Menyajikan versi lama ke perangkat yang sudah melihat versi baru | `revision` di AAD + klien menolak revisi yang turun                       |
+| Menukar `public_key`/`sign_public_key` user lain (mis. saat grant family key) | Fingerprint dan pin lokal (§9); key berubah → `Changed`, grant diblokir |
+| Menukar keypair milik user sendiri saat login                 | Klien membuktikan pasangan kunci (`KeyMismatch`, §6)                         |
+| Menurunkan `iterations` PBKDF2                               | Klien menolak di bawah 600.000; server hanya menerima 600.000 (§11)          |
+
+**Yang tetap bisa dilakukan server jahat** (batas yang diterima, bukan bug):
+
+- Menahan atau menghapus data (DoS), dan menyajikan versi lama ke perangkat yang **belum pernah** melihat versi lebih
+  baru (perangkat baru, cache lokal kosong).
+- Membaca dan memanipulasi metadata §1 (mis. memindahkan transaksi ke kategori lain).
+- **Klien web:** kode JS disajikan oleh server yang sama. Server yang dibobol bisa menyajikan JS yang membocorkan
+  kunci saat user berikutnya login — batas bawaan semua E2EE di browser. Aplikasi mobile tidak punya batas ini karena
+  kodenya ditandatangani dan didistribusikan lewat store.
 
 ---
 
@@ -124,8 +159,9 @@ flowchart TD
 
 | Fungsi              | Algoritma          | Parameter                                                                       | Dipakai di                                                                                                                |
 |---------------------|--------------------|---------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
-| Password stretching | PBKDF2-HMAC-SHA256 | Iterasi per-user (lihat §11), default 600.000 (`EncryptionHelper::PBKDF2_ITERATIONS`), output 32B | Klien                                                                                                    |
-| Domain separation   | HKDF-SHA256        | `info` = `uangku-secretkey-v1` / `uangku-auth-v1`, output 32B                   | Klien (+ server: `EncryptionHelper::hkdf()` untuk test vectors)                                                           |
+| Password stretching | PBKDF2-HMAC-SHA256 | 600.000 iterasi (`EncryptionHelper::PBKDF2_ITERATIONS`; kolom per-user disiapkan untuk menaikkannya kelak, lihat §11), output 32B | Klien (menolak < 600.000)                                                      |
+| Domain separation   | HKDF-SHA256        | `info` = `uangku-secretkey-v1` / `uangku-auth-v1` / `uangku-sign-wrap-v1`, output 32B | Klien (+ server: `EncryptionHelper::hkdf()` untuk test vectors)                                                     |
+| Tanda tangan        | ECDSA P-256 + SHA-256 | raw `r‖s` 64 byte; public key SPKI DER, private key PKCS#8 DER (§4.3)        | Klien saja (server: `EncryptionHelper::ecdsaSign/ecdsaVerify()` untuk seeder dan test vectors)                            |
 | Enkripsi simetris   | AES-256-GCM        | IV 12 byte acak, tag 16 byte                                                    | Klien (wrap private key, enkripsi data finansial) + Server (`EncryptionHelper::aesGcmEncrypt/Decrypt`, HANYA untuk email) |
 | Enkripsi asimetris  | RSA-OAEP-SHA256    | modulus 4096-bit — **plaintext maks. 446 byte** (`512 − 2×32 − 2`); field yang lebih besar (mis. `wrapped_private_key`) WAJIB hybrid envelope §4.1, tidak bisa RSA langsung | Klien saja (server tidak lagi generate/encrypt/decrypt RSA sama sekali)                          |
 | Blind index (email) | HMAC-SHA256        | kunci = `MAIN_BLIND_INDEX_KEY`                                                  | Server (`EncryptionHelper::blindIndex()`)                                                                                 |
@@ -152,17 +188,116 @@ sebelum masuk ke bcrypt, supaya truncation itu tidak pernah bisa terjadi — lih
 ver = 0x02  (EncryptionHelper::CIPHER_VERSION_GCM)
 ```
 
-Base64-encoded as a whole. Klien bebas memilih format containernya sendiri untuk data finansial (server hanya menyimpan
-string opaque) — **rekomendasi**: pakai format yang sama (ver‖iv‖ct‖tag) demi konsistensi tooling, plus wrapper hybrid
-berikut untuk field besar:
+Base64-encoded as a whole. Container yang sama dipakai klien untuk `wrapped_private_key`,
+`wrapped_sign_private_key`, dan field `ct` di envelope §4.3.
+
+### 4.3 Envelope v3: AAD + tanda tangan (WAJIB untuk semua data finansial & wrap family key)
+
+Envelope v2 `{v, ek, ct}` hanya merahasiakan isi. Server yang dibobol masih bisa **menukar** ciphertext
+antar record/field (mis. saldo wallet A dipasang di wallet B), **mengembalikan** versi lama, atau
+**membuat** envelope baru karena siapa pun bisa mengenkripsi ke public key. v3 menutup ketiganya. Proyek
+greenfield: **v2 ditolak**, tidak ada jalur kompatibilitas.
+
+**Keypair tanda tangan per user** (dibuat klien saat register dan reset password, bersama keypair RSA):
+
+| Item                        | Bentuk                                                                                       |
+|-----------------------------|----------------------------------------------------------------------------------------------|
+| Algoritma                   | **ECDSA P-256 + SHA-256**, tanda tangan **raw `r‖s` 64 byte** (big-endian, 32 byte masing-masing) |
+| `sign_public_key`           | `base64(SPKI DER)` — disimpan plaintext di `user_keys.sign_public_key`                      |
+| `wrapped_sign_private_key`  | `base64(container §4.1)` = AES-256-GCM(`signWrapKey`, PKCS#8 DER)                            |
+| `signWrapKey`               | `HKDF-SHA256(ikm=unlockKey, salt=∅, info="uangku-sign-wrap-v1", L=32)`                       |
+
+Kenapa bukan Ed25519: Android baru menyediakan Ed25519 di API 33, sedangkan klien mendukung `minSdk 24`.
+ECDSA P-256 tersedia di JCA (semua API level), Apple Security/CryptoKit, WebCrypto, dan PHP openssl.
+Algoritma ditetapkan **sekali** di sini; tidak ada negosiasi.
+
+Ganti password me-rewrap private key yang sama (keypair tetap). Saat login klien membuka keduanya dan
+membuktikan pasangan kuncinya (RSA: round-trip tantangan; ECDSA: tanda tangani lalu verifikasi tantangan)
+sebelum memakainya — public key yang tidak cocok → `KeyMismatch`.
+
+**Bentuk envelope:**
 
 ```json
-{
-    "v": 2,
-    "ek": "base64(RSA-OAEP(dataKey))",
-    "ct": "base64(ver‖iv‖ciphertext‖tag)"
-}
+{ "v": 3, "kid": "<user_id penanda tangan>", "ek": "base64(RSA-OAEP(dataKey))", "ct": "base64(container §4.1)", "sig": "base64(r‖s)" }
 ```
+
+**Konteks (AAD) kanonik** — string UTF-8, satu-satunya implementasi PHP ada di
+`EncryptionHelper::envelopeAad()`:
+
+```
+uangku-env-v3|<table>|<record_id>|<field>|<scope>|<revision>
+```
+
+| Bagian      | Aturan                                                                                          |
+|-------------|--------------------------------------------------------------------------------------------------|
+| `table`     | nama tabel, `^[a-z][a-z0-9_]*$`                                                                  |
+| `record_id` | UUID lowercase kanonik (8-4-4-4-12) — id baris, **dibuat klien** sebelum POST                   |
+| `field`     | nama kolom, `^[a-z][a-z0-9_]*$`                                                                  |
+| `scope`     | UUID lowercase pemilik konteks (tabel di bawah)                                                  |
+| `revision`  | bilangan bulat desimal ≥ 1 tanpa nol di depan; naik 1 setiap update baris                         |
+
+Bagian yang melanggar aturannya ditolak (klien dan PHP) — karena itu `|` tidak pernah bisa muncul di
+dalam bagian mana pun dan string-nya tidak ambigu.
+
+| Tabel / field                                        | `record_id`          | `scope`                         | `revision`                    |
+|------------------------------------------------------|----------------------|---------------------------------|-------------------------------|
+| `wallets.name`, `wallets.amount`                     | id wallet            | id wallet                       | `wallets.revision`            |
+| `transactions.amount`, `transactions.note`           | id transaksi         | id wallet transaksi itu         | `transactions.revision`       |
+| `wallet_transactions.amount` (salinan `transactions.amount`) | **konteks `transactions`/id transaksi/`amount`** — envelope yang sama persis | | |
+| `wallet_snapshots.balance`                           | **id wallet**        | id wallet                       | `wallet_snapshots.revision` = nomor urut snapshot per wallet (1, 2, …) |
+| `families.name`                                      | id family            | id family                       | `families.revision`           |
+| `family_member_keys.wrapped_private_key`             | **user_id member**   | id family                       | `family_keys.key_version`     |
+
+Id yang dibuat klien: `wallets` (`POST /wallet`: `id`), `transactions` (`transaction_id`), `families` (`id`).
+Register tidak lagi membuat wallet default: sebelum register `kid` (user id) belum ada, jadi klien membuat
+wallet pertamanya lewat `POST /wallet` setelah login. Snapshot tidak butuh id klien: urutannya sudah unik
+per wallet, dan `snapshot_id` terakhir yang wajib dikirim saat menulis transaksi menjaga urutan itu
+(optimistic concurrency). Saldo snapshot (`balance`) selalu dikirim sebagai envelope tersendiri — tidak
+pernah lagi diambil dari `amount`, karena konteksnya berbeda.
+
+**Seal** (penulis):
+
+```
+dataKey = random(32)
+aad     = utf8(envelopeAad(table, record_id, field, scope, revision))
+ct      = container(AES-256-GCM(dataKey, plaintext, AAD = aad))
+ek      = RSA-OAEP-SHA256(recipientPublicKey, dataKey)
+msg     = "uangku-sig-v3" ‖ 0x00 ‖ lp(aad) ‖ lp(utf8(kid)) ‖ lp(ek) ‖ lp(ct)     // ek, ct = byte mentah
+sig     = ECDSA-P256-SHA256(signPrivateKey, msg)                                  // raw r‖s
+lp(x)   = uint32_be(len(x)) ‖ x
+```
+
+**Open** (pembaca), urutannya wajib:
+
+1. JSON valid, `v == 3`, kelima field ada; selain itu tolak (`UnsupportedVersion` / `InvalidCiphertextFormat`).
+2. Ambil `sign_public_key` milik `kid` dari **pin lokal yang sudah diverifikasi** (fingerprint §9), bukan
+   dari respons server yang sama. Signing key lama `kid` yang masih disimpan perangkat dari sebelum ia reset
+   password juga boleh dipakai (§7.3). Kalau pembaca mengharapkan penulis tertentu (mis. data pribadi = dirinya
+   sendiri), `kid` wajib sama.
+3. Verifikasi `sig` atas `msg` yang dibangun ulang dari konteks **yang dihitung pembaca sendiri** (bukan
+   konteks dari server). Gagal → `SignatureInvalid`, **berhenti sebelum dekripsi apa pun**.
+4. `dataKey = RSA-OAEP-decrypt(ek)`, lalu AES-GCM-open dengan AAD yang sama.
+5. **Anti-rollback:** klien menyimpan `revision` tertinggi yang pernah ia lihat per `(table, record_id, scope)` dan
+   menolak revisi yang lebih rendah. Server tidak bisa menaikkan revisi tanpa tanda tangan baru dari
+   penulis yang sah.
+
+**Yang tetap bisa dilakukan server yang dibobol:** menahan, menghapus, atau menyajikan versi lama kepada
+perangkat yang belum pernah melihat versi lebih baru. Ia tidak bisa membaca, membuat, mengubah, atau
+memindahkan data.
+
+**Peran server untuk v3** (tanpa kriptografi): menerima `id` dari klien saat create (UUID, unik), menjaga
+`revision` (create = 1; update wajib mengirim `revision` = tersimpan + 1, selain itu `409`), memvalidasi
+**struktur** envelope (`EncryptionHelper::isEnvelopeV3()`: JSON, `v == 3`, `kid` = user yang login, `ek`/`ct`/
+`sig` base64, `sig` 64 byte), dan menyimpan apa adanya. Server tidak pernah memverifikasi tanda tangan.
+
+**Test vector:** Set F (`setF_envelope_v3`) di output `php artisan uangku:kdf-vectors` — AAD kanonik dan
+konteks yang wajib ditolak, layout `msg`, keypair tanda tangan + `wrapped_sign_private_key`-nya, envelope v3
+bertanda tangan buatan PHP yang wajib lolos verifikasi dan terbuka dengan `dataKey` yang diberikan, dan tujuh
+varian rusak (revisi mundur, record/field lain, `kid` lain, bit `ct`/`ek`/`sig` dibalik) yang wajib ditolak.
+`ek` di Set F hanya byte pengisi: langkah RSA-OAEP-SHA256 belum di-vector-kan (sama seperti Set E). Sejak PHP 8.5
+`openssl_public_encrypt()` menerima `digest_algo`, jadi PHP bisa menghasilkan `ek` OAEP-SHA256; menggantinya dengan
+`ek` asli adalah pekerjaan terpisah (checklist §15). Core lib menyalin Set F ke `support/KdfVectors.kt` dan mengujinya di
+`EnvelopeV3VectorTest` (Android host + JS).
 
 ### 4.2 Kontrak derivasi kunci (WAJIB identik di semua klien)
 
@@ -183,8 +318,11 @@ implementasi keliru di seeder (menaruh email di situ, bukan salt) — lihat §15
 Kontrak final tidak punya string ambigu semacam itu lagi: `salt` selalu berarti 16 byte acak
 per-user, titik.
 
-`iterations` didapat dari `POST /auth/salt` — **per-user**, bukan konstanta global (lihat §11). Ini
-memungkinkan menaikkan default untuk akun baru tanpa mengubah apa yang dipakai akun lama.
+`iterations` didapat dari `POST /auth/salt` — disimpan **per-user** (lihat §11) supaya nilainya bisa
+dinaikkan kelak tanpa mengubah akun lama. Saat ini server hanya menerima tepat 600.000, sehingga respons
+decoy untuk email tak dikenal selalu identik dengan user asli. Klien **wajib menolak** `iterations` di bawah
+600.000 sebelum menderivasi (`KdfParameters.MIN_ITERATIONS` di core lib): server jahat yang menurunkannya
+akan membuat `authKey` yang dikirim jauh lebih murah di-brute-force.
 
 **Referensi implementasi PHP** (satu-satunya tempat langkah-langkah ini boleh ditulis — seeder dan
 test WAJIB memanggil fungsi ini, bukan menuliskan ulang langkahnya; lihat
@@ -218,8 +356,10 @@ sequenceDiagram
     C ->> C: unlockKey, authKey = deriveKeys(password, secretKey, salt)
     C ->> C: (pub, priv) = RSA-OAEP-4096 keypair
     C ->> C: wrapped_private_key = AES-GCM(unlockKey, priv)
+    C ->> C: (signPub, signPriv) = ECDSA P-256 keypair
+    C ->> C: wrapped_sign_private_key = AES-GCM(HKDF(unlockKey, "uangku-sign-wrap-v1"), signPriv)
     C ->> C: tampilkan secretKey SEKALI ke user (simpan/backup — opsional BIP39)
-    C ->> S: POST /auth/register { name, email, otp, uuid,<br/>salt, iterations?, auth_key, public_key, wrapped_private_key,<br/>wallet_name?, wallet_amount?, start_date_month? }
+    C ->> S: POST /auth/register { name, email, otp, uuid,<br/>salt, iterations?, auth_key, public_key, wrapped_private_key,<br/>sign_public_key, wrapped_sign_private_key, start_date_month? }
     S ->> S: verifikasi OTP
     S ->> S: blind_index = HMAC(email)
     S ->> S: email_ciphertext = AES-GCM(system_key, email)
@@ -231,6 +371,11 @@ Note over S: Server TIDAK PERNAH melihat password, secret key,<br/>unlockKey, at
 ```
 
 **Implementasi:** `AuthServiceImplement::register()`, `AuthController::store()`.
+
+Validasi bentuk (bukan isi) di server: `salt` base64 tepat 16 byte (`RawSalt`), `public_key` base64(PEM SPKI)
+RSA 4096 (`RsaPublicKey`), `sign_public_key` base64(SPKI DER) EC P-256 (`EcPublicKey`), wrapped key maks.
+16 KiB, `iterations` kosong atau tepat 600.000. Register tidak lagi menerima `wallet_name`/`wallet_amount`
+(lihat §4.3).
 
 ---
 
@@ -255,8 +400,10 @@ sequenceDiagram
     S ->> DB: user = getUserByBlindIndex(email)
     S ->> S: Hash::check(auth_key, user.password)
     alt valid
-        S ->> C: { token, refresh_token, public_key, wrapped_private_key }
+        S ->> C: { token, refresh_token, public_key, wrapped_private_key,<br/>sign_public_key, wrapped_sign_private_key }
         C ->> C: priv = AES-GCM-decrypt(unlockKey, wrapped_private_key)
+        C ->> C: signPriv = AES-GCM-decrypt(HKDF(unlockKey, "uangku-sign-wrap-v1"), wrapped_sign_private_key)
+        C ->> C: buktikan priv↔public_key dan signPriv↔sign_public_key (gagal → KeyMismatch)
     else invalid
         S ->> C: 400 "Wrong email or credentials!"
     end
@@ -265,6 +412,16 @@ sequenceDiagram
 ```
 
 **Implementasi:** `AuthServiceImplement::login()` / `getSalt()`, `AuthController::login()` / `salt()`.
+
+**Bukti pasangan kunci saat login.** `public_key` dan `sign_public_key` di respons login datang dari server,
+yang bisa saja menukarnya dengan kunci milik penyerang (supaya data yang dienkripsi user untuk dirinya sendiri
+bisa dibuka penyerang). Klien membuktikan bahwa private key yang baru dibuka cocok dengan public key yang
+diterima — RSA lewat round-trip tantangan acak, ECDSA lewat tanda tangan lalu verifikasi — dan menolak dengan
+`KeyMismatch` bila tidak. Setelah itu klien memakai public key yang sudah terbukti ini untuk data miliknya sendiri.
+
+**Anti-enumerasi.** Login dengan email tak dikenal tetap menjalankan satu `bcrypt` terhadap hash dummy, supaya
+waktunya setara dengan email terdaftar. `/auth/salt` membalas decoy deterministik dengan `iterations` yang sama
+(600.000), dan `forgot-password` selalu membalas sukses (lihat §7.2).
 
 **Catatan desain penting:** kolom `users.password` **direpurpose** untuk menyimpan `bcrypt(authKey)`, BUKAN
 `bcrypt(password mentah)`. Ini memanfaatkan kembali mekanisme `Hash::check()` Laravel tanpa perlu menulis custom Auth
@@ -284,23 +441,120 @@ terkonsolidasi:
 `POST /auth/pre-change-password` (mulai sesi OTP) → `POST /auth/change-password`:
 
 ```
-{ old_auth_key, new_salt, new_iterations?, new_auth_key, new_wrapped_private_key, otp, uuid }
+{ old_auth_key, new_salt, new_iterations?, new_auth_key, new_wrapped_private_key, new_wrapped_sign_private_key, otp, uuid }
 ```
 
-Klien **masih punya** `unlockKey` lama (sedang login) → bisa dekripsi `private_key` lama & re-wrap dengan `unlockKey`
-baru. **Tidak ada data yang hilang.**
+Klien **masih punya** `unlockKey` lama (sedang login) → bisa dekripsi `private_key` dan signing key lama & re-wrap
+dengan `unlockKey` baru. Keypair tidak berubah, jadi fingerprint juga tidak. **Tidak ada data yang hilang.**
+
+Setelah berhasil, **semua sesi user dicabut** (`UserSessionService::revokeAllSession()`) dan **semua access token
+yang sudah terbit ikut mati saat itu juga**, bukan saat kedaluwarsa: setiap token membawa `token_version` user (claim
+`tv`), penggantian kredensial menaikkannya, dan `token.access` menolak `tv` yang tidak sama (`401`). Setiap perangkat,
+termasuk yang dipakai untuk mengganti, wajib login ulang dengan kredensial baru. Refresh token lama membalas `401`.
+Refresh token juga membawa `tv`: `refresh-token` menolak (`401`) refresh token yang `tv`-nya lebih lama walaupun baris
+sesinya masih ada, dan sesi baru hanya disimpan selama `tv` token sama dengan `users.token_version` (dicek di bawah
+lock baris user). Login yang berbarengan dengan penggantian kredensial tidak bisa meninggalkan sesi yang masih hidup.
+Refresh token yang `tv`-nya usang dicek sebelum deteksi reuse, jadi mengirim ulang token itu (retry klien) tidak
+mencabut sesi yang terbit setelah penggantian. Penulisan kredensial baru dijalankan di bawah lock baris `user_keys`
+yang sama dengan reset (§7.2), dan hanya selama `token_version` masih versi yang diotorisasi. Kalau reset sempat
+commit lebih dulu, ganti password ditolak (`400`) dan key hasil reset tidak ditimpa.
 
 ### 7.2 Lupa password (`forgot-password` / `reset-password`)
 
 ```
-{ email, otp, uuid, new_salt, new_iterations?, new_auth_key, new_public_key, new_wrapped_private_key }
+{ email, otp, uuid, new_salt, new_iterations?, new_auth_key, new_public_key, new_wrapped_private_key,
+  new_sign_public_key, new_wrapped_sign_private_key }
 ```
 
 Karena klien **tidak bisa** membuka `wrapped_private_key` lama tanpa password lama, pemulihan ini **mengganti seluruh
-keypair** — data lama yang terenkripsi dengan kunci lama **tidak bisa dibaca lagi**. Ini bukan bug — ini batasan jujur
-E2EE yang sama dengan Internxt/1Password: server tidak bisa memulihkan apa yang tidak pernah ia punya kuncinya.
+keypair** (RSA dan signing) — data lama yang terenkripsi dengan kunci lama **tidak bisa dibaca lagi**. Ini bukan bug —
+ini batasan jujur E2EE yang sama dengan Internxt/1Password: server tidak bisa memulihkan apa yang tidak pernah ia punya
+kuncinya.
+
+Akibat lain dari reset:
+
+- **Semua sesi dicabut**, sama seperti §7.1.
+- **Semua `family_member_keys` milik user dihapus** — wrap lama mengarah ke public key yang sudah tidak ada. User
+  kembali ke daftar `pending-keys`, dan admin family harus me-wrap ulang untuk key baru. Karena fingerprint ikut
+  berubah, klien admin melihat status `Changed` dan wajib memverifikasi ulang sebelum grant (§9).
+- `POST /auth/forgot-password` **tidak lagi membocorkan** apakah email terdaftar: selalu sukses dengan pesan yang
+  sama. Untuk email tak dikenal sesi dibuat dengan tanda `ghost` (tetap terbawa saat OTP dikirim ulang), dan
+  `/otp/send/forgot-password` menjalankan alur yang sama tanpa mengirim email. Email OTP dikirim **setelah** respons
+  (`defer`), jadi waktu respons juga tidak membedakan email terdaftar dari yang tidak.
+
+- **Data family yang ditandatangani signing key lama** tetap bisa dibaca anggota lain, tapi hanya bisa diverifikasi
+  dengan key lama itu. Perlakuannya diatur di §7.3.
 
 **Implementasi:** `AuthServiceImplement::changeCredentials()` / `resetCredentials()`.
+
+### 7.3 Data family yang ditandatangani sebelum reset (re-seal)
+
+Reset (§7.2) mengganti `user_keys.sign_public_key`, dan server **tidak menyimpan** key yang lama. Envelope family yang
+ditulis user itu sebelum reset (`kid` = dia) ditandatangani key lama. Isinya masih bisa dibuka anggota lain karena
+family key tidak berubah, tapi tanda tangannya hanya bisa diverifikasi dengan key lama. Yang terkena: `transactions` dan
+`wallets` milik wallet family, `families.name`, dan wrap `family_member_keys` yang ia berikan sebagai admin.
+
+Aturan klien:
+
+- **Simpan signing key yang pernah dipercaya, beserta tingkat kepercayaannya.** Setiap `sign_public_key` yang cocok
+  dengan pin seseorang disimpan per user bersama trust pin itu (`Unverified` atau `Verified`) dan fingerprint-nya:
+  `KeyPinStore.retainSignKey()` saat memeriksa key orang lain, dan `KeyPinStore.pinOwnKeys()` untuk key sendiri setelah
+  login (selalu `Verified`). `completeLogin` sudah membuktikan key itu milik password yang diketik, jadi key sendiri
+  yang berbeda dari pin adalah key lama sendiri, bukan tukaran server. Key yang disimpan saat `Unverified` naik ke
+  `Verified` begitu fingerprint-nya diverifikasi (`markVerified`). Key yang `Changed` **tidak pernah** disimpan.
+- **Tidak ada batas jumlah dan tidak ada eviction.** Key yang dibuang bisa jadi satu-satunya cara memverifikasi record
+  yang belum disegel ulang. `forget()` menghapus key yang disimpan lebih dulu, baru pin-nya.
+- **Membuka** memakai key saat ini plus key yang disimpan (`openWithAnyKey`). Perangkat yang menyimpan key lama penulis
+  tetap bisa memverifikasi data lamanya. `KeyPinStore.retainedSignKeys()` defaultnya hanya mengembalikan key `Verified`.
+  Key `Unverified` (`includeUnverified = true`) hanya boleh dipakai untuk membaca, sesuai kebijakan baca aplikasi, dan
+  **tidak pernah** untuk re-seal.
+- **Perangkat tanpa key lama** (mis. HP baru) tidak bisa memverifikasi. Perangkat itu **tidak boleh** mendekripsi atau
+  menampilkan isinya sebagai data sah, dan menampilkannya sebagai "menunggu verifikasi ulang" sampai record itu
+  disegel ulang. Key lama **tidak** diminta dari server, karena key dari server tidak bisa dibuktikan asli. Itu juga
+  alasan riwayat signing key di server tidak dipakai.
+
+**Re-seal** (`HybridEnvelopeCryptor.reseal`; web `resealEnvelope`):
+
+1. Dilakukan perangkat yang **menyimpan key lama penulis** dan **berhak mengupdate** record itu. Utamanya penulis
+   sendiri, di perangkat tempat ia pernah login sebelum reset (`pinOwnKeys` menyimpan key lamanya). Boleh juga anggota
+   lain yang berhak: anggota wallet untuk transaksi, admin wallet untuk `wallets`, admin family untuk `families.name`.
+2. Verifikasi envelope lama **hanya dengan key `Verified`** yang disimpan (default `retainedSignKeys()`). Key yang
+   baru dikenal pertama kali tidak cukup, karena re-seal memberi tanda tangan baru pada isinya. Kalau gagal, **berhenti**
+   dan jangan tanda tangani apa pun: menyegel ulang isi yang tidak terverifikasi sama dengan mengesahkan data buatan
+   server.
+3. Segel isi yang sama untuk **revisi berikutnya** dari record, field, dan scope yang sama. Pindah record/field/scope
+   ditolak (`InvalidEnvelopeContext("reseal")`), revisi mundur juga ditolak (`"revision"`). Envelope barunya ditandatangani
+   penyegel ulang (`kid` = penyegel ulang).
+4. Kirim lewat endpoint update yang sudah ada, dengan `revision` = tersimpan + 1: `PUT /transaction/{id}`,
+   `PUT /wallet/{id}`, `PUT /family/{id}`. **Tidak ada endpoint baru.** Server tetap hanya memeriksa bentuk envelope dan
+   `kid` = pemanggil.
+   Endpoint itu juga meminta field bertanda tangan lain yang ikut disegel ulang oleh penyegel ulang. Misalnya
+   `PUT /transaction/{id}` meminta `balance` untuk snapshot baru, dan `PUT /wallet/{id}` meminta `amount` selain `name`.
+   Nilai field itu **wajib** dibangun dari data yang sudah terverifikasi di perangkat ini, sama ketatnya dengan
+   langkah 2. Untuk `balance`, itu berarti saldo **setelah snapshot dengan revisi terbaru** wallet itu, bukan setelah
+   snapshot terverifikasi yang terakhir. Snapshot terbaru itu harus lolos verifikasi di perangkat ini. Karena isi
+   transaksinya tidak berubah, `balance` yang disegel ulang = saldo di snapshot itu. Kalau snapshot revisi terbaru tidak
+   bisa diverifikasi (misalnya ditandatangani orang lain yang key lamanya tidak disimpan), **jangan re-seal**. Itu
+   berlaku walaupun ada snapshot lama yang terverifikasi: snapshot terbaru bisa mencatat perubahan yang tidak terlihat
+   oleh perangkat ini, seperti transaksi yang dihapus, dan saldo dari snapshot lama akan menghapus perubahan itu. Record
+   tetap "menunggu verifikasi ulang" sampai perangkat yang bisa memverifikasi snapshot terbaru melakukan re-seal.
+   Untuk `PUT /wallet/{id}`, `amount` **tidak** diambil dari snapshot. Isinya adalah envelope `wallets.amount` yang
+   tersimpan pada revisi saat ini, disegel ulang **tanpa diubah** seperti `name`. Server tidak mewajibkan nilainya sama
+   dengan saldo snapshot dan tidak memeriksanya, jadi re-seal tidak boleh menyamakannya. Kedua envelope wajib lolos
+   langkah 2. Kalau salah satunya gagal diverifikasi, wallet itu tidak disegel ulang.
+   Jangan pernah menandatangani nilai yang hanya diambil dari server.
+5. Sebaiknya otomatis di latar belakang: penulis setelah login ulang, anggota lain saat membuka family.
+
+Pengecualian:
+
+- **`wallet_snapshots`** tidak pernah diupdate. Snapshot dari transaksi berikutnya menggantikannya. Snapshot lama yang
+  tidak terverifikasi diabaikan, dan saldo dihitung dari transaksi yang terverifikasi. Saldo hitungan itu hanya untuk
+  ditampilkan, dan **tidak pernah** dipakai sebagai `balance` yang ditandatangani. Re-seal mengikuti langkah 4 di atas.
+- **Wrap `family_member_keys` dari admin yang reset:** admin lain menjalankan `rotate-key`, sehingga semua wrap baru
+  ditandatangani pelaku rotasi. Kalau satu-satunya admin yang reset, wrap miliknya sudah dihapus (§7.2) dan ia tidak bisa
+  merotasi. Anggota yang masih menyimpan key lama admin tetap bisa membuka wrap mereka, tapi admin itu baru bisa
+  mendapat family key lagi dari admin lain. Family tanpa admin lain tidak bisa dipulihkan, sama seperti batasan E2EE di
+  §7.2.
 
 ---
 
@@ -310,30 +564,49 @@ E2EE yang sama dengan Internxt/1Password: server tidak bisa memulihkan apa yang 
 flowchart LR
     subgraph Klien["Klien (tulis)"]
         PT["Plaintext: amount / note / wallet name"]
+        CTX["konteks: table|record_id|field|scope|revision"]
         DK["dataKey = random(32)"]
-        PT --> GCM["AES-256-GCM(dataKey, PT)"]
+        PT --> GCM["AES-256-GCM(dataKey, PT, AAD = konteks)"]
+        CTX --> GCM
         DK --> GCM
         DK --> WRAP["RSA-OAEP(public_key, dataKey)"]
-        GCM --> BLOB
-        WRAP --> BLOB["ciphertext blob"]
+        GCM --> SIG["ECDSA(signPriv, konteks ‖ kid ‖ ek ‖ ct)"]
+        WRAP --> SIG
+        SIG --> BLOB["envelope v3 {v, kid, ek, ct, sig}"]
     end
-    BLOB -->|kirim apa adanya| SRV["Server: hanya simpan (text column)"]
-    SRV -->|kembalikan apa adanya| BLOB2["ciphertext blob"]
+    BLOB -->|kirim apa adanya| SRV["Server: cek bentuk, jaga revision, simpan"]
+    SRV -->|kembalikan apa adanya| BLOB2["envelope v3"]
     subgraph Klien2["Klien (baca)"]
-        BLOB2 --> UNWRAP["dataKey = RSA-OAEP-decrypt(private_key, ek)"]
-        UNWRAP --> DEC["plaintext = AES-256-GCM-decrypt(dataKey, ct)"]
+        BLOB2 --> VER["verifikasi sig dengan sign_public_key kid (pin lokal)"]
+        VER --> UNWRAP["dataKey = RSA-OAEP-decrypt(private_key, ek)"]
+        UNWRAP --> DEC["plaintext = AES-256-GCM-decrypt(dataKey, ct, AAD = konteks)"]
     end
 ```
 
 Server **tidak melakukan enkripsi/dekripsi apa pun** di sini — `WalletServiceImplement::createWallet()`/`updateWallet()`
-menerima `$name`/`$amount` sebagai ciphertext client dan menyimpannya apa adanya. `AuthController::store()` menerima
-`wallet_name`/`wallet_amount` opsional (ciphertext) untuk wallet default; bila kosong, klien buat wallet belakangan
-lewat `POST /wallet`.
+menerima `$name`/`$amount` sebagai envelope client dan menyimpannya apa adanya, setelah memeriksa bentuknya
+(`App\Rules\EnvelopeV3`: `kid` wajib user yang login). Register tidak lagi membuat wallet default.
+
+**Revision dan 409.** Create mengirim id buatan klien dan menulis `revision = 1`. Update (`PUT /wallet/{id}`,
+`PUT /transaction/{id}`, `PUT /family/{id}`) wajib mengirim `revision` = yang tersimpan + 1, dengan envelope yang
+disegel untuk revisi itu. Server memperbarui baris secara kondisional (`WHERE revision = revision - 1`); kalau
+penulis lain sudah lebih dulu, balasannya **`409`** dengan `data.revision` = revisi tersimpan saat ini. Klien
+mengambil ulang data, lalu menyegel ulang untuk revisi berikutnya. Semua field envelope yang terikat ke revisi
+baris ikut disegel ulang: rename wallet wajib mengirim `name` **dan** `amount` untuk revisi baru (keduanya
+terikat ke `wallets.revision`), supaya `amount` lama tidak gagal dibuka setelah revisinya naik.
+
+**Snapshot saldo.** Setiap tulis transaksi (create/update/delete) wajib mengirim `balance` (envelope konteks
+`wallet_snapshots`, revision = nomor snapshot berikutnya) dan `snapshot_id` terakhir yang dilihat klien (boleh
+kosong hanya saat create pada wallet yang belum punya snapshot). Server
+menambahkan snapshot dengan nomor terakhir + 1; `snapshot_id` yang bukan terakhir ditolak, dan indeks unik
+`(wallet, revision)` menahan dua penulis yang balapan.
+
+**Catatan transaksi.** Update transaksi selalu mengganti `note`: mengirim `description` kosong/null menghapus
+catatan (dulu catatan lama dipertahankan, padahal ia disegel untuk revisi lama dan tidak akan lolos verifikasi).
 
 **Envelope wajib untuk SEMUA field finansial, tanpa pengecualian.** Setiap field yang masuk kategori
-"data finansial" — `wallet.name`, `wallet.amount`, `transaction.amount`, `transaction.note`, dan
-`wallet_name`/`wallet_amount` opsional di `POST /auth/register` — **wajib** memakai hybrid envelope
-`{v, ek, ct}` dari §4.1, tidak pernah RSA-OAEP langsung. Alasannya bukan cuma konsistensi: RSA-OAEP-4096
+"data finansial" — `wallet.name`, `wallet.amount`, `transaction.amount`, `transaction.note`, saldo snapshot, dan
+`families.name` — **wajib** memakai envelope v3 dari §4.3, tidak pernah RSA-OAEP langsung. Alasannya bukan cuma konsistensi: RSA-OAEP-4096
 mentok di 446 byte plaintext (§4), dan nama wallet + emoji bisa mendekati batas itu. Aturan "semua field
 finansial = envelope, tanpa pengecualian" jauh lebih sulit disalahimplementasikan daripada "envelope
 kecuali field X" — klien tidak perlu mengingat daftar pengecualian.
@@ -358,7 +631,8 @@ string itu:
 - **Pencarian transaksi** (`note LIKE '%search%'`) tidak berfungsi atas ciphertext — hanya cocok bila klien
   mengimplementasikan pendekatan lain (mis. tag ter-hash).
 - **Deteksi nama wallet duplikat** (`isNameExist`) hanya mendeteksi ciphertext yang byte-identik, bukan plaintext yang
-  sama — konsekuensi inheren enkripsi non-deterministik di klien.
+  sama — konsekuensi inheren enkripsi non-deterministik di klien. Dengan v3 (`dataKey`, IV, dan tanda tangan selalu
+  baru) praktis tidak pernah terpicu; deteksi duplikat adalah tugas klien.
 
 ---
 
@@ -370,42 +644,73 @@ sequenceDiagram
     participant S as Server
     participant M as Member baru (klien)
     Note over O: Buat family — keypair digenerate KLIEN
-    O ->> O: (famPub, famPriv) = keypair
-    O ->> O: wrapped_own = HybridEnvelope(owner.pub, famPriv)
-    O ->> S: POST /family { name(ciphertext), public_key, wrapped_private_key }
-    S ->> S: family_keys{public_key} + family_member_keys{owner, wrapped_own}
+    O ->> O: id = UUID v4, (famPub, famPriv) = keypair
+    O ->> O: wrapped_own = EnvelopeV3(owner.pub, famPriv, ctx family_member_keys/owner/id/key_version 1)
+    O ->> S: POST /family { id, name(envelope v3), public_key, wrapped_private_key }
+    S ->> S: family_keys{public_key, key_version 1} + family_member_keys{owner, wrapped_own}
     Note over M: Join family — membership granted, key belum ada (pending)
     M ->> S: POST /family/join { invitation_id, family_id }
+    S ->> S: undangan dihapus (sekali pakai)
     S ->> M: { public_key, key_status: "pending" }
     Note over O: Owner mem-fetch member yang belum punya kunci
     O ->> S: GET /family/{id}/pending-keys
-    S ->> O: [{ user_id, public_key }]
-    O ->> O: wrapped_for_member = HybridEnvelope(member.pub, famPriv)
-    O ->> S: POST /family/{id}/member-key { user_id, wrapped_private_key }
+    S ->> O: [{ user_id, public_key, sign_public_key }]
+    O ->> O: fingerprint(member) — wajib Verified di KeyPinStore (Changed → blok)
+    O ->> O: wrapped_for_member = EnvelopeV3(member.pub, famPriv, ctx member/id/key_version)
+    O ->> S: POST /family/{id}/member-key { user_id, wrapped_private_key, key_version, recipient_public_key }
+    S ->> S: key_version harus = tersimpan dan recipient_public_key = public key member saat ini (baris family_keys dan user_keys dikunci saat menulis; selain itu 409)
     M ->> S: GET /family/{id}/my-key (poll)
-    S ->> M: { public_key, wrapped_private_key, key_status: "granted" }
+    S ->> M: { public_key, wrapped_private_key, key_version, key_status: "granted" }
+    M ->> M: verifikasi sig dengan sign_public_key admin (kid) dari pin lokal
     Note over O, S: Revoke member
     O ->> S: POST /family/{id}/member/{userId}/revoke
     S ->> S: hapus family_member_keys row milik userId (akses fetch berikutnya diputus)
     Note over O, S: Rotasi penuh (opsional, direkomendasikan setelah revoke)
     O ->> O: (famPub', famPriv') = keypair baru
-    O ->> O: re-wrap untuk tiap member tersisa
-    O->>S: POST /family/{id}/rotate-key { public_key, member_keys: [...] }
-S->>S: family_keys.public_key diganti, SEMUA family_member_keys diganti set baru
+    O ->> O: re-wrap untuk tiap member tersisa, ctx key_version + 1
+    O->>S: POST /family/{id}/rotate-key { public_key, key_version, member_keys: [...] }
+S->>S: atomik: key_version harus = tersimpan + 1 (selain itu 409), member_keys wajib mencakup semua pemegang kunci
 Note over M: Eks-member tak bisa lagi fetch kunci baru<br/>(salinan lama di device tetap ada — batasan E2EE inheren)
 ```
 
-**Skema:** `family_keys(id, family, public_key)` — HANYA public key, tanpa private key/secret key bersama.
-`family_member_keys(id, family, users, wrapped_private_key)` — **satu baris per member**, di-wrap ke public key
-masing-masing. Tidak ada lagi konsep "family secret key" yang dibagikan manusia-ke-manusia.
+**Skema:** `family_keys(id, family, public_key, key_version)` — HANYA public key, tanpa private key/secret key
+bersama. `family_member_keys(id, family, users, wrapped_private_key)` — **satu baris per member**, di-wrap ke public
+key masing-masing. Tidak ada lagi konsep "family secret key" yang dibagikan manusia-ke-manusia.
+
+**Verifikasi kunci (anti key-substitution).** `pending-keys` dan `GET /user/{id}/keys` datang dari server, yang bisa
+menyelipkan public key milik penyerang supaya admin me-wrap `famPriv` untuknya. Karena itu klien:
+
+- Menghitung **fingerprint** `SHA-512("uangku-fp-v1" ‖ 0x00 ‖ lp(SPKI DER dari public_key) ‖ lp(base64_decode(sign_public_key)))`
+(keduanya SPKI DER, jadi format PEM/baris baru tidak mengubah hasil) dan
+  menampilkannya sebagai safety number 12×5 digit atau QR (`KeyFingerprint` di core lib).
+- Mem-pin fingerprint per user id di `KeyPinStore` (Keystore/Keychain): pertama kali terlihat `Unverified`,
+  `Verified` setelah dibandingkan langsung dengan pemiliknya, `Changed` bila berbeda dari pin.
+- **Wajib `Verified` sebelum me-wrap family key** untuk seseorang (`requireVerified`). `Changed` memblokir sampai
+  dibandingkan ulang — bisa karena user itu reset password (§7.2), bisa karena server menukar kuncinya.
+- Membuka envelope family (dan data family yang ditulis member lain) dengan `sign_public_key` penulis dari pin
+  lokal, bukan dari respons yang membawa envelope itu. Data yang penulisnya sudah reset password mengikuti §7.3:
+  diverifikasi dengan signing key lama yang masih disimpan perangkat, lalu disegel ulang. Perangkat tanpa key lama
+  menampilkannya sebagai "menunggu verifikasi ulang".
+
+`GET /user/{id}/keys` → `{ id, public_key, sign_public_key }` hanya untuk diri sendiri atau user yang berbagi family
+atau wallet dengan pemanggil; selain itu `404` (sama seperti user yang tidak ada, supaya tidak bisa dienumerasi).
+
+**Aturan server yang lain:**
+
+- Undangan family **sekali pakai**: dihapus setelah join berhasil, id dibandingkan dengan `hash_equals`.
+- `rotate-key` dijalankan dalam satu transaksi DB. `key_version` wajib tersimpan + 1 (`409` dengan
+  `data.key_version` kalau tidak), dan `member_keys` wajib mencakup **setiap** member yang memegang kunci; ada yang
+  terlewat → seluruh rotasi ditolak, tidak ada yang berubah.
+- Semua `wrapped_private_key` dan `name` family diperiksa bentuknya sebagai envelope v3 dengan `kid` = pemanggil.
 
 **Kenapa `HybridEnvelope`, bukan RSA-OAEP langsung:** `wrapped_own`/`wrapped_for_member` membungkus
 `famPriv`, yaitu **private key RSA-4096** dalam bentuk PKCS#8 PEM — sekitar 3.200+ byte. RSA-OAEP-4096
 hanya bisa mengenkripsi maksimum 446 byte plaintext (§4) — RSA-OAEP langsung atas private key ini
 **mustahil secara matematis** di implementasi manapun, bukan keterbatasan bahasa/library tertentu.
 `FamilyServiceImplement` menyimpan `wrapped_private_key` sepenuhnya opaque dan tidak pernah melakukan
-RSA sendiri, jadi klien tinggal pakai hybrid envelope §4.1 di sini — strukturnya sama dengan enkripsi
-data finansial di §8, jadi helper-nya bisa dipakai ulang.
+RSA sendiri, jadi klien tinggal pakai envelope v3 §4.3 di sini — strukturnya sama dengan enkripsi
+data finansial di §8, jadi helper-nya bisa dipakai ulang. Konteksnya `family_member_keys` / user_id member /
+`wrapped_private_key` / id family / `key_version`, ditandatangani admin yang memberi kunci.
 
 **Implementasi:** `FamilyServiceImplement` (`createFamily`, `responseInvitation`, `getPendingMembers`, `grantMemberKey`,
 `getMyMemberKey`, `rotateKey`, `revokeMember`), `FamilyController`, endpoint di `routes/api.php`.
@@ -441,21 +746,27 @@ flowchart LR
 | Endpoint                                | Request                                                                                                                        | Response                                                                      |
 |-----------------------------------------|--------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------|
 | `POST /auth/pre-register`               | `{ email }`                                                                                                                    | OTP terkirim                                                                  |
-| `POST /auth/register`                   | `{ name, email, otp, uuid, salt, iterations?, auth_key, public_key, wrapped_private_key, wallet_name?, wallet_amount?, start_date_month? }` (throttle OTP publik, lihat di bawah) | `{ id, token, refresh_token }`                                   |
-| `POST /auth/salt`                       | `{ email }` (throttle 20/menit)                                                                                                | `{ salt, iterations }` (iterations milik user itu; default global untuk decoy) |
-| `POST /auth/login`                      | `{ email, auth_key }` (throttle 10/menit)                                                                                      | `{ id, name, avatar, token, refresh_token, public_key, wrapped_private_key }` |
+| `POST /auth/register`                   | `{ name, email, otp, uuid, salt, iterations?, auth_key, public_key, wrapped_private_key, sign_public_key, wrapped_sign_private_key, start_date_month? }` (throttle OTP publik, lihat di bawah) | `{ id, token, refresh_token }`                                   |
+| `POST /auth/salt`                       | `{ email }` (throttle 20/menit)                                                                                                | `{ salt, iterations }` (selalu 600.000, juga untuk decoy)                     |
+| `POST /auth/login`                      | `{ email, auth_key }` (throttle 10/menit)                                                                                      | `{ id, name, avatar, token, refresh_token, public_key, wrapped_private_key, sign_public_key, wrapped_sign_private_key }` |
 | `POST /auth/refresh-token`              | `{ refresh_token }`                                                                                                            | token baru                                                                    |
 | `POST /auth/pre-change-password`        | (auth)                                                                                                                         | mulai sesi OTP                                                                |
-| `POST /auth/change-password`            | `{ old_auth_key, new_salt, new_iterations?, new_auth_key, new_wrapped_private_key, otp, uuid }` (throttle 5/menit)             | ok                                                                            |
-| `POST /auth/forgot-password`            | `{ email }`                                                                                                                    | mulai sesi OTP                                                                |
-| `POST /auth/reset-password`             | `{ email, otp, uuid, new_salt, new_iterations?, new_auth_key, new_public_key, new_wrapped_private_key }` (throttle OTP publik) | ok                                                                            |
-| `POST /family`                          | `{ name, public_key, wrapped_private_key }`                                                                                    | family + key info                                                             |
-| `POST /family/join`                     | `{ invitation_id, family_id }`                                                                                                 | `{ public_key, wrapped_private_key?, key_status }`                            |
-| `GET /family/{id}/my-key`               | —                                                                                                                              | `{ public_key, wrapped_private_key?, key_status }`                            |
-| `GET /family/{id}/pending-keys` (admin) | —                                                                                                                              | `[{ user_id, public_key }]`                                                   |
-| `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key }`                                                                                             | ok                                                                            |
-| `POST /family/{id}/rotate-key` (admin)  | `{ public_key, member_keys: [{user_id, wrapped_private_key}] }`                                                                | ok                                                                            |
-| `POST /wallet`                          | `{ name, amount, family_id? }` (ciphertext)                                                                                    | wallet                                                                        |
+| `POST /auth/change-password`            | `{ old_auth_key, new_salt, new_iterations?, new_auth_key, new_wrapped_private_key, new_wrapped_sign_private_key, otp, uuid }` (throttle 5/menit) | ok; semua sesi dicabut                                     |
+| `POST /auth/forgot-password`            | `{ email }`                                                                                                                    | mulai sesi OTP (jawaban sama untuk email tak dikenal)                         |
+| `POST /auth/reset-password`             | `{ email, otp, uuid, new_salt, new_iterations?, new_auth_key, new_public_key, new_wrapped_private_key, new_sign_public_key, new_wrapped_sign_private_key }` (throttle OTP publik) | ok; semua sesi dicabut, family key user dihapus |
+| `GET /user/{id}/keys`                   | — (auth; diri sendiri atau berbagi family/wallet, selain itu `404`)                                                           | `{ id, public_key, sign_public_key }`                                         |
+| `POST /family`                          | `{ id, name (env), public_key, wrapped_private_key (env) }`                                                                    | family + `revision: 1`, `key_version: 1`                                      |
+| `PUT /family/{id}` (admin)              | `{ name (env), revision }`                                                                                                     | `{ id, revision }`; `409` + `data.revision` bila revisi bukan tersimpan + 1   |
+| `POST /family/join`                     | `{ invitation_id, family_id }` (undangan sekali pakai)                                                                         | `{ public_key, wrapped_private_key?, key_status }`                            |
+| `GET /family/{id}/my-key`               | —                                                                                                                              | `{ public_key, wrapped_private_key?, key_version, key_status }`               |
+| `GET /family/{id}/pending-keys` (admin) | —                                                                                                                              | `[{ user_id, public_key, sign_public_key }]`                                  |
+| `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env), key_version, recipient_public_key }` — versi dan public key member yang dipakai saat menyegel | ok; `409` + `data.key_version` bila bukan versi tersimpan; `409` + `data.user_id` bila member sudah mengganti key (reset) |
+| `POST /family/{id}/rotate-key` (admin)  | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}] }` (wajib semua pemegang kunci) | `{ key_version }`; `409` + `data.key_version` bila bukan tersimpan + 1; `409` + `data.user_id` bila ada member yang sudah mengganti key (seluruh rotasi ditolak) |
+| `POST /wallet`                          | `{ id, name (env), amount (env), family_id? }`                                                                                 | wallet + `revision: 1`                                                        |
+| `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
+| `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id, ... }` — `snapshot_id` (snapshot terakhir wallet) boleh dikosongkan hanya bila wallet belum punya snapshot | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
+| `PUT /transaction/{id}`                 | `{ wallet, category, amount (env), description? (env, kosong = hapus), balance (env), snapshot_id, revision, ... }`            | transaksi; `409` + `data.revision`                                            |
+| `DELETE /transaction/{id}`              | `{ wallet, snapshot_id, balance (env) }`                                                                                       | ok                                                                            |
 | `POST /auth/pin/init`                   | (auth)                                                                                                                         | mulai sesi OTP                                                                |
 | `POST /auth/pin`                        | `{ pin, pin_confirmation, otp, uuid }` (throttle 5/menit)                                                                      | ok                                                                            |
 | `POST /auth/pin/verify`                 | `{ pin }` (throttle 5/menit)                                                                                                   | ok                                                                            |
@@ -477,7 +788,9 @@ Urutannya: `POST /auth/pin/init` → `POST /otp/send/pin` (mengembalikan `uuid`)
 
 - OTP salah, `uuid` salah, PIN salah, sesi kedaluwarsa (5 menit), atau field kosong → `400`, PIN tetap aktif.
 - PIN baru diperiksa setelah OTP dan `uuid` valid. Sesi OTP baru dihapus setelah berhasil, jadi PIN yang salah ketik bisa
-  dicoba ulang dengan OTP yang sama.
+  dicoba ulang dengan OTP yang sama. Tebakan PIN punya batas sendiri per sesi OTP (5 kali; tebakan PIN salah ke-5 →
+  `400 Too many invalid PIN attempts, please request a new OTP!`, sesi dihanguskan), dan OTP yang benar tidak memakan
+  jatah tebakan OTP.
 - Batas 5 request/menit dihitung per user dan **berbagi kuota** dengan `POST /auth/pin/verify` (lebih dari itu → `429`).
 
 **"Reset PIN" dari admin panel** menghapus hash PIN dan menonaktifkan PIN (`is_pin_enabled = false`). User membuat PIN
@@ -487,8 +800,17 @@ reset PIN oleh user.
 
 **OTP email pada alur auth** (register, reset password, ganti password):
 
-- `otp` wajib 6 digit dan `uuid` wajib string; keduanya dibandingkan persis. OTP salah tidak menghanguskan sesi, jadi
-  percobaan dibatasi lewat throttle (lebih dari itu → `429`).
+- `otp` wajib 6 digit dan `uuid` wajib string; keduanya dibandingkan persis (`hash_equals`).
+- **Batas tebakan per OTP:** 5 kali OTP/`uuid` salah untuk satu OTP yang diterbitkan → sesi dihanguskan
+  (`OtpAttempts`, pesan `Too many invalid OTP attempts, please request a new OTP!`; status `409` pada register, `400`
+  pada reset/ganti password dan PIN) dan user harus meminta OTP baru.
+  Penghitungnya atomik di Redis, jadi tebakan paralel tidak bisa lolos di bawah batas: setiap tebakan mengambil slot
+  bernomor sebelum dibandingkan. Sesi hangus lewat dua jalan: tebakan salah di slot terakhir (ke-5), atau request ke-6
+  yang datang selagi kelima slot sudah terpakai, walau tebakan ke-5 belum selesai dinilai; request ke-6 itu ditolak
+  tanpa dibandingkan. Keduanya membalas pesan dan status di atas, dan klien harus meminta OTP baru. Kegagalan dari slot sebelumnya
+  tidak pernah menghanguskan sesi. Penghitung terikat ke satu sesi yang diterbitkan (namanya memuat hash nilai sesi), jadi OTP baru
+  langsung mendapat jatah baru, dan request yang membaca sesi lama tidak bisa menghitung atau menghanguskan penggantinya.
+  Berlaku untuk OTP register, reset/ganti password, dan PIN. Throttle per route di bawah tetap berlaku di atasnya.
 - Sesi yang belum pernah dikirimi OTP (`/otp/send/*` belum dipanggil) membalas `400 Invalid OTP!`. OTP salah pada
   register tetap `409`, pada reset dan ganti password `400`.
 - Route publik (`/auth/register`, `/auth/reset-password`, `/otp/send/register`, `/otp/send/forgot-password`): 10
@@ -497,8 +819,15 @@ reset PIN oleh user.
   kuota terpisah per route.
 - `email` pada `/otp/send/register` dan `/otp/send/forgot-password` wajib string.
 
-Semua field kripto dikirim sebagai string base64 (kecuali `wrapped_private_key`/ciphertext data finansial yang formatnya
-bebas ditentukan klien, lihat §4.1).
+Semua field kripto dikirim sebagai string base64, dengan dua pengecualian:
+
+- **Wrap private key akun sendiri.** Server menerima string apa saja sampai 16384 karakter dan tidak memeriksa isinya.
+  Ini hanya berlaku untuk `wrapped_private_key` dan `wrapped_sign_private_key` di `/auth/register`, serta
+  `new_wrapped_private_key` dan `new_wrapped_sign_private_key` di `/auth/change-password` dan `/auth/reset-password`.
+  Server memang tidak memvalidasi formatnya, tapi klien **wajib** memakai container yang ditetapkan §4.1. Kalau tidak,
+  klien lain (mis. web vs mobile) yang menerima wrap itu saat login tidak bisa membukanya.
+- **Data finansial, `families.name`, dan wrap family key** (`family_member_keys.wrapped_private_key`) **wajib** berupa
+  envelope v3 JSON (§4.3), bukan base64 dan bukan format bebas. Server menolak bentuk lain.
 
 ---
 
@@ -512,8 +841,12 @@ bebas ditentukan klien, lihat §4.1).
 | unlockKey                            | — (tak pernah keluar device)                            | ❌                                            |
 | private_key                          | `wrapped_private_key` (AES-GCM client-side)             | ❌                                            |
 | public_key                           | plaintext                                               | (publik)                                     |
-| wallet/txn/saldo                     | ciphertext hybrid client-side                           | ❌                                            |
-| family private key                   | `wrapped_private_key` per-member                        | ❌                                            |
+| signing private key                  | `wrapped_sign_private_key` (AES-GCM client-side)        | ❌                                            |
+| sign_public_key                      | plaintext                                               | (publik)                                     |
+| wallet/txn/saldo/nama family         | envelope v3 client-side (AAD + tanda tangan)            | ❌ (dan tak bisa dipalsukan/dipindah)         |
+| family private key                   | `wrapped_private_key` per-member (envelope v3)          | ❌                                            |
+| `revision`, `key_version`            | integer plaintext                                       | ✅ (dijaga server, dikunci di AAD)            |
+| kategori, tipe, waktu, relasi        | plaintext                                               | ✅ (metadata, lihat §1)                       |
 | **email**                            | AES-256-GCM (`MAIN_SYSTEM_KEY`, IV acak) + blind_index  | ✅ **(satu-satunya pengecualian, by design)** |
 | category/sub-category (admin-facing) | AES-256-GCM (`MAIN_SYSTEM_KEY`)                         | ✅ (non-finansial, admin-managed)             |
 | refresh token                        | SHA-256 hash                                            | ❌                                            |
@@ -579,7 +912,18 @@ Greenfield → migrasi diedit langsung (tanpa dual-read/backward-compat shim).
 - `database/migrations/2026_07_17_150000_add_iterations_to_user_keys_table.php` — kolom
   `user_keys.iterations` (default 600.000), dasar §11 `iterations` per-user.
 - `app/Console/Commands/GenerateKdfVectors.php` (`php artisan uangku:kdf-vectors`) — generator test
-  vectors Set A-E; belum pernah dijalankan atas DB dev nyata & commit hasilnya (§15).
+  vectors Set A-F; belum pernah dijalankan atas DB dev nyata & commit hasilnya (§15).
+- **Envelope v3 & hardening (Desember 2026):**
+  - `database/migrations/2026_12_03_000000_add_envelope_v3_columns.php` — `user_keys.sign_public_key`/
+    `wrapped_sign_private_key`, `revision` di `wallets`/`transactions`/`families`/`wallet_snapshots`
+    (unik per wallet), `family_keys.key_version`.
+  - `app/Helpers/EncryptionHelper.php` — `envelopeAad()`, `envelopeSignedMessage()`, `sealEnvelope()`,
+    `isEnvelopeV3()`, `isEcPublicKey()`, `ecdsaSign/ecdsaVerify()`, `generateSigningKeyPair()`, `wrapSigningKey()`.
+  - `app/Rules/EnvelopeV3.php`, `EcPublicKey.php`, `RsaPublicKey.php`, `RawSalt.php` — validasi bentuk.
+  - `app/Exceptions/RevisionConflictException.php` — dipetakan ke `409` oleh controller wallet/transaksi/family.
+  - `app/Helpers/OtpAttempts.php` — batas 5 tebakan per OTP.
+  - `config/uangku.php` — `MAIN_*` dibaca lewat `config()` (aman untuk `config:cache` dan Octane).
+  - `UserService::getPublicKeys()` + `GET /user/{id}/keys`.
 - `docs/faq-backend-response.md` — balasan terstruktur ke review tim Mobile yang memicu semua perubahan
   di [PR #188](https://github.com/uangkuid/Uangku-BE/pull/188); referensi berguna untuk histori keputusan (mis. kenapa
   literal `'user-salt'` diganti per-user raw salt di §4.2).
@@ -637,3 +981,28 @@ Greenfield → migrasi diedit langsung (tanpa dual-read/backward-compat shim).
   atau Vue) yang benar-benar menjalankan vector itu dan melaporkan hasilnya cocok. Ini satu-satunya
   baris yang benar-benar menangkap kelas bug Blocker #1 — centang manual tanpa validasi klien nyata
   sama saja dengan checklist sebelumnya.
+
+**Envelope v3 & hardening (Desember 2026):**
+
+- [x] `EnvelopeV3Test` (PHP): AAD kanonik, bagian konteks yang ditolak, layout `msg`, ECDSA raw `r‖s` (32 tanda
+  tangan supaya `r`/`s` berawalan nol ikut teruji), wrap signing key, ciphertext terikat ke konteks, cek bentuk.
+- [x] `EnvelopeV3ApiTest` (PHP): id buatan klien, `kid` = penulis, revision + `409` untuk wallet/transaksi/family,
+  nomor snapshot, catatan terhapus, `key_version`, `GET /user/{id}/keys` (orang asing = `404`).
+- [x] OTP hangus setelah 5 tebakan, semua sesi mati setelah ganti/reset password, `forgot-password` tidak membedakan
+  email, `iterations` ≠ 600.000 ditolak, undangan family sekali pakai, rotasi yang tidak lengkap ditolak.
+- [x] Core lib `EnvelopeV3VectorTest` lulus Set F buatan PHP di Android host dan JS (Node): AAD, `msg`,
+  verifikasi tanda tangan PHP, `wrapped_sign_private_key`, dan ketujuh varian rusak ditolak. Belum dijalankan di
+  iOS simulator (butuh macOS).
+- [ ] Langkah RSA-OAEP-SHA256 di `ek` belum di-vector-kan lintas PHP↔klien (Set E/F masih memakai `ek` pengisi;
+  PHP 8.5 bisa membuatnya lewat `openssl_public_encrypt(..., digest_algo: 'sha256')`); round-trip-nya baru diuji
+  di dalam core lib.
+- [ ] End-to-end setelah aplikasi terintegrasi: grant family key dengan fingerprint ter-scan berhasil; server yang
+  menukar `public_key` member berujung `Changed` dan grant diblokir.
+- [x] Re-seal di core lib (§7.3): `HybridEnvelopeTest` (verifikasi dengan key yang disimpan, menolak isi yang tidak
+  terverifikasi, tetap di record/field/scope yang sama, revisi tidak mundur), `KeyIdentityTest` (key disimpan hanya
+  bila cocok dengan pin, key tukaran tidak pernah disimpan, key lama sendiri tetap ada setelah login ulang, key
+  `Unverified` tidak ditawarkan untuk re-seal sampai diverifikasi, tidak ada eviction), dan
+  `resealEnvelope` di `UangkuCryptoTest` (JS).
+- [ ] End-to-end re-seal setelah aplikasi terintegrasi: anggota reset password, perangkat baru anggota lain menampilkan
+  "menunggu verifikasi ulang", lalu penulis (atau anggota yang menyimpan key lamanya) menyegel ulang dan perangkat baru
+  itu bisa memverifikasi.

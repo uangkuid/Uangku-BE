@@ -5,6 +5,7 @@ namespace App\Services\Wallet;
 use App\Enums\RoleWallet;
 use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
+use App\Exceptions\RevisionConflictException;
 use App\Exceptions\UserException;
 use App\Models\WalletAccess;
 use App\Models\WalletSnapshot;
@@ -36,6 +37,7 @@ interface WalletService extends BaseService
      * @throws GeneralException
      */
     public function createWallet(
+        string $id,
         string $name,
         string $amount,
         string $userId,
@@ -63,6 +65,7 @@ interface WalletService extends BaseService
     /**
      * Update a wallet's data. $name is client ciphertext.
      *
+     * @throws RevisionConflictException
      * @throws FamilyException
      * @throws UserException
      * @throws GeneralException
@@ -70,6 +73,8 @@ interface WalletService extends BaseService
     public function updateWallet(
         string $walletId,
         string $name,
+        string $amount,
+        int $revision,
         ?string $familyId = null
     ): void;
 
@@ -133,15 +138,17 @@ interface WalletService extends BaseService
     ): ?WalletSnapshot;
 
     /**
-     * Create a wallet snapshot.
+     * Append a wallet snapshot with the next revision (last + 1).
      *
-     * @throws GeneralException
+     * @param  string  $balance  Envelope v3 of the new balance, sealed for that revision.
+     * @param  string|null  $snapshotId  The last snapshot the client saw; must be the last one.
+     *
+     * @throws GeneralException when $snapshotId is not the wallet's last snapshot
      */
     public function createWalletSnapshot(
         string $wallet,
         string $walletTransaction,
-        string $amount,
-        ?string $balance = null,
+        string $balance,
         ?string $snapshotId = null
     ): WalletSnapshot;
 

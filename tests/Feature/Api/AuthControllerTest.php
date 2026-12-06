@@ -7,10 +7,13 @@ use App\Models\User;
 use App\Models\UserKey;
 use App\Services\Auth\AuthService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 class AuthControllerTest extends TestCase
 {
+    use CryptoFixtures;
     use RefreshDatabase;
 
     /**
@@ -71,11 +74,90 @@ class AuthControllerTest extends TestCase
             'uuid' => 'test-uuid',
             'salt' => base64_encode(random_bytes(16)),
             'auth_key' => base64_encode(random_bytes(32)),
-            'public_key' => base64_encode('fake-public-key'),
+            'public_key' => self::rsaPublicKey(),
             'wrapped_private_key' => 'fake-ciphertext',
+            'sign_public_key' => self::ecPublicKey(),
+            'wrapped_sign_private_key' => 'fake-ciphertext',
         ]);
 
         $response->assertStatus(400);
+    }
+
+    /**
+     * /auth/salt answers unknown emails with the default iteration count, so a
+     * real account registered with any other count would stand out from the
+     * decoys. Only the default is accepted.
+     *
+     * @return array<string, array{0: string, 1: mixed}>
+     */
+    public static function malformedKeyMaterial(): array
+    {
+        return [
+            'iterations below the default' => ['iterations', 100000],
+            'iterations above the default' => ['iterations', 750000],
+            'salt of the wrong length' => ['salt', base64_encode(random_bytes(8))],
+            'salt that is not base64' => ['salt', 'client-salt!'],
+            'public key that is not a key' => ['public_key', base64_encode('fake-public-key')],
+            'public key that is raw PEM, not base64' => ['public_key', '-----BEGIN PUBLIC KEY-----'],
+            'RSA-2048 public key' => ['public_key', 'rsa2048'],
+            'oversized wrapped private key' => ['wrapped_private_key', str_repeat('A', 16385)],
+            // Envelope v3 signing key (docs/encryption.md §4.3): ECDSA P-256, base64 SPKI DER.
+            'missing signing key' => ['sign_public_key', null],
+            'signing key that is not a key' => ['sign_public_key', base64_encode('fake-sign-key')],
+            'RSA key as the signing key' => ['sign_public_key', 'rsa4096'],
+            'signing key on another curve' => ['sign_public_key', 'p384'],
+            'missing wrapped signing key' => ['wrapped_sign_private_key', null],
+            'oversized wrapped signing key' => ['wrapped_sign_private_key', str_repeat('A', 16385)],
+        ];
+    }
+
+    private static function malformedValue(mixed $value): mixed
+    {
+        return match ($value) {
+            'rsa2048' => self::rsa2048PublicKey(),
+            // Same SPKI DER encoding as a valid signing key, but an RSA key.
+            'rsa4096' => preg_replace('/-----[^-]+-----|\s+/', '', base64_decode(self::rsaPublicKey())),
+            'p384' => (function () {
+                $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'secp384r1']);
+
+                return preg_replace('/-----[^-]+-----|\s+/', '', openssl_pkey_get_details($key)['key']);
+            })(),
+            default => $value,
+        };
+    }
+
+    #[DataProvider('malformedKeyMaterial')]
+    public function test_register_rejects_malformed_key_material(string $field, mixed $value): void
+    {
+        $response = $this->postJson('/api/auth/register', [
+            'name' => 'Test User',
+            'email' => 'newuser@example.com',
+            'otp' => '000000',
+            'uuid' => 'test-uuid',
+            'salt' => self::rawSalt(),
+            'auth_key' => base64_encode(random_bytes(32)),
+            'public_key' => self::rsaPublicKey(),
+            'wrapped_private_key' => 'fake-ciphertext',
+            'sign_public_key' => self::ecPublicKey(),
+            'wrapped_sign_private_key' => 'fake-ciphertext',
+            $field => self::malformedValue($value),
+        ]);
+
+        $response->assertStatus(400)->assertJsonStructure(['data' => [$field]]);
+    }
+
+    public function test_login_answers_the_same_for_an_unknown_email_and_a_wrong_key(): void
+    {
+        $user = User::factory()->forEmail('known-login@example.com')->create([
+            'password' => EncryptionHelper::hashSecret('right-auth-key'),
+        ]);
+        UserKey::factory()->create(['users' => $user->id]);
+
+        $unknown = $this->postJson('/api/auth/login', ['email' => 'unknown-login@example.com', 'auth_key' => 'x']);
+        $wrong = $this->postJson('/api/auth/login', ['email' => 'known-login@example.com', 'auth_key' => 'x']);
+
+        $this->assertSame($wrong->status(), $unknown->status());
+        $this->assertSame($wrong->json('message'), $unknown->json('message'));
     }
 
     public function test_register_rejects_invalid_otp(): void
@@ -87,8 +169,10 @@ class AuthControllerTest extends TestCase
             'uuid' => 'test-uuid',
             'salt' => base64_encode(random_bytes(16)),
             'auth_key' => base64_encode(random_bytes(32)),
-            'public_key' => base64_encode('fake-public-key'),
+            'public_key' => self::rsaPublicKey(),
             'wrapped_private_key' => 'fake-ciphertext',
+            'sign_public_key' => self::ecPublicKey(),
+            'wrapped_sign_private_key' => 'fake-ciphertext',
         ]);
 
         // No pre-register OTP session exists, so this must fail — not 201.
@@ -169,7 +253,7 @@ class AuthControllerTest extends TestCase
         ]);
 
         $response->assertStatus(200)
-            ->assertJsonStructure(['data' => ['token', 'refresh_token', 'public_key', 'wrapped_private_key']]);
+            ->assertJsonStructure(['data' => ['token', 'refresh_token', 'public_key', 'wrapped_private_key', 'sign_public_key', 'wrapped_sign_private_key']]);
     }
 
     public function test_login_fails_when_only_password_factor_is_wrong(): void
@@ -314,6 +398,8 @@ class AuthControllerTest extends TestCase
             salt: base64_encode($rawSalt),
             publicKey: base64_encode('fake-public-key'),
             wrappedPrivateKey: 'fake-ciphertext',
+            signPublicKey: $signPublicKey = self::ecPublicKey(),
+            wrappedSignPrivateKey: 'fake-sign-ciphertext',
             otp: '000000',
             uuid: '00000000-0000-0000-0000-000000000000',
             isSeeder: true,
@@ -326,7 +412,9 @@ class AuthControllerTest extends TestCase
         ]);
 
         $response->assertStatus(200)
-            ->assertJsonStructure(['data' => ['token', 'refresh_token', 'public_key', 'wrapped_private_key']]);
+            ->assertJsonStructure(['data' => ['token', 'refresh_token', 'public_key', 'wrapped_private_key']])
+            ->assertJsonPath('data.sign_public_key', $signPublicKey)
+            ->assertJsonPath('data.wrapped_sign_private_key', 'fake-sign-ciphertext');
     }
 
     /**

@@ -12,8 +12,10 @@ class Family extends Model
     use HasFactory, HasUuids;
 
     protected $fillable = [
+        'id',
         'name',
         'avatar',
+        'revision',
         'created_by',
     ];
 

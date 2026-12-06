@@ -3,6 +3,7 @@
 namespace App\Repositories\Wallet;
 
 use App\Exceptions\GeneralException;
+use App\Exceptions\RevisionConflictException;
 use App\Models\Wallet;
 use LaravelEasyRepository\Repository;
 
@@ -22,6 +23,7 @@ interface WalletRepository extends Repository
      * Create a new wallet.
      */
     public function createWallet(
+        string $id,
         string $name,
         string $amount,
         string $userId,
@@ -29,11 +31,17 @@ interface WalletRepository extends Repository
     ): Wallet;
 
     /**
-     * @throws GeneralException
+     * Replace the name envelope, moving the row from revision - 1 to $revision in one
+     * conditional UPDATE so two writers can never both win.
+     *
+     * @throws GeneralException when the wallet is not there (or not of that family)
+     * @throws RevisionConflictException when $revision is not stored + 1
      */
     public function updateWallet(
         string $name,
+        string $amount,
         string $walletId,
+        int $revision,
         ?string $familyId = null,
     ): void;
 

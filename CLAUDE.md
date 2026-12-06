@@ -93,11 +93,13 @@ Client contract: `docs/web-auth.md`. The SPA is same-origin with `/api`; mobile 
 - Cookie headers hold plaintext refresh tokens: never log them (masked in `config/debugbar.php`).
 
 ### Encryption System
-`EncryptionHelper` is central to security. Key patterns:
-- AES-256-CBC (`encrypt`/`decrypt`) for API payload encryption
-- RSA key pairs per user (`generateAsymmetricKey`) stored in `user_keys` table
-- Per-user secret key (`UANGKU-XXXXXX-...` format) used to derive user-specific encryption keys
-- Family-level encryption key derived from the family's secret key
+Zero-Knowledge: the server never encrypts or decrypts financial data. Contract: `docs/encryption.md`.
+
+- **Envelope v3** (§4.3): every financial field (wallet name/amount, transaction amount/note, snapshot balance, family name) and every family key wrap is `{"v":3,"kid","ek","ct","sig"}`, sealed and signed by the client. The server only checks the shape (`App\Rules\EnvelopeV3`, `kid` must be the authenticated user) and stores it. Never verify, rewrite or re-encrypt envelopes server-side.
+- **Client ids + revision**: wallets, transactions and families are created with a client-generated UUID (it is part of the signed context). Updates must send `revision` = stored + 1; repositories update conditionally on the previous revision and throw `RevisionConflictException`, which controllers map to **409** with `data.revision` (`data.key_version` for family key rotation). Never bump a revision without the client's new envelope. Snapshots are numbered per wallet (`wallet_snapshots.revision`, unique with `wallet`).
+- `EncryptionHelper::envelopeAad()` is the only PHP implementation of the context string; seeders, tests and `php artisan uangku:kdf-vectors` (Set F) call it. Signing keys are ECDSA P-256 (`user_keys.sign_public_key` / `wrapped_sign_private_key`).
+- OTP sessions burn after 5 wrong guesses (`App\Helpers\OtpAttempts`). Changing or resetting credentials revokes every session and, through `users.token_version` (JWT claim `tv`, checked by `token.access`), every outstanding access token (refresh tokens carry `tv` too: `rotateSession()` rejects an older one and `UserSessionService::create()` refuses to store it); a reset also deletes the user's `family_member_keys`.
+- The one server-readable exception is email (`MAIN_SYSTEM_KEY`, AES-256-GCM) plus its blind index. `MAIN_*` keys are read through `config('uangku.*')`, never `env()`.
 
 ### Models
 All models extend `BaseModel` which serializes dates to ISO 8601 in Asia/Jakarta timezone. All primary keys are UUIDs (`HasUuids` trait). Many models use `SoftDeletes`. Foreign keys store IDs as column names matching the related table (e.g., `wallets`, `families`, `users` column names).
@@ -108,7 +110,7 @@ All models extend `BaseModel` which serializes dates to ISO 8601 in Asia/Jakarta
 - **MinIO** — S3-compatible object storage for avatars (via `league/flysystem-aws-s3-v3`)
 
 ### Admin Panel
-Filament v5 admin panel, panel id `staffsus`, served at `/admin` (`app/Providers/Filament/StaffsusPanelProvider.php`). Resources: Users, Categories, Wallets, Transactions, Families, FeatureStatuses, SystemConfigs, StaffAccounts, AuditLogs.
+Filament v5 admin panel, panel id `staffsus`, served at `/staffsus` (`app/Providers/Filament/StaffsusPanelProvider.php`). Resources: Users, Categories, Wallets, Transactions, Families, FeatureStatuses, SystemConfigs, StaffAccounts, AuditLogs.
 
 - Admin auth model is `StaffAccount` (guard `web`), authorized via `spatie/laravel-permission` + `bezhansalleh/filament-shield` roles/permissions — **not** a legacy `role` column (that column was decommissioned; `HasRoles` on `StaffAccount` is the source of truth now).
 - `database/seeders/DatabaseSeeder.php` runs `shield:generate` before seeding so permission rows always exist on a fresh DB, then seeds roles via `ShieldRoleSeeder` and staff accounts via `StaffAccountSeeder`.

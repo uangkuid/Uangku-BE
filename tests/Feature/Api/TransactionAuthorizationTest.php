@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\BuildsFamilies;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 /**
@@ -24,9 +25,19 @@ use Tests\TestCase;
  */
 class TransactionAuthorizationTest extends TestCase
 {
-    use BuildsFamilies, RefreshDatabase;
+    use BuildsFamilies {
+        asUser as private authenticate;
+    }
+    use CryptoFixtures;
+    use RefreshDatabase;
 
     private Category $category;
+
+    /** Who the next request is from: the writer (kid) of the envelopes in its payload. */
+    private User $actor;
+
+    /** The payload most recently built, to compare stored envelopes with. */
+    private array $sent = [];
 
     protected function setUp(): void
     {
@@ -158,12 +169,12 @@ class TransactionAuthorizationTest extends TestCase
             ->putJson("/api/transaction/{$target['transaction']->id}", $this->updatePayload($wallet, $target['snapshot']))
             ->assertOk();
 
-        $this->assertDatabaseHas('transactions', ['id' => $target['transaction']->id, 'amount' => 'new-amount']);
+        $this->assertDatabaseHas('transactions', ['id' => $target['transaction']->id, 'amount' => $this->sent['amount'], 'note' => $this->sent['description'], 'revision' => 2]);
         $this->assertDatabaseHas('wallet_transactions', [
             'id' => $target['walletTransaction']->id,
-            'amount' => 'new-amount',
+            'amount' => $this->sent['amount'],
         ]);
-        $this->assertDatabaseCount('wallet_snapshots', 2);
+        $this->assertDatabaseHas('wallet_snapshots', ['wallet' => $wallet->id, 'balance' => $this->sent['balance'], 'revision' => 2]);
     }
 
     public function test_wallet_member_can_delete_a_transaction_of_that_wallet(): void
@@ -261,6 +272,13 @@ class TransactionAuthorizationTest extends TestCase
     /**
      * @return array{Wallet, WalletAccess}
      */
+    private function asUser(User $user): static
+    {
+        $this->actor = $user;
+
+        return $this->authenticate($user);
+    }
+
     private function createPersonalWallet(User $user): array
     {
         $wallet = $this->createWallet($user);
@@ -306,21 +324,24 @@ class TransactionAuthorizationTest extends TestCase
         return [
             'wallet' => $wallet->id,
             'category' => $this->category->id,
+            'transaction_id' => self::clientId(),
             'transaction_type' => $this->category->transaction_types,
-            'amount' => 'new-amount',
+            'amount' => self::envelope($this->actor->id, 'new-amount'),
+            'balance' => self::envelope($this->actor->id, 'new-balance'),
             ...$extra,
         ];
     }
 
     private function updatePayload(Wallet $wallet, WalletSnapshot $snapshot): array
     {
-        return [
+        return $this->sent = [
             'wallet' => $wallet->id,
             'category' => $this->category->id,
             'snapshot_id' => $snapshot->id,
-            'amount' => 'new-amount',
-            'balance' => 'new-balance',
-            'description' => 'new-note',
+            'revision' => 2,
+            'amount' => self::envelope($this->actor->id, 'new-amount'),
+            'balance' => self::envelope($this->actor->id, 'new-balance'),
+            'description' => self::envelope($this->actor->id, 'new-note'),
         ];
     }
 
@@ -329,7 +350,7 @@ class TransactionAuthorizationTest extends TestCase
         return [
             'wallet' => $wallet->id,
             'snapshot_id' => $snapshot->id,
-            'balance' => 'new-balance',
+            'balance' => self::envelope($this->actor->id, 'new-balance'),
         ];
     }
 

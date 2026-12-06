@@ -5,18 +5,24 @@ namespace Tests\Unit\Helpers;
 use App\Exceptions\EncryptionException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 class EncryptionHelperTest extends TestCase
 {
+    use CryptoFixtures;
+
     protected function setUp(): void
     {
         parent::setUp();
         // >= 32 chars: AppServiceProvider::assertMinimumPepperLength() rejects
         // a shorter-but-set value at boot.
-        putenv('MAIN_SALT_KEY=test_salt_key_67890_extended_32ch');
-        putenv('MAIN_SYSTEM_KEY=test_system_key_12345_extended_32c');
-        putenv('MAIN_BLIND_INDEX_KEY=test_blind_index_key_abcde_ext32c');
+        config([
+            'uangku.salt_key' => 'test_salt_key_67890_extended_32ch',
+            'uangku.system_key' => 'test_system_key_12345_extended_32c',
+            'uangku.blind_index_key' => 'test_blind_index_key_abcde_ext32c',
+        ]);
     }
 
     public function test_aes_gcm_encrypt_decrypt_round_trip(): void
@@ -68,6 +74,35 @@ class EncryptionHelperTest extends TestCase
     {
         $this->expectException(EncryptionException::class);
         EncryptionHelper::aesGcmEncrypt('data', 'too-short-key');
+    }
+
+    public function test_rsa_public_key_requires_base64_pem_spki_with_a_4096_bit_modulus(): void
+    {
+        $publicKey = self::rsaPublicKey();
+        $pem = base64_decode($publicKey);
+        $encodedDer = preg_replace('/-----[^-]+-----|\s+/', '', $pem);
+
+        $this->assertTrue(EncryptionHelper::isRsaPublicKey($publicKey));
+        $this->assertFalse(EncryptionHelper::isRsaPublicKey($pem), 'Unencoded PEM');
+        $this->assertFalse(EncryptionHelper::isRsaPublicKey($encodedDer), 'Base64 SPKI DER');
+        $this->assertFalse(EncryptionHelper::isRsaPublicKey(self::rsa2048PublicKey()), 'RSA with a 2048 bit modulus');
+    }
+
+    public static function rawSaltInputs(): array
+    {
+        return [
+            '16 raw bytes including null bytes' => [base64_encode(str_repeat("\0", 16)), true],
+            '15 raw bytes' => [base64_encode(str_repeat('s', 15)), false],
+            '17 raw bytes' => [base64_encode(str_repeat('s', 17)), false],
+            'invalid base64 with an otherwise valid decoded length' => [base64_encode(str_repeat('s', 16)).'!', false],
+            'array instead of a string' => [['salt'], false],
+        ];
+    }
+
+    #[DataProvider('rawSaltInputs')]
+    public function test_raw_salt_must_be_base64_of_exactly_sixteen_bytes(mixed $value, bool $expected): void
+    {
+        $this->assertSame($expected, EncryptionHelper::isRawSalt($value));
     }
 
     public function test_pbkdf2_is_deterministic_for_same_inputs(): void
@@ -144,7 +179,7 @@ class EncryptionHelperTest extends TestCase
      */
     public function test_hash_secret_rejects_wrong_secret_even_with_long_pepper(): void
     {
-        putenv('MAIN_SALT_KEY='.str_repeat('A', 88));
+        config(['uangku.salt_key' => str_repeat('A', 88)]);
 
         $hashed = EncryptionHelper::hashSecret('123456');
 
@@ -195,7 +230,7 @@ class EncryptionHelperTest extends TestCase
 
     public function test_encrypt_system_throws_when_key_not_configured(): void
     {
-        $this->unsetEnv('MAIN_SYSTEM_KEY');
+        config(['uangku.system_key' => null]);
 
         $this->expectException(EncryptionException::class);
         EncryptionHelper::encryptSystem('data');
@@ -203,123 +238,81 @@ class EncryptionHelperTest extends TestCase
 
     public function test_blind_index_throws_when_key_not_configured(): void
     {
-        $this->unsetEnv('MAIN_BLIND_INDEX_KEY');
+        config(['uangku.blind_index_key' => null]);
 
         $this->expectException(EncryptionException::class);
         EncryptionHelper::blindIndex('someone@example.com');
     }
 
-    public function test_seal_envelope_returns_json_with_v2_ek_ct(): void
+    public function test_rsa_oaep_wrap_uses_sha256_not_sha1(): void
     {
-        [, $publicPem] = $this->newKeyPair();
+        [$privateKey, $publicPem] = $this->newKeyPair();
+        $dataKey = random_bytes(32);
+        $ek = EncryptionHelper::rsaOaepWrap($dataKey, $publicPem);
 
-        $envelope = json_decode(EncryptionHelper::sealEnvelope('hello', $publicPem), true, flags: JSON_THROW_ON_ERROR);
-
-        $this->assertSame(['v', 'ek', 'ct'], array_keys($envelope));
-        $this->assertSame(2, $envelope['v']);
-        $this->assertNotFalse(base64_decode($envelope['ek'], true));
         // ek is one RSA block: 2048-bit key -> 256 bytes
-        $this->assertSame(256, strlen(base64_decode($envelope['ek'], true)));
-        // ct uses the same container as aesGcmEncrypt: ver(0x02)‖iv‖ct‖tag
-        $this->assertSame(EncryptionHelper::CIPHER_VERSION_GCM, ord(base64_decode($envelope['ct'], true)[0]));
-    }
-
-    public function test_seal_envelope_round_trip(): void
-    {
-        [$privateKey, $publicPem] = $this->newKeyPair();
-
-        foreach (['0', '150000', "Administrator's Cash", 'Dompet 💰 Utama', str_repeat('x', 2000)] as $plaintext) {
-            $envelope = EncryptionHelper::sealEnvelope($plaintext, $publicPem);
-
-            $this->assertSame($plaintext, $this->openEnvelope($envelope, $privateKey));
-        }
-    }
-
-    public function test_seal_envelope_is_non_deterministic(): void
-    {
-        [, $publicPem] = $this->newKeyPair();
-
-        $a = json_decode(EncryptionHelper::sealEnvelope('same', $publicPem), true);
-        $b = json_decode(EncryptionHelper::sealEnvelope('same', $publicPem), true);
-
-        $this->assertNotSame($a['ek'], $b['ek']);
-        $this->assertNotSame($a['ct'], $b['ct']);
-    }
-
-    public function test_seal_envelope_uses_oaep_sha256_not_sha1(): void
-    {
-        [$privateKey, $publicPem] = $this->newKeyPair();
-        $envelope = json_decode(EncryptionHelper::sealEnvelope('secret', $publicPem), true);
-        $ek = base64_decode($envelope['ek'], true);
-
-        $this->assertTrue(openssl_private_decrypt($ek, $dataKey, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'));
-        $this->assertSame(32, strlen($dataKey));
+        $this->assertSame(256, strlen($ek));
+        $this->assertTrue(openssl_private_decrypt($ek, $opened, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'));
+        $this->assertSame($dataKey, $opened);
         // The default (SHA-1) OAEP digest used by PHP must NOT be able to open it.
         $this->assertFalse(@openssl_private_decrypt($ek, $unused, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha1'));
     }
 
-    public function test_seal_envelope_wrong_private_key_cannot_open(): void
+    public function test_rsa_oaep_wrap_is_non_deterministic(): void
+    {
+        [, $publicPem] = $this->newKeyPair();
+        $dataKey = random_bytes(32);
+
+        $this->assertNotSame(EncryptionHelper::rsaOaepWrap($dataKey, $publicPem), EncryptionHelper::rsaOaepWrap($dataKey, $publicPem));
+    }
+
+    public function test_rsa_oaep_wrap_wrong_private_key_cannot_open(): void
     {
         [, $publicPem] = $this->newKeyPair();
         [$otherPrivateKey] = $this->newKeyPair();
-        $envelope = json_decode(EncryptionHelper::sealEnvelope('secret', $publicPem), true);
+        $ek = EncryptionHelper::rsaOaepWrap(random_bytes(32), $publicPem);
 
-        $this->assertFalse(@openssl_private_decrypt(
-            base64_decode($envelope['ek'], true), $unused, $otherPrivateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'
-        ));
+        $this->assertFalse(@openssl_private_decrypt($ek, $unused, $otherPrivateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'));
     }
 
-    public function test_seal_envelope_tampered_ciphertext_fails_authentication(): void
-    {
-        [$privateKey, $publicPem] = $this->newKeyPair();
-        $envelope = json_decode(EncryptionHelper::sealEnvelope('secret', $publicPem), true);
-
-        $raw = base64_decode($envelope['ct'], true);
-        $raw[20] = $raw[20] ^ "\x01";
-        $envelope['ct'] = base64_encode($raw);
-
-        $this->expectException(SecurityException::class);
-        $this->openEnvelope(json_encode($envelope), $privateKey);
-    }
-
-    public function test_seal_envelope_rejects_invalid_public_key(): void
+    public function test_rsa_oaep_wrap_rejects_invalid_public_key(): void
     {
         $this->expectException(EncryptionException::class);
-        EncryptionHelper::sealEnvelope('data', 'not a pem');
+        EncryptionHelper::rsaOaepWrap(random_bytes(32), 'not a pem');
+    }
+
+    /** A v3 envelope with a real ek opens the way a client opens it: unwrap, then GCM with the AAD. */
+    public function test_seal_envelope_with_a_real_wrap_round_trips(): void
+    {
+        // RSA-4096 like real clients, so the envelope is one the API accepts (ek of 512 bytes).
+        [$privateKey, $publicPem] = $this->newKeyPair(EncryptionHelper::RSA_KEY_BITS);
+        $signing = EncryptionHelper::generateSigningKeyPair();
+        $id = '11111111-1111-4111-8111-111111111111';
+        $aad = EncryptionHelper::envelopeAad('wallets', $id, 'name', $id, 1);
+
+        foreach (['0', '150000', "Administrator's Cash", 'Dompet 💰 Utama', str_repeat('x', 2000)] as $plaintext) {
+            $dataKey = random_bytes(32);
+            $envelope = EncryptionHelper::sealEnvelope(
+                $plaintext, $dataKey, EncryptionHelper::rsaOaepWrap($dataKey, $publicPem), $aad, $id, $signing['private_key_der']
+            );
+
+            $this->assertTrue(EncryptionHelper::isEnvelopeV3(json_encode($envelope), $id));
+            $this->assertTrue(openssl_private_decrypt(
+                base64_decode($envelope['ek'], true), $opened, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'
+            ));
+            $this->assertSame($plaintext, EncryptionHelper::aesGcmDecrypt($envelope['ct'], $opened, $aad));
+        }
     }
 
     /**
-     * Small (2048-bit) keys keep the suite fast; the OAEP/AES logic is key-size independent.
+     * Small (2048-bit) keys keep the suite fast; the OAEP logic is key-size independent.
      *
      * @return array{0: \OpenSSLAsymmetricKey, 1: string} private key, public key PEM
      */
-    private function newKeyPair(): array
+    private function newKeyPair(int $bits = 2048): array
     {
-        $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        $key = openssl_pkey_new(['private_key_bits' => $bits, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
 
         return [$key, openssl_pkey_get_details($key)['key']];
-    }
-
-    /** Independent re-implementation of the client's `HybridEnvelopeCryptor.open`. */
-    private function openEnvelope(string $envelopeJson, \OpenSSLAsymmetricKey $privateKey): string
-    {
-        $envelope = json_decode($envelopeJson, true, flags: JSON_THROW_ON_ERROR);
-        $this->assertSame(2, $envelope['v']);
-
-        $this->assertTrue(openssl_private_decrypt(
-            base64_decode($envelope['ek'], true), $dataKey, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'
-        ));
-
-        return EncryptionHelper::aesGcmDecrypt($envelope['ct'], $dataKey);
-    }
-
-    /**
-     * putenv() alone doesn't clear $_ENV/$_SERVER, which phpunit.xml <env>
-     * values populate — env() checks those first, so all three must be cleared.
-     */
-    private function unsetEnv(string $key): void
-    {
-        putenv($key);
-        unset($_ENV[$key], $_SERVER[$key]);
     }
 }

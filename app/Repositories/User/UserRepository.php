@@ -14,6 +14,8 @@ interface UserRepository extends Repository
      *
      * @param  string  $publicKey  Plaintext (public by definition).
      * @param  string  $privateKey  Ciphertext: wrapped client-side with the 2SKD unlockKey.
+     * @param  string  $signPublicKey  base64(SPKI DER) ECDSA P-256 key that verifies the user's envelopes.
+     * @param  string  $wrappedSignPrivateKey  Ciphertext: the signing key wrapped client-side (docs/encryption.md §4.3).
      * @param  string  $salt  Base64 PBKDF2 salt used by the client to derive kdfPass.
      * @param  int  $iterations  PBKDF2 iterations the client used to derive kdfPass with this
      *                           salt. Stored per-user so raising the default later doesn't
@@ -23,6 +25,8 @@ interface UserRepository extends Repository
         string $userId,
         string $publicKey,
         string $privateKey,
+        string $signPublicKey,
+        string $wrappedSignPrivateKey,
         string $salt,
         int $iterations = EncryptionHelper::PBKDF2_ITERATIONS
     ): UserKey;
@@ -40,4 +44,10 @@ interface UserRepository extends Repository
      * Look up a user by their email blind index (HMAC lookup, not plaintext email).
      */
     public function getUserByBlindIndex(string $blindIndex): ?User;
+
+    /**
+     * Whether the two users have ever been in the same family or had access to the same
+     * wallet: then one may have to verify envelopes the other signed (past ones included).
+     */
+    public function sharesWorkspace(string $userId, string $otherUserId): bool;
 }

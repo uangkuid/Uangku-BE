@@ -12,6 +12,7 @@ class FamilyKey extends Model
 
     protected $fillable = [
         'public_key',
+        'key_version',
         'family',
     ];
 }

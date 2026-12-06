@@ -231,4 +231,30 @@ class UserController extends Controller
             return response()->json(new BaseResponse(500, 'Failed to update user avatar : '.$e->getMessage()), 500);
         }
     }
+
+    #[OA\Get(
+        path: '/user/{id}/keys',
+        summary: "Get a user's public keys",
+        description: 'public_key (RSA, for wrapping) and sign_public_key (ECDSA P-256, for verifying the envelopes '
+            .'whose kid is this user) of the caller or of someone sharing a family or a wallet with the caller. '
+            .'Anyone else answers 404 like an unknown id. Check both keys against the fingerprint pinned for this '
+            .'user before trusting them (docs/encryption.md §4.3).',
+        security: [['bearerAuth' => []]],
+        tags: ['User'],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string', format: 'uuid'))],
+        responses: [
+            new OA\Response(response: 200, description: 'Success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 404, description: 'Unknown user, or one the caller shares nothing with', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function getKeys(Request $request, string $id): JsonResponse
+    {
+        try {
+            $keys = $this->userService->getPublicKeys((string) auth('api')->id(), $id);
+
+            return response()->json(new BaseResponse(200, 'Success get user keys', $keys));
+        } catch (UserException $e) {
+            return response()->json(new BaseResponse(404, $e->getMessage()), 404);
+        }
+    }
 }
