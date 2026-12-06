@@ -10,6 +10,7 @@ use App\Models\UserKey;
 use App\Repositories\Otp\OtpRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\Redis\RedisRepositoryImplement;
+use App\Services\Auth\AuthServiceImplement;
 use App\Services\UserSession\UserSessionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Facade;
@@ -459,6 +460,47 @@ class AuthOtpTest extends TestCase
                 ->postJson('/api/auth/refresh-token', ['refresh_token' => $refreshToken])
                 ->assertStatus(401);
         }
+    }
+
+    /**
+     * A change authorized against the old credentials, with a reset committing before its
+     * writes (between the OTP claim and the key update): the change must not write the re-wrap
+     * of the old signing key over the keys the reset installed.
+     */
+    public function test_a_change_does_not_overwrite_the_keys_of_a_reset_that_committed_meanwhile(): void
+    {
+        $this->seedOtpSession(self::CHANGE);
+        $userId = $this->user->id;
+        $this->app->instance(RedisRepository::class, new class($userId) extends RedisRepositoryImplement
+        {
+            public function __construct(private string $userId) {}
+
+            public function evalRedis(string $script, array $keys, array $args = []): mixed
+            {
+                $result = parent::evalRedis($script, $keys, $args);
+
+                // Right after the change claimed its OTP: what a concurrent reset commits.
+                if (str_contains($script, 'unpack(KEYS)')) {
+                    UserKey::where('users', $this->userId)->update([
+                        'sign_public_key' => 'reset-sign-public-key',
+                        'wrapped_sign_private_key' => 'reset-wrapped-sign-key',
+                    ]);
+                    User::whereKey($this->userId)->update(['password' => EncryptionHelper::hashSecret('reset-auth-key')]);
+                    User::find($this->userId)->revokeAccessTokens();
+                }
+
+                return $result;
+            }
+        });
+
+        $this->submit(self::CHANGE)
+            ->assertStatus(400)
+            ->assertJsonPath('message', AuthServiceImplement::CREDENTIALS_CHANGED_MESSAGE);
+
+        $userKey = UserKey::where('users', $userId)->first();
+        $this->assertSame('reset-sign-public-key', $userKey->sign_public_key);
+        $this->assertSame('reset-wrapped-sign-key', $userKey->wrapped_sign_private_key);
+        $this->assertTrue(EncryptionHelper::validateSecret('reset-auth-key', $this->user->fresh()->password));
     }
 
     private function issueSession(): string

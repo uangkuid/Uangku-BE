@@ -25,6 +25,8 @@ use Random\RandomException;
 
 class AuthServiceImplement extends Service implements AuthService
 {
+    public const CREDENTIALS_CHANGED_MESSAGE = 'Credentials changed in the meantime, please log in again';
+
     /**
      * don't change $this->mainRepository variable name
      * because used in extends service class
@@ -302,23 +304,39 @@ class AuthServiceImplement extends Service implements AuthService
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 
-        $userKey = $this->mainRepository->getUserKey($user->id);
+        // The credentials were checked against the version this request started from. A reset
+        // that committed since then installed new keys (and bumped token_version): writing the
+        // re-wrap of the old keys over them would leave a signing key that does not match the
+        // public one. So the writes run under the user's key row lock, the same lock
+        // resetCredentials() holds, and only while the version is still the one checked.
+        $checkedVersion = (int) ($user->token_version ?? 1);
 
-        if ($userKey == null) {
-            throw new AuthException('User key not found!');
-        }
+        DB::transaction(function () use ($user, $checkedVersion, $newSalt, $newAuthKey, $newIterations, $newWrappedPrivateKey, $newWrappedSignPrivateKey) {
+            $userKey = UserKey::where('users', $user->id)->lockForUpdate()->first();
 
-        $user->password = EncryptionHelper::hashSecret($newAuthKey);
-        $user->save();
+            if ($userKey == null) {
+                throw new AuthException('User key not found!');
+            }
 
-        $userKey->salt = $newSalt;
-        $userKey->iterations = $newIterations;
-        $userKey->private_key = $newWrappedPrivateKey;
-        $userKey->wrapped_sign_private_key = $newWrappedSignPrivateKey;
-        $userKey->save();
+            $currentVersion = DB::table('users')->where('id', $user->id)->lockForUpdate()->value('token_version');
 
-        // Every access token issued so far, on every device, stops working now.
-        $user->revokeAccessTokens();
+            if ((int) $currentVersion !== $checkedVersion) {
+                throw new AuthException(self::CREDENTIALS_CHANGED_MESSAGE);
+            }
+
+            $user->password = EncryptionHelper::hashSecret($newAuthKey);
+            $user->save();
+
+            $userKey->salt = $newSalt;
+            $userKey->iterations = $newIterations;
+            $userKey->private_key = $newWrappedPrivateKey;
+            $userKey->wrapped_sign_private_key = $newWrappedSignPrivateKey;
+            $userKey->save();
+
+            // Every access token issued so far, on every device, stops working now.
+            $user->revokeAccessTokens();
+        });
+
         JWTAuth::setToken($token)->invalidate();
 
         return $user;

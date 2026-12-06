@@ -206,6 +206,8 @@ class JwtHardeningTest extends TestCase
         $current = $this->issueSession($user);
 
         $this->refresh($stale)->assertStatus(401);
+        // A retry finds no row left; it must not be taken for reuse of a rotated token.
+        $this->refresh($stale)->assertStatus(401);
 
         // Only the stale session is dropped; the session issued after the change still works.
         $this->assertSame(1, UserSeasons::where('users', $user->id)->count());

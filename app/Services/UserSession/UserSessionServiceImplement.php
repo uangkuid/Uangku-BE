@@ -94,6 +94,18 @@ class UserSessionServiceImplement extends Service implements UserSessionService
             throw new SessionException('Invalid refresh token');
         }
 
+        // Issued before the last credential change or reset (users.token_version, JWT claim
+        // `tv`): never redeemable, even if its session row survived. The row is dropped; the
+        // user's other (current) sessions stay, on this and on every later attempt. Checked
+        // before reuse detection on purpose: a stale token has no session left to steal, so
+        // presenting it again (a client retry) must not revoke the sessions issued since.
+        $tokenVersion = $payload->get('tv');
+        if (! is_int($tokenVersion) || $tokenVersion !== (int) $user->token_version) {
+            $this->mainRepository->deleteByUserIdAndRefreshToken($user->id, $refreshToken);
+
+            throw new SessionException('Invalid refresh token');
+        }
+
         // Must run before the blacklist check: a rotated token is both
         // blacklisted and gone from the database.
         if (! $this->mainRepository->isRefreshTokenExist($refreshToken)) {
@@ -101,16 +113,6 @@ class UserSessionServiceImplement extends Service implements UserSessionService
         }
 
         if (TokenHelper::isBlacklisted($payload)) {
-            throw new SessionException('Invalid refresh token');
-        }
-
-        // Issued before the last credential change or reset (users.token_version, JWT claim
-        // `tv`): never redeemable, even if its session row survived. The row is dropped; the
-        // user's other (current) sessions stay.
-        $tokenVersion = $payload->get('tv');
-        if (! is_int($tokenVersion) || $tokenVersion !== (int) $user->token_version) {
-            $this->mainRepository->deleteByUserIdAndRefreshToken($user->id, $refreshToken);
-
             throw new SessionException('Invalid refresh token');
         }
 

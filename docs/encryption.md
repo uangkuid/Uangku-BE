@@ -453,6 +453,10 @@ termasuk yang dipakai untuk mengganti, wajib login ulang dengan kredensial baru.
 Refresh token juga membawa `tv`: `refresh-token` menolak (`401`) refresh token yang `tv`-nya lebih lama walaupun baris
 sesinya masih ada, dan sesi baru hanya disimpan selama `tv` token sama dengan `users.token_version` (dicek di bawah
 lock baris user). Login yang berbarengan dengan penggantian kredensial tidak bisa meninggalkan sesi yang masih hidup.
+Refresh token yang `tv`-nya usang dicek sebelum deteksi reuse, jadi mengirim ulang token itu (retry klien) tidak
+mencabut sesi yang terbit setelah penggantian. Penulisan kredensial baru dijalankan di bawah lock baris `user_keys`
+yang sama dengan reset (§7.2), dan hanya selama `token_version` masih versi yang diotorisasi. Kalau reset sempat
+commit lebih dulu, ganti password ditolak (`400`) dan key hasil reset tidak ditimpa.
 
 ### 7.2 Lupa password (`forgot-password` / `reset-password`)
 
