@@ -465,6 +465,12 @@ class FamilyServiceImplement extends Service implements FamilyService
      */
     private function assertRecipientKey(string $userId, string $recipientPublicKey): void
     {
+        // Lock order family_keys -> users -> user_keys -> family_member_keys, the order credential
+        // changes and resets use (users -> user_keys). Locking the recipient's users row first
+        // means the family_member_keys insert's foreign-key check on users can never close a
+        // wait cycle with a concurrent change or reset of that recipient.
+        DB::table('users')->where('id', $userId)->lockForUpdate()->value('id');
+
         $memberPublicKey = UserKey::where('users', $userId)->lockForUpdate()->value('public_key');
 
         if ($memberPublicKey === null || ! hash_equals($memberPublicKey, $recipientPublicKey)) {
