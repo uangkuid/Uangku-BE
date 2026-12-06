@@ -1,0 +1,334 @@
+{
+    "generated_at": "2026-12-04T02:01:57+00:00",
+    "contract": "docs/encryption.md §4.2 — per-user 16-byte RAW salt used for BOTH PBKDF2 and HKDF(kdfSecret), no literal \"user-salt\"",
+    "setA_2skd": [
+        {
+            "label": "ascii_baseline",
+            "proves": "Baseline — no normalization/encoding edge case involved.",
+            "password": "CorrectHorse123!",
+            "password_hex": "436f7272656374486f72736531323321",
+            "secret_key": "UANGKU-ABC123-DEF456-GHI78-JKL90-MNO12",
+            "hkdf_ikm_hex": "55414e474b552d4142433132332d4445463435362d47484937382d4a4b4c39302d4d4e4f3132",
+            "hkdf_salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "salt_b64": "SWUhsqn48XGympZqJLtQHA==",
+            "salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "iterations": 600000,
+            "kdf_pass_hex": "ca1909e51f95fc70eb8cd1d895f24fd87649aa8a1b947e27dcd136c03c9c920c",
+            "kdf_secret_hex": "05fcccede5cf2f1b6caa65a5a9eb58266e14830c736ae546012db4df371d847f",
+            "unlock_key_hex": "cfe5c508fa5ad36b8726b47d3c1917fe185d298668fe9b61ddfc821f0b811673",
+            "auth_key": "cMW8WnwMr6O5rYL1MSolmZa+j8GsAq3OuRVJ1bZksBU="
+        },
+        {
+            "label": "nfc_cafe",
+            "proves": "café, precomposed NFC form (single U+00E9) — how Android/most keyboards encode this password.",
+            "password": "café",
+            "password_hex": "636166c3a9",
+            "secret_key": "UANGKU-ABC123-DEF456-GHI78-JKL90-MNO12",
+            "hkdf_ikm_hex": "55414e474b552d4142433132332d4445463435362d47484937382d4a4b4c39302d4d4e4f3132",
+            "hkdf_salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "salt_b64": "SWUhsqn48XGympZqJLtQHA==",
+            "salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "iterations": 600000,
+            "kdf_pass_hex": "367cdf71a710345164ac7e9cd64f6fc518abf59fee40e1a420513e80cbae754f",
+            "kdf_secret_hex": "05fcccede5cf2f1b6caa65a5a9eb58266e14830c736ae546012db4df371d847f",
+            "unlock_key_hex": "3380139c42df1b4a08061b397fa437e376bf76939d2a04e2217c8a5ffcb3f130",
+            "auth_key": "HvzI1mT2RPMXh3pL7jfMQBefSa2uq84yITOhRG8VL+0="
+        },
+        {
+            "label": "nfd_cafe",
+            "proves": "café, decomposed NFD form (e + combining acute U+0301) — how macOS often encodes this password. Must derive the SAME auth_key as nfc_cafe if the client normalizes to NFC per §13.3; if PHP here does NOT normalize, this row will legitimately differ — that IS the point of shipping both.",
+            "password": "café",
+            "password_hex": "63616665cc81",
+            "secret_key": "UANGKU-ABC123-DEF456-GHI78-JKL90-MNO12",
+            "hkdf_ikm_hex": "55414e474b552d4142433132332d4445463435362d47484937382d4a4b4c39302d4d4e4f3132",
+            "hkdf_salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "salt_b64": "SWUhsqn48XGympZqJLtQHA==",
+            "salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "iterations": 600000,
+            "kdf_pass_hex": "8553fa0ba91cd7f69263f1c118b871c02d530bd07b7d57d5b6fc2044ef8e4404",
+            "kdf_secret_hex": "05fcccede5cf2f1b6caa65a5a9eb58266e14830c736ae546012db4df371d847f",
+            "unlock_key_hex": "80af36e64cd3f8edfec99464b15329e6434788dc0817b293b7d1949bd893c07b",
+            "auth_key": "RMgg8oPdlJWRLLS7UCOXxLprmqm63vixBNU2k7xTkFA="
+        },
+        {
+            "label": "emoji_padded",
+            "proves": "Leading/trailing whitespace and a non-BMP emoji are NOT trimmed or stripped anywhere in the pipeline.",
+            "password": " 🔐pass ",
+            "password_hex": "20f09f94907061737320",
+            "secret_key": "UANGKU-ABC123-DEF456-GHI78-JKL90-MNO12",
+            "hkdf_ikm_hex": "55414e474b552d4142433132332d4445463435362d47484937382d4a4b4c39302d4d4e4f3132",
+            "hkdf_salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "salt_b64": "SWUhsqn48XGympZqJLtQHA==",
+            "salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "iterations": 600000,
+            "kdf_pass_hex": "231deec804469b8407913c5186ec9f46d30566ea6f0e5f99e03525f6de5b65a8",
+            "kdf_secret_hex": "05fcccede5cf2f1b6caa65a5a9eb58266e14830c736ae546012db4df371d847f",
+            "unlock_key_hex": "26e12225e189b49f6b3b59f42f07c760bd11e5e61c64badfe1189129e946e1d7",
+            "auth_key": "cnmceAFXZUFkUhXA2gnHcz67fy3t4wl0XgAxeJ0tn8c="
+        },
+        {
+            "label": "long_200_chars",
+            "proves": "No truncation at any step for long passwords.",
+            "password": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "password_hex": "6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+            "secret_key": "UANGKU-ABC123-DEF456-GHI78-JKL90-MNO12",
+            "hkdf_ikm_hex": "55414e474b552d4142433132332d4445463435362d47484937382d4a4b4c39302d4d4e4f3132",
+            "hkdf_salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "salt_b64": "SWUhsqn48XGympZqJLtQHA==",
+            "salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "iterations": 600000,
+            "kdf_pass_hex": "1408418a1c47287218020dc0183c80c00133c3bbaf69ba40b55ab2615595cb75",
+            "kdf_secret_hex": "05fcccede5cf2f1b6caa65a5a9eb58266e14830c736ae546012db4df371d847f",
+            "unlock_key_hex": "11f48d67f988076974a86865b1d7d8e66f2740b7dc035f06b47706be62884f0a",
+            "auth_key": "1Lp4aXiL6R1KR05cGvCqTMiNIMvyWzkU2d9hSvM/C2I="
+        }
+    ],
+    "setB_hkdf_salt_isolation": {
+        "ikm_hex": "3dcab17d9f9e2759e6ef57ca92296edaf8acff888b07daad8434be9df49855db",
+        "info": "uangku-secretkey-v1",
+        "salt_omitted_okm_hex": "4f7057a587b0839e0b7f2eb1fcd2d249afbefef06d8bfb2d11f950c716ea9fa3",
+        "salt_empty_string_okm_hex": "4f7057a587b0839e0b7f2eb1fcd2d249afbefef06d8bfb2d11f950c716ea9fa3",
+        "salt_literal_user_salt_okm_hex": "38fa36a1588d4289c870ad90664012a5922937eb02be5b804e844f7a02870a07",
+        "salt_email_okm_hex": "727340c0eb9f5ec44302909f81565234d39d41d5fb63061e6b923afa9aa54473",
+        "note": "salt_omitted and salt_empty_string_okm_hex MUST be identical — confirms hash_hkdf(salt=\"\") behaves as RFC 5869 zeros(HashLen), which authKey's derivation (hkdf() called with no $salt arg) relies on. The literal/email rows are historical comparison values only — NOT part of the current contract, which always uses the per-user 16-byte RAW salt for kdfSecret too (see Set A)."
+    },
+    "setC_aes_gcm_fixed_iv": {
+        "key_hex": "fe4863a16a3b5dfd09e97850eedda176f3cd7bc90f32f5b2afb984116c165936",
+        "iv_hex": "88425a17589c4932eabccf13",
+        "plaintext": "uangku fixed-iv test vector plaintext",
+        "plaintext_hex": "75616e676b752066697865642d6976207465737420766563746f7220706c61696e74657874",
+        "container_b64": "AohCWhdYnEky6rzPEzB2WZgJ0UEzxzP3yoF/U2GOC5tgAHVqk2mrdc5DZbxdV409SX70qitRqMIulrVnEJqP5xqI",
+        "note": "Confirm both directions: your AES-GCM implementation must decrypt container_b64 with key_hex back to plaintext, AND EncryptionHelper::aesGcmDecrypt() must be able to open a container YOUR implementation produces with the same key/iv/plaintext."
+    },
+    "setD_rsa": {
+        "source": "dev_db (user_keys row)",
+        "public_key_b64": "LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQ0lqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FnOEFNSUlDQ2dLQ0FnRUEzbzFQWmVxSDA0NGo1TTc4c1p3bQpTSm9rcHpiYSsvajRmVUpUZnd5N0lySi9uUUZJNzllcG1VS3pwbmdFY0JDMm5tRC9ldTlYb0NpNy9qRzFpWUhrCi9NVFlWOHJsa1RFTUJMTWVEQWxNQnVPeDZPR2x1aTM3QVZUS1JzcElNWWdHN0tCcnd3OHM0Z2pGWi9RYzU0WmoKbVJ4RjdzS1M5YU50TytLN1A2ZEM2YlBxeTlGQWxyUUkwRjBObVRWT1hMM25jcEtSUldPZTBaWkZEZVRneWs4YwpHdlppbVdOYjMyQ0Ria2h5UnlFcEdZZW4wRHRPOW96cWV6VEZMa21LbHI4ZVdTTyt1RjRYWDlGVUg4OGEzMVR5CjRFbEtMSVhyT1k4STJrR05tSjRaQWpPWk13T1FrMU5UbGJZQzZvTjJtY2lWaXVRbkdPYUxRYmJBVjZ4NFoxaFMKdEpadWN5QmtVMzhNVFRLRzdyREFWYVJERFJnZDFsN3lwSENLbXpoRTh0MDllMWFWYTloQU9pdXI0RXpDU2VlZQpPV0tXbWlVWHg2d1d1YlFFOTVXak9xcm51OGdCMU1YeGtibC9SeXFSSGgyVTIvdlNpZnFLVEcvR3hHbVlTMVkxCjBJVm1qUE9ETVFnbFhGUlN0OTZEM05OUmxxODhya3BPUThNeTNSdmRoME1IUVRIQnI5SXB6RjUzbjdLcHJWYXkKY2ErZ3JCWnIvWFYvbGFna0gxZUp1WnlnZTJ6OWtEZ0tzZ2pMVjJPSjVHOGdwenlkM3B5a0dWNEl4elJHUFNHagptWS9oZjhZNTV5SDh1d1pGcEhuekNpbHRIWnUzaGxIcUY1VVh1SFk4VGp0ZmlFQ1JOdEhFV2Z1cVpiaGxGSVFiCm1MQWpqRVVSN2ttb1F6OXNaZXZHSXBjQ0F3RUFBUT09Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=",
+        "wrapped_private_key": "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",
+        "note": "unlock_key_hex is not derivable from stored data alone — pair this with the password/secret key used to create this account (e.g. the seeder credentials, see database/seeders/UserSeeder.php) and derive it via EncryptionHelper::deriveUnlockKey(), then use it to open wrapped_private_key with aesGcmDecrypt()."
+    },
+    "setE_hybrid_envelope": {
+        "plaintext": "15000000",
+        "data_key_hex": "664410b7dc8c169252db17f4045b094fb1336ce6456af81b471cc7a161658e7b",
+        "envelope": {
+            "v": 2,
+            "ek": null,
+            "ct": "Ar8xcIRhpUN991G7QwGMsdqMBgRijsfjpDO5INFoD4bxhwTgEw=="
+        },
+        "public_key_b64": "LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQ0lqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FnOEFNSUlDQ2dLQ0FnRUF0VjJkSjVYemxmOVRxMnZNcWkxMAovbHI3NEc3aDh1VjF6SWVNRktmUWNGUzlyYWI2ZU5Rb2pCWWk5SHdXVENoOVJBN3A2YkdLOUZBWjA5d0ZyekxRCmZ5UmVYdWxOR002dXdxUkJ6NWx2akpnV2JKOEI1MlhmUStITm1HNWxQdUM1VnI1UUF1by9Wd2FxQUVSeHZaeGgKVi9GMlRYMXhHeU1taGpwKzdHalZORVduRXBwelZueEd2c0c4cW5jMnhBQTNJdjFTQjVQVXNCeHhlYmx4S3pYcQphNmxpM0lpWVlUVUpQQ2E1d00xMzk2dmlneXFLRVpLNHVVSmh5Tm5Ea3d2SDBVNFczc0M1MWNYa1Yvb2ZkdU5vCkJsaUxRNFd3b1pPck43THdkMlFsT1ExeFRiWVA1cW5aT2kzYmZaZ2Zicm9yNC9scWk3dmVlOTJ4dE0yUjN6OEQKcnN6OGFvclJHQ09laElxTDdiOWo3UDlIY295bnBFQ3FkUTVHK0V1RjJqNjBLby9MM0FTbFh1T2tJV2RDUXY5MwpxSm1UMEdKbjFJUUs1VVZQWGFSZHFCelFFYzNSN0psQ2wvNmFTbkJVQTRmNE9TYm14S3NTLzJieFNUUG5XV0dJCkhZMDJnMEdob1p5UkJjYWtuVWEwVkdJNlNGK2t4Vk85Smc3OE5EY0FFL0lVTFptZGVLbDF1L1lrS0dhcERZbUQKWjZaQ2J3eTFGUWQvSXdYR2xwUkp6ZW1YR0ZnNlFyWlBwSGhLOFhjVW5meWcrYlpGL0JqN20rVlJSWTVOM3J3UQptakVLVmtwUWp0dkJ0Q0IyY0JyYnJibnFOUXBsSnppN1Q4c3V0UWV4Y1JoaGkrZXk5ZUFIcmwzTFhKOHYySEllCkc3WlFMdXpGVit1SVJTaWQxSTRuakNFQ0F3RUFBUT09Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=",
+        "private_key_pem_b64": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JSUpRd0lCQURBTkJna3Foa2lHOXcwQkFRRUZBQVNDQ1Mwd2dna3BBZ0VBQW9JQ0FRQzFYWjBubGZPVi8xT3IKYTh5cUxYVCtXdnZnYnVIeTVYWE1oNHdVcDlCd1ZMMnRwdnA0MUNpTUZpTDBmQlpNS0gxRUR1bnBzWXIwVUJuVAozQVd2TXRCL0pGNWU2VTBZenE3Q3BFSFBtVytNbUJac253SG5aZDlENGMyWWJtVSs0TGxXdmxBQzZqOVhCcW9BClJIRzluR0ZYOFhaTmZYRWJJeWFHT243c2FOVTBSYWNTbW5OV2ZFYSt3YnlxZHpiRUFEY2kvVklIazlTd0hIRjUKdVhFck5lcHJxV0xjaUpoaE5RazhKcm5BelhmM3ErS0RLb29Sa3JpNVFtSEkyY09UQzhmUlRoYmV3TG5WeGVSWAoraDkyNDJnR1dJdERoYkNoazZzM3N2QjNaQ1U1RFhGTnRnL21xZGs2TGR0OW1COXV1aXZqK1dxTHU5NTczYkcwCnpaSGZQd091elB4cWl0RVlJNTZFaW92dHYyUHMvMGR5aktla1FLcDFEa2I0UzRYYVByUXFqOHZjQktWZTQ2UWgKWjBKQy8zZW9tWlBRWW1mVWhBcmxSVTlkcEYyb0hOQVJ6ZEhzbVVLWC9wcEtjRlFEaC9nNUp1YkVxeEwvWnZGSgpNK2RaWVlnZGpUYURRYUdobkpFRnhxU2RSclJVWWpwSVg2VEZVNzBtRHZ3ME53QVQ4aFF0bVoxNHFYVzc5aVFvClpxa05pWU5ucGtKdkRMVVZCMzhqQmNhV2xFbk42WmNZV0RwQ3RrK2tlRXJ4ZHhTZC9LRDV0a1g4R1B1YjVWRkYKamszZXZCQ2FNUXBXU2xDTzI4RzBJSFp3R3R1dHVlbzFDbVVuT0x0UHl5NjFCN0Z4R0dHTDU3TDE0QWV1WGN0YwpueS9ZY2g0YnRsQXU3TVZYNjRoRktKM1VqaWVNSVFJREFRQUJBb0lDQUFKTWpyb09DMVg2TkNWUi9xbmZ2OHZxCjNjM29FQlV2UFUzUFcwd251OUdkQms5dzZyNWYxSlQ3M3lsQm41V0JhUGVRTStsWjJvQjI5TFY1bGNVclplTVAKVkRHeENzellLbjcyLysxV3NpRFhXM3RDamF3OWtORFJvT0R6OFp3QW1GamRkYWluZmtyNjVINEdPTFM4Si9yUgp1SGJQVUVYa0diZXdDSnFnYjdyV05mZjQzVC9rQnhvclV5anVwajlpSHRxbm5lRmF0Y1VLcXZSWjZTTGgzQldtCk9LZ2tQM0dqWlkwSXVudnNIdHpqcGRWR1NiSmpCZytFWDBvd001TVhLQkFQTEIvMyswOWxnRmJuQWxWQXRwSVoKR1kxTXBjZndhYnh6b2haRDBtc2drdlZGaVk0UWgrVldJeXYvZTRRUGdmS2VMaXVVMU52d3pWaUJGazA0QlczQgpSb1pzbnM1NnlvUkRHTW50NFhDR0FLanF2L2JLRWI4aXMvbWcvalg5WklkS25lT1d1OEtIOHBINHhiTUxoVGplCkRUdkVvQWNnekl4cWJmRHNjRkkraXR6cWFBMk5LUnRJL0hzSndRL1ExWWN4TG1WbnBJVE80ZE9zVjBFUkR5TzEKaGtiejBYOXg2OFcrNWcyTzY2VEI2UEMzc0psc3ZoWnRnVkUvUG9UZWtjVml6RFRHb0JqMyszd3BTajhUODlrbApka2NOaEM2dFBIOTA4cWVNOHJubnppNVRBVGp3TlJFOTVGT3QzZGFUUUIxN0w0UXV5ZjUvVFFsTmFDQXV5cTRvCjZTVEZ4c1ZHZ2NTMEIxclpxRk8xakRwMjdIcXNCSmNFbXpIRVlzOVhmajFTKzRURlJ6czB0TnhES29BZmVlK0IKLzVtTVZacFFnRXAzaVRrY3o0MEJBb0lCQVFEcG42YU9nTC9yNHlKNzZ3WG5CczFXMUptcmpERkhoaEZlcE5FcwprbSt3SWhiKzh1TVFxdVpFZHAxZkdqQ1JlczhNUTJCR2srL295SGZWWkgzdmU0NzZwZURKM2tzT0svb2wvNUNFCmJpYldBb29FeXR3aDhQc1RnYTF0ekxLMEZ3eHdlc09VLzVXMzBtdDdTSDRLYndZZHEvY3g4UStMMGZleVVEK0QKaHZFNnNsMjlzcTRXRS83SjFYZFJ4MUlZa08vTXNXYS9VNWMxMzRBVFpQYmlFeVV1WHlyQWdGTVhyN0p2bTRkcAo4RzE3blZjWC83RWZLL296YUd4eWxSdnlVY2hCOWdGQUttaVlwWXBrQUM5RVp1Q2tuNEhZbk5qeFBkSk5CQ3pnCmc5SWlpVExyTUk4ZWthT0NWdzdKSkg0S0UzYlRYVmZhVmZ2dlJlVEJSaFRwWjZCOUFvSUJBUURHdko3OG1TZS8KeE1icXY4aVdTR0IrWFkvMWdWL3oyMlBVK3VSYmZmZzgwcC9HbjMrdXhsQUpVTU9xWkNWbFh6NHZSalRBTkdWTQp3ZlZXV1loUC92TE1sY2ljeDNYV3lPdTFOMElNOVI0YUlGZTdnUW1SRXMxc1VaNDhHWTI5VHBvYXl6OEhVNndHCmRJOXJ3UFdBVzA2a2RaMDNLQzJ2L0dpYjVadklCbmd3TjBEOHpTYWZKM1ZIWVNMbnEvUWdacWd1VWFIZTk3YW0KVzZGZEQ2VWcweFBadU9JNmtYZTJYOGlLa254V29SMDBuaVhGNGx6eHBsNjhZMXBBY3ZZaHpLZDg4b2lTaWVjQgptbXBSOTR2L2t6SGN6U2xQZ0NKU1ZqL2Z0bWt1M3JsZUlOR1g3NE8yam91S1JieGh6YWgrV2pqcHE4WWUxVG8vCkozdVM5VklUR1c5MUFvSUJBUURkUVFEcGhzKzhZL0U5c0poM2NyNjNsRU13NzJXZ1dqMUxDQWErRXJWSjl3OFcKUnd0NnRvKzdtU1p6Y2djN1VEYVVZNTdqV0tubUtTMHNZSzdRUnBGam1nTm95MmtEcyt5RlhpTU0rSkU1TDFCdApOMzRCZXdzZUx6c0RlTkJwdEVab3BDdGtpaVhONEs5QUk2aVMweERVdXc4eU1oM0tDb0Z1VTRmRFZlSlI5NmpGCnhsb091TU1kZlZneWovV1ZKSGFtd2dBUUJPZDQ4d0dGM0tIZis4ZkR3Z2RvSm1BTFY2OUMrZVhtRS9oc0VOZngKOTR0VWZUN0l2d1d1QXI5ajM4WXJpZ01uTk1LNGhsYXBYRzluZFpNYzlaOXdlU01RWGI4MGgxYkZEckxOV0docgp5eUpRRGhmdmtlbUQzMWFxemtKRDdPd044RTdZRGJhV3dIdC9qVSsxQW9JQkFGRjEyVGt5MGU4eUNsTUl2NENTCk5ETTN5SjFhSldtQVlPQlk0cWQ1Ny9tR1lBVjdOVXYvYjZrUjJOSUw4S1Fuc1FhUm9XZXpVbDV2RmxBSnJPMFYKVkpKMVJ1QzBoV0cvdzVYcEM0TGlLaStOV0VpOE1KNnRkVlJUOUNjd1ZqL2xheGRXZmdSVDBLeG90S3ozVCtvSQpBeWs0S0hRR1hRdkl5MXd6ZG5JNzdLSGUxQjJMUGF4NDhRS01GMUdjMHhsQTJ1ajVmdjgwekVKT1Jzc3RjWU1OCjRoSVpUV215WEw1OWJtY1dlaTdNSlh0KzQzN0VOVks3M2hNY0trOUdrQXIwcHlaNUIzQUJaSlhzcEczcXFSRGUKVmM3cXJXY3YzMkdlaHRuOUhBb2hNeHdaR2JCTWRkR3JoaGpzVXJaSUpTdDljZHllRXp4cUxGRGNyek5pcVB5NQpMVTBDZ2dFQkFNMlV4SUxVYnRFLzZJNktZcEF1c0t4K2dGcXhqUFZvRzlsK2xncng4aUFKdkVZaGNJV1Nkai81CjllT29mN0FuSEphWGdnNkhSUHhkck1KQnQwZ3hvbjBsd0VhcDJMZGdNQU9IVUhCRU95Q3J3OC9xZk4vSUtndmYKTDRQNkR0VFNjcm4vTHBVd1p3SGFqbGV4RmNlb1NoTWw5OWsrQmJZenFZVVJUWjFnUXJNSDdwM24ycXZvQ09YOApRUHFDWGRuUmxDekc5V0tHc1dNUkVzTEJ0K1FhNHZCa0Z5QlEreEVSRkhzb2JobkxMZmdCbnlTWjk5cHdESXh5CklvWVJKTm5BM1BMSklVMGtFK2NDdWFWVzFISUFDOHc3RHpkL3ZLbU9TenFEVVBGTG9Oazlua01TSTN5U0NlZ2gKdjV6YUVMQ05VeGNJZ1FFZmdieVE4cktRdDAveUprTT0KLS0tLS1FTkQgUFJJVkFURSBLRVktLS0tLQo=",
+        "note": "Envelope v2 is no longer accepted anywhere (envelope v3, docs/encryption.md §4.3, see setF); this set stays as the AES-GCM-without-AAD and RSA keypair vector. envelope.ek is intentionally omitted: the server never performs RSA-OAEP-SHA256 itself (docs/encryption.md §4 — \"Klien saja\"), and a real RSA-OAEP-SHA256 ek (possible since PHP 8.5 via the digest_algo parameter of openssl_public_encrypt()) is still a deferred item (docs/encryption.md §15). To validate: RSA-OAEP-SHA256-encrypt data_key_hex with public_key_b64 using YOUR implementation, confirm RSA-OAEP-SHA256-decrypt with private_key_pem_b64 recovers the same data_key_hex, and confirm aesGcmDecrypt(ct, data_key_hex) recovers plaintext."
+    },
+    "setF_envelope_v3": {
+        "contexts": [
+            {
+                "table": "wallets",
+                "record_id": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                "field": "name",
+                "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                "revision": 1,
+                "canonical": "uangku-env-v3|wallets|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|name|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|1"
+            },
+            {
+                "table": "transactions",
+                "record_id": "7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b",
+                "field": "amount",
+                "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                "revision": 12,
+                "canonical": "uangku-env-v3|transactions|7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b|amount|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|12"
+            },
+            {
+                "table": "wallet_snapshots",
+                "record_id": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                "field": "balance",
+                "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                "revision": 4294967295,
+                "canonical": "uangku-env-v3|wallet_snapshots|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|balance|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|4294967295"
+            },
+            {
+                "table": "family_member_keys",
+                "record_id": "3f1e2d3c-4b5a-4697-8877-665544332211",
+                "field": "wrapped_private_key",
+                "scope": "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                "revision": 3,
+                "canonical": "uangku-env-v3|family_member_keys|3f1e2d3c-4b5a-4697-8877-665544332211|wrapped_private_key|9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d|3"
+            }
+        ],
+        "invalid_contexts": [
+            {
+                "part": "table",
+                "context": {
+                    "table": "Wallets",
+                    "record_id": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "field": "name",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 1
+                }
+            },
+            {
+                "part": "table",
+                "context": {
+                    "table": "wallets|x",
+                    "record_id": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "field": "name",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 1
+                }
+            },
+            {
+                "part": "record_id",
+                "context": {
+                    "table": "wallets",
+                    "record_id": "5D2C1F0E-3B4A-4F6E-8D7C-9A0B1C2D3E4F",
+                    "field": "name",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 1
+                }
+            },
+            {
+                "part": "field",
+                "context": {
+                    "table": "wallets",
+                    "record_id": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "field": "1name",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 1
+                }
+            },
+            {
+                "part": "scope",
+                "context": {
+                    "table": "wallets",
+                    "record_id": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "field": "name",
+                    "scope": "family",
+                    "revision": 1
+                }
+            },
+            {
+                "part": "revision",
+                "context": {
+                    "table": "wallets",
+                    "record_id": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "field": "name",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 0
+                }
+            }
+        ],
+        "signed_message": {
+            "aad": "aad",
+            "kid": "kid",
+            "ek_hex": "0102",
+            "ct_hex": "",
+            "message_hex": "75616e676b752d7369672d76330000000003616164000000036b696400000002010200000000"
+        },
+        "signing_key": {
+            "sign_public_key_b64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAED2igl7djOT4iPnRy9n9ouSJLP1pyFM7OUzxPV0NyzpK6EfbaK5Y710QxfxCwD9bFFUk1IsJrEtR6IvIbyAZ3cg==",
+            "private_key_pkcs8_b64": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg9KsPCY+sS+NVv8z4ov0zVPzaNSwJkotmxJlBBQEk9vqhRANCAAQPaKCXt2M5PiI+dHL2f2i5Iks/WnIUzs5TPE9XQ3LOkroR9torljvXRDF/ELAP1sUVSTUiwmsS1Hoi8hvIBndy",
+            "unlock_key_hex": "e58f8174851c8ffa68da88dbb96f637ec787e718daff837839f4e167c82a9aea",
+            "wrapped_sign_private_key": "AkGTrTdZ9IujnetkcG8oO4l0ZKTwEUvpxK/LhRokUPw2xE9DAMwh2mS++X3rn7PVnHlVBGCohmpllh8c4V3wYwyNyn6dqb89ILDjfBTJ2NvSUUBBJ85WCfY9Z0kqLPXYUFoM4XHWcaIpNqNqPoRp3I1YjTCDkZAioVnxP8VclUvD6KfjNi7uQE/n1sqfvnAfhXxzP5mYsrim6j5O+PijcT1XJ5aUtgQ=",
+            "info": "uangku-sign-wrap-v1"
+        },
+        "envelope": {
+            "plaintext": "15000000",
+            "data_key_hex": "17ea4b5d4ddf40ad8dc3417e14f26af3439e2c4202281eabb99c89d46578c2df",
+            "signer_id": "3f1e2d3c-4b5a-4697-8877-665544332211",
+            "context": {
+                "table": "transactions",
+                "record_id": "7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b",
+                "field": "amount",
+                "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                "revision": 12,
+                "canonical": "uangku-env-v3|transactions|7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b|amount|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|12"
+            },
+            "json": "{\"v\":3,\"kid\":\"3f1e2d3c-4b5a-4697-8877-665544332211\",\"ek\":\"q9MinVIG+KUVWc2SAIWlV9Leege2zdaUeZVxnml5oyredJrhEa7xk2kLoDV6k6C6SBzfCZDWXZ7eTetvcAX2QEsHz40GmhppEJfl8xR6KOTKpZA6dF9/OuCitXFhqkE06FBKsnszCShyRgFFzRM5reK5iiujaxGiMqDqAol92T7YRA8EpEqGxuwJd2mVrNc6/RZqLhhvbm2FjL99BhZIbfktHfpjuNM9ntLjdKanSCAfYyG7KQbUQAjGMRruL9+Q9TU8M9fFNB/cybkEN5bXMa6IbZzsC9uDOHWke+vza3YPiZ0Iwtih7qV+rxq4kak0Ke92RMOoUzHNHj1Weq4pTPgKpowOYZTVjqF38KVgGpQlGHmPLbgiIWiVS1vrl7Bquxo1qlu0cQYKhoQplkjnT1mzjR631GC+deJaQo1CEIqK94CXnKLTvbZfGL9+CzO01vbEa7sLjNs805bF/0tOKWIyhcHoV4VNiH4iFjYWLnDid6Zl4c2QfH8fCReI2uEAZSUhnT/DgbUls6ldBFZIGNU0rjJnTqJZMoW912k/JfFv1LIxKWLloobJMHNDLFWbuRrb/hPNSjc19fKluX6FtyX/wZHtGgxyIGLldqL+T1ZCk5ZLqf3frqLwgsTIFtKUzOmoPKeRhqQnE4c+G79mHWbuBbgl9omF2wuqbtFurWE=\",\"ct\":\"AjtUpYQsyVBkL84UqkU/djwI2fvorOFxZNsMRPPDcsKH25HkCg==\",\"sig\":\"EcUzeh/0O4hjy7abKyf4mOW1j4mHy1rS436N2j4hV0y2Tzs3V906X0KH5f8V8qFQ062AP240k/DOb4/J6dGDBg==\"}"
+        },
+        "tampered": [
+            {
+                "name": "rolled back to an older revision",
+                "json": "{\"v\":3,\"kid\":\"3f1e2d3c-4b5a-4697-8877-665544332211\",\"ek\":\"q9MinVIG+KUVWc2SAIWlV9Leege2zdaUeZVxnml5oyredJrhEa7xk2kLoDV6k6C6SBzfCZDWXZ7eTetvcAX2QEsHz40GmhppEJfl8xR6KOTKpZA6dF9/OuCitXFhqkE06FBKsnszCShyRgFFzRM5reK5iiujaxGiMqDqAol92T7YRA8EpEqGxuwJd2mVrNc6/RZqLhhvbm2FjL99BhZIbfktHfpjuNM9ntLjdKanSCAfYyG7KQbUQAjGMRruL9+Q9TU8M9fFNB/cybkEN5bXMa6IbZzsC9uDOHWke+vza3YPiZ0Iwtih7qV+rxq4kak0Ke92RMOoUzHNHj1Weq4pTPgKpowOYZTVjqF38KVgGpQlGHmPLbgiIWiVS1vrl7Bquxo1qlu0cQYKhoQplkjnT1mzjR631GC+deJaQo1CEIqK94CXnKLTvbZfGL9+CzO01vbEa7sLjNs805bF/0tOKWIyhcHoV4VNiH4iFjYWLnDid6Zl4c2QfH8fCReI2uEAZSUhnT/DgbUls6ldBFZIGNU0rjJnTqJZMoW912k/JfFv1LIxKWLloobJMHNDLFWbuRrb/hPNSjc19fKluX6FtyX/wZHtGgxyIGLldqL+T1ZCk5ZLqf3frqLwgsTIFtKUzOmoPKeRhqQnE4c+G79mHWbuBbgl9omF2wuqbtFurWE=\",\"ct\":\"AjtUpYQsyVBkL84UqkU/djwI2fvorOFxZNsMRPPDcsKH25HkCg==\",\"sig\":\"EcUzeh/0O4hjy7abKyf4mOW1j4mHy1rS436N2j4hV0y2Tzs3V906X0KH5f8V8qFQ062AP240k/DOb4/J6dGDBg==\"}",
+                "context": {
+                    "table": "transactions",
+                    "record_id": "7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b",
+                    "field": "amount",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 11,
+                    "canonical": "uangku-env-v3|transactions|7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b|amount|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|11"
+                }
+            },
+            {
+                "name": "moved to another record",
+                "json": "{\"v\":3,\"kid\":\"3f1e2d3c-4b5a-4697-8877-665544332211\",\"ek\":\"q9MinVIG+KUVWc2SAIWlV9Leege2zdaUeZVxnml5oyredJrhEa7xk2kLoDV6k6C6SBzfCZDWXZ7eTetvcAX2QEsHz40GmhppEJfl8xR6KOTKpZA6dF9/OuCitXFhqkE06FBKsnszCShyRgFFzRM5reK5iiujaxGiMqDqAol92T7YRA8EpEqGxuwJd2mVrNc6/RZqLhhvbm2FjL99BhZIbfktHfpjuNM9ntLjdKanSCAfYyG7KQbUQAjGMRruL9+Q9TU8M9fFNB/cybkEN5bXMa6IbZzsC9uDOHWke+vza3YPiZ0Iwtih7qV+rxq4kak0Ke92RMOoUzHNHj1Weq4pTPgKpowOYZTVjqF38KVgGpQlGHmPLbgiIWiVS1vrl7Bquxo1qlu0cQYKhoQplkjnT1mzjR631GC+deJaQo1CEIqK94CXnKLTvbZfGL9+CzO01vbEa7sLjNs805bF/0tOKWIyhcHoV4VNiH4iFjYWLnDid6Zl4c2QfH8fCReI2uEAZSUhnT/DgbUls6ldBFZIGNU0rjJnTqJZMoW912k/JfFv1LIxKWLloobJMHNDLFWbuRrb/hPNSjc19fKluX6FtyX/wZHtGgxyIGLldqL+T1ZCk5ZLqf3frqLwgsTIFtKUzOmoPKeRhqQnE4c+G79mHWbuBbgl9omF2wuqbtFurWE=\",\"ct\":\"AjtUpYQsyVBkL84UqkU/djwI2fvorOFxZNsMRPPDcsKH25HkCg==\",\"sig\":\"EcUzeh/0O4hjy7abKyf4mOW1j4mHy1rS436N2j4hV0y2Tzs3V906X0KH5f8V8qFQ062AP240k/DOb4/J6dGDBg==\"}",
+                "context": {
+                    "table": "transactions",
+                    "record_id": "3f1e2d3c-4b5a-4697-8877-665544332211",
+                    "field": "amount",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 12,
+                    "canonical": "uangku-env-v3|transactions|3f1e2d3c-4b5a-4697-8877-665544332211|amount|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|12"
+                }
+            },
+            {
+                "name": "moved to another field",
+                "json": "{\"v\":3,\"kid\":\"3f1e2d3c-4b5a-4697-8877-665544332211\",\"ek\":\"q9MinVIG+KUVWc2SAIWlV9Leege2zdaUeZVxnml5oyredJrhEa7xk2kLoDV6k6C6SBzfCZDWXZ7eTetvcAX2QEsHz40GmhppEJfl8xR6KOTKpZA6dF9/OuCitXFhqkE06FBKsnszCShyRgFFzRM5reK5iiujaxGiMqDqAol92T7YRA8EpEqGxuwJd2mVrNc6/RZqLhhvbm2FjL99BhZIbfktHfpjuNM9ntLjdKanSCAfYyG7KQbUQAjGMRruL9+Q9TU8M9fFNB/cybkEN5bXMa6IbZzsC9uDOHWke+vza3YPiZ0Iwtih7qV+rxq4kak0Ke92RMOoUzHNHj1Weq4pTPgKpowOYZTVjqF38KVgGpQlGHmPLbgiIWiVS1vrl7Bquxo1qlu0cQYKhoQplkjnT1mzjR631GC+deJaQo1CEIqK94CXnKLTvbZfGL9+CzO01vbEa7sLjNs805bF/0tOKWIyhcHoV4VNiH4iFjYWLnDid6Zl4c2QfH8fCReI2uEAZSUhnT/DgbUls6ldBFZIGNU0rjJnTqJZMoW912k/JfFv1LIxKWLloobJMHNDLFWbuRrb/hPNSjc19fKluX6FtyX/wZHtGgxyIGLldqL+T1ZCk5ZLqf3frqLwgsTIFtKUzOmoPKeRhqQnE4c+G79mHWbuBbgl9omF2wuqbtFurWE=\",\"ct\":\"AjtUpYQsyVBkL84UqkU/djwI2fvorOFxZNsMRPPDcsKH25HkCg==\",\"sig\":\"EcUzeh/0O4hjy7abKyf4mOW1j4mHy1rS436N2j4hV0y2Tzs3V906X0KH5f8V8qFQ062AP240k/DOb4/J6dGDBg==\"}",
+                "context": {
+                    "table": "transactions",
+                    "record_id": "7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b",
+                    "field": "note",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 12,
+                    "canonical": "uangku-env-v3|transactions|7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b|note|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|12"
+                }
+            },
+            {
+                "name": "claims another signer",
+                "json": "{\"v\":3,\"kid\":\"7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b\",\"ek\":\"q9MinVIG+KUVWc2SAIWlV9Leege2zdaUeZVxnml5oyredJrhEa7xk2kLoDV6k6C6SBzfCZDWXZ7eTetvcAX2QEsHz40GmhppEJfl8xR6KOTKpZA6dF9/OuCitXFhqkE06FBKsnszCShyRgFFzRM5reK5iiujaxGiMqDqAol92T7YRA8EpEqGxuwJd2mVrNc6/RZqLhhvbm2FjL99BhZIbfktHfpjuNM9ntLjdKanSCAfYyG7KQbUQAjGMRruL9+Q9TU8M9fFNB/cybkEN5bXMa6IbZzsC9uDOHWke+vza3YPiZ0Iwtih7qV+rxq4kak0Ke92RMOoUzHNHj1Weq4pTPgKpowOYZTVjqF38KVgGpQlGHmPLbgiIWiVS1vrl7Bquxo1qlu0cQYKhoQplkjnT1mzjR631GC+deJaQo1CEIqK94CXnKLTvbZfGL9+CzO01vbEa7sLjNs805bF/0tOKWIyhcHoV4VNiH4iFjYWLnDid6Zl4c2QfH8fCReI2uEAZSUhnT/DgbUls6ldBFZIGNU0rjJnTqJZMoW912k/JfFv1LIxKWLloobJMHNDLFWbuRrb/hPNSjc19fKluX6FtyX/wZHtGgxyIGLldqL+T1ZCk5ZLqf3frqLwgsTIFtKUzOmoPKeRhqQnE4c+G79mHWbuBbgl9omF2wuqbtFurWE=\",\"ct\":\"AjtUpYQsyVBkL84UqkU/djwI2fvorOFxZNsMRPPDcsKH25HkCg==\",\"sig\":\"EcUzeh/0O4hjy7abKyf4mOW1j4mHy1rS436N2j4hV0y2Tzs3V906X0KH5f8V8qFQ062AP240k/DOb4/J6dGDBg==\"}",
+                "context": {
+                    "table": "transactions",
+                    "record_id": "7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b",
+                    "field": "amount",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 12,
+                    "canonical": "uangku-env-v3|transactions|7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b|amount|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|12"
+                }
+            },
+            {
+                "name": "ciphertext bit flipped",
+                "json": "{\"v\":3,\"kid\":\"3f1e2d3c-4b5a-4697-8877-665544332211\",\"ek\":\"q9MinVIG+KUVWc2SAIWlV9Leege2zdaUeZVxnml5oyredJrhEa7xk2kLoDV6k6C6SBzfCZDWXZ7eTetvcAX2QEsHz40GmhppEJfl8xR6KOTKpZA6dF9/OuCitXFhqkE06FBKsnszCShyRgFFzRM5reK5iiujaxGiMqDqAol92T7YRA8EpEqGxuwJd2mVrNc6/RZqLhhvbm2FjL99BhZIbfktHfpjuNM9ntLjdKanSCAfYyG7KQbUQAjGMRruL9+Q9TU8M9fFNB/cybkEN5bXMa6IbZzsC9uDOHWke+vza3YPiZ0Iwtih7qV+rxq4kak0Ke92RMOoUzHNHj1Weq4pTPgKpowOYZTVjqF38KVgGpQlGHmPLbgiIWiVS1vrl7Bquxo1qlu0cQYKhoQplkjnT1mzjR631GC+deJaQo1CEIqK94CXnKLTvbZfGL9+CzO01vbEa7sLjNs805bF/0tOKWIyhcHoV4VNiH4iFjYWLnDid6Zl4c2QfH8fCReI2uEAZSUhnT/DgbUls6ldBFZIGNU0rjJnTqJZMoW912k/JfFv1LIxKWLloobJMHNDLFWbuRrb/hPNSjc19fKluX6FtyX/wZHtGgxyIGLldqL+T1ZCk5ZLqf3frqLwgsTIFtKUzOmoPKeRhqQnE4c+G79mHWbuBbgl9omF2wuqbtFurWE=\",\"ct\":\"AjtUpYQsyVBkL84UqkU/djwI2fvorOFxZNsMRPPDcsKH25HkCw==\",\"sig\":\"EcUzeh/0O4hjy7abKyf4mOW1j4mHy1rS436N2j4hV0y2Tzs3V906X0KH5f8V8qFQ062AP240k/DOb4/J6dGDBg==\"}",
+                "context": {
+                    "table": "transactions",
+                    "record_id": "7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b",
+                    "field": "amount",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 12,
+                    "canonical": "uangku-env-v3|transactions|7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b|amount|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|12"
+                }
+            },
+            {
+                "name": "encrypted key bit flipped",
+                "json": "{\"v\":3,\"kid\":\"3f1e2d3c-4b5a-4697-8877-665544332211\",\"ek\":\"q9MinVIG+KUVWc2SAIWlV9Leege2zdaUeZVxnml5oyredJrhEa7xk2kLoDV6k6C6SBzfCZDWXZ7eTetvcAX2QEsHz40GmhppEJfl8xR6KOTKpZA6dF9/OuCitXFhqkE06FBKsnszCShyRgFFzRM5reK5iiujaxGiMqDqAol92T7YRA8EpEqGxuwJd2mVrNc6/RZqLhhvbm2FjL99BhZIbfktHfpjuNM9ntLjdKanSCAfYyG7KQbUQAjGMRruL9+Q9TU8M9fFNB/cybkEN5bXMa6IbZzsC9uDOHWke+vza3YPiZ0Iwtih7qV+rxq4kak0Ke92RMOoUzHNHj1Weq4pTPgKpowOYZTVjqF38KVgGpQlGHmPLbgiIWiVS1vrl7Bquxo1qlu0cQYKhoQplkjnT1mzjR631GC+deJaQo1CEIqK94CXnKLTvbZfGL9+CzO01vbEa7sLjNs805bF/0tOKWIyhcHoV4VNiH4iFjYWLnDid6Zl4c2QfH8fCReI2uEAZSUhnT/DgbUls6ldBFZIGNU0rjJnTqJZMoW912k/JfFv1LIxKWLloobJMHNDLFWbuRrb/hPNSjc19fKluX6FtyX/wZHtGgxyIGLldqL+T1ZCk5ZLqf3frqLwgsTIFtKUzOmoPKeRhqQnE4c+G79mHWbuBbgl9omF2wuqbtFurWA=\",\"ct\":\"AjtUpYQsyVBkL84UqkU/djwI2fvorOFxZNsMRPPDcsKH25HkCg==\",\"sig\":\"EcUzeh/0O4hjy7abKyf4mOW1j4mHy1rS436N2j4hV0y2Tzs3V906X0KH5f8V8qFQ062AP240k/DOb4/J6dGDBg==\"}",
+                "context": {
+                    "table": "transactions",
+                    "record_id": "7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b",
+                    "field": "amount",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 12,
+                    "canonical": "uangku-env-v3|transactions|7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b|amount|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|12"
+                }
+            },
+            {
+                "name": "signature bit flipped",
+                "json": "{\"v\":3,\"kid\":\"3f1e2d3c-4b5a-4697-8877-665544332211\",\"ek\":\"q9MinVIG+KUVWc2SAIWlV9Leege2zdaUeZVxnml5oyredJrhEa7xk2kLoDV6k6C6SBzfCZDWXZ7eTetvcAX2QEsHz40GmhppEJfl8xR6KOTKpZA6dF9/OuCitXFhqkE06FBKsnszCShyRgFFzRM5reK5iiujaxGiMqDqAol92T7YRA8EpEqGxuwJd2mVrNc6/RZqLhhvbm2FjL99BhZIbfktHfpjuNM9ntLjdKanSCAfYyG7KQbUQAjGMRruL9+Q9TU8M9fFNB/cybkEN5bXMa6IbZzsC9uDOHWke+vza3YPiZ0Iwtih7qV+rxq4kak0Ke92RMOoUzHNHj1Weq4pTPgKpowOYZTVjqF38KVgGpQlGHmPLbgiIWiVS1vrl7Bquxo1qlu0cQYKhoQplkjnT1mzjR631GC+deJaQo1CEIqK94CXnKLTvbZfGL9+CzO01vbEa7sLjNs805bF/0tOKWIyhcHoV4VNiH4iFjYWLnDid6Zl4c2QfH8fCReI2uEAZSUhnT/DgbUls6ldBFZIGNU0rjJnTqJZMoW912k/JfFv1LIxKWLloobJMHNDLFWbuRrb/hPNSjc19fKluX6FtyX/wZHtGgxyIGLldqL+T1ZCk5ZLqf3frqLwgsTIFtKUzOmoPKeRhqQnE4c+G79mHWbuBbgl9omF2wuqbtFurWE=\",\"ct\":\"AjtUpYQsyVBkL84UqkU/djwI2fvorOFxZNsMRPPDcsKH25HkCg==\",\"sig\":\"EcUzeh/0O4hjy7abKyf4mOW1j4mHy1rS436N2j4hV0y2Tzs3V906X0KH5f8V8qFQ062AP240k/DOb4/J6dGDBw==\"}",
+                "context": {
+                    "table": "transactions",
+                    "record_id": "7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b",
+                    "field": "amount",
+                    "scope": "5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f",
+                    "revision": 12,
+                    "canonical": "uangku-env-v3|transactions|7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b|amount|5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f|12"
+                }
+            }
+        ],
+        "note": "Check: every contexts[].canonical equals your EnvelopeContext; every invalid_contexts[] is refused; signed_message.message_hex equals your signedMessage(); envelope.json verifies under sign_public_key_b64 for envelope.context (ECDSA P-256/SHA-256, raw r||s) and its ct opens with data_key_hex and the context as AAD; wrapped_sign_private_key opens under HKDF(unlock_key_hex, info) to private_key_pkcs8_b64; every tampered[] fails to verify under its context. ek is placeholder bytes (see setE), so do not try to RSA-decrypt it. ECDSA signatures are randomized: regenerating this file changes sig."
+    }
+}
