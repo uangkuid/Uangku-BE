@@ -160,8 +160,10 @@ class FamilyKeyHardeningTest extends TestCase
         rsort($ids);
 
         $locked = [];
+        // The recipient's users row lock (assertRecipientKey). Matched by shape, not by
+        // FOR UPDATE: SQLite (CI) has no row locks, so its grammar leaves that clause out.
         DB::listen(function (QueryExecuted $query) use (&$locked) {
-            if (preg_match('/^select .* from [`"]users[`"] .*for update/i', $query->sql)) {
+            if (preg_match('/^select [`"]id[`"] from [`"]users[`"] where [`"]id[`"] = \? limit 1( for update)?$/i', $query->sql)) {
                 $locked[] = $query->bindings[0];
             }
         });
