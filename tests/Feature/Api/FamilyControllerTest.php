@@ -3,10 +3,12 @@
 namespace Tests\Feature\Api;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 class FamilyControllerTest extends TestCase
 {
+    use CryptoFixtures;
     use RefreshDatabase;
 
     public function test_store_family_requires_authentication(): void

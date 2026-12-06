@@ -5,6 +5,7 @@ namespace App\Repositories\User;
 use App\Helpers\EncryptionHelper;
 use App\Models\User;
 use App\Models\UserKey;
+use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Implementations\Eloquent;
 
 class UserRepositoryImplement extends Eloquent implements UserRepository
@@ -27,12 +28,14 @@ class UserRepositoryImplement extends Eloquent implements UserRepository
         $this->user_key = $user_key;
     }
 
-    public function saveUserKey(string $userId, string $publicKey, string $privateKey, string $salt, int $iterations = EncryptionHelper::PBKDF2_ITERATIONS): UserKey
+    public function saveUserKey(string $userId, string $publicKey, string $privateKey, string $signPublicKey, string $wrappedSignPrivateKey, string $salt, int $iterations = EncryptionHelper::PBKDF2_ITERATIONS): UserKey
     {
         return $this->user_key->create([
             'users' => $userId,
             'public_key' => $publicKey,
             'private_key' => $privateKey,
+            'sign_public_key' => $signPublicKey,
+            'wrapped_sign_private_key' => $wrappedSignPrivateKey,
             'salt' => $salt,
             'iterations' => $iterations,
         ]);
@@ -55,5 +58,20 @@ class UserRepositoryImplement extends Eloquent implements UserRepository
     {
         return $this->model
             ->where('blind_index', $blindIndex)->first();
+    }
+
+    public function sharesWorkspace(string $userId, string $otherUserId): bool
+    {
+        $sharesFamily = DB::table('family_members as mine')
+            ->join('family_members as theirs', 'theirs.family', '=', 'mine.family')
+            ->where('mine.user', $userId)
+            ->where('theirs.user', $otherUserId)
+            ->exists();
+
+        return $sharesFamily || DB::table('wallet_accesses as mine')
+            ->join('wallet_accesses as theirs', 'theirs.wallets', '=', 'mine.wallets')
+            ->where('mine.users', $userId)
+            ->where('theirs.users', $otherUserId)
+            ->exists();
     }
 }

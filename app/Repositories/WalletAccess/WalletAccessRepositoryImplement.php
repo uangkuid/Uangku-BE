@@ -34,7 +34,7 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
                 ->select('id', 'users', 'wallets', 'role', 'is_active', 'created_at', 'updated_at')
                 ->usable()
                 ->where('users', $userId)
-                ->with('wallet:id,name,amount,type,status,created_at,updated_at')
+                ->with('wallet:id,name,amount,revision,type,status,created_at,updated_at')
                 ->paginate($perPage);
         } else {
             return $this->model
@@ -44,7 +44,7 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
                 ->whereHas('wallet', function ($query) {
                     $query->whereNull('families');
                 })
-                ->with('wallet:id,name,amount,type,status,created_at,updated_at')
+                ->with('wallet:id,name,amount,revision,type,status,created_at,updated_at')
                 ->paginate($perPage);
         }
     }

@@ -24,6 +24,7 @@ class Transaction extends BaseModel
         'transaction_type',
         'note',
         'amount',
+        'revision',
         'deleted_at',
     ];
 
@@ -35,6 +36,7 @@ class Transaction extends BaseModel
         'transaction_type',
         'note',
         'amount',
+        'revision',
         'created_at',
         'updated_at',
         'deleted_at',

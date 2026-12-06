@@ -20,10 +20,12 @@ use Illuminate\Testing\TestResponse;
 use Mockery;
 use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
 use Symfony\Component\HttpFoundation\Cookie;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 class WebRefreshCookieTest extends TestCase
 {
+    use CryptoFixtures;
     use RefreshDatabase;
 
     private const COOKIE = '__Host-uangku_rt';
@@ -375,7 +377,7 @@ class WebRefreshCookieTest extends TestCase
      * The custom client header only protects against cross-origin pages as long
      * as CORS never allows them to send credentials.
      */
-    public function test_cors_never_allows_credentials(): void
+    public function test_cors_never_allows_credentials_by_default(): void
     {
         $response = $this->send('OPTIONS', '/api/auth/refresh-token', headers: [
             'Origin' => 'https://evil.example',
@@ -386,6 +388,34 @@ class WebRefreshCookieTest extends TestCase
         $response->assertHeaderMissing('Access-Control-Allow-Credentials');
         $this->assertNotSame('https://evil.example', $response->headers->get('Access-Control-Allow-Origin'));
         $this->assertFalse(config('cors.supports_credentials'));
+    }
+
+    /**
+     * A web client on another origin of the same site gets credentials, and
+     * only its own exact origin does.
+     */
+    public function test_cors_allows_credentials_only_for_the_listed_origins(): void
+    {
+        $_ENV['CORS_ALLOWED_ORIGINS'] = $_SERVER['CORS_ALLOWED_ORIGINS'] = ' HTTP://localhost:5173/ ,';
+        try {
+            config(['cors' => require config_path('cors.php')]);
+        } finally {
+            $_ENV['CORS_ALLOWED_ORIGINS'] = $_SERVER['CORS_ALLOWED_ORIGINS'] = '';
+        }
+
+        $preflight = fn (string $origin) => $this->send('OPTIONS', '/api/auth/refresh-token', headers: [
+            'Origin' => $origin,
+            'Access-Control-Request-Method' => 'POST',
+            'Access-Control-Request-Headers' => 'x-client-type',
+        ]);
+
+        $listed = $preflight('http://localhost:5173');
+        $listed->assertHeader('Access-Control-Allow-Origin', 'http://localhost:5173');
+        $listed->assertHeader('Access-Control-Allow-Credentials', 'true');
+
+        $other = $preflight('https://evil.example');
+        $this->assertNotSame('https://evil.example', $other->headers->get('Access-Control-Allow-Origin'));
+        $this->assertNotSame('*', $other->headers->get('Access-Control-Allow-Origin'));
     }
 
     public function test_api_group_does_not_encrypt_cookies(): void
@@ -590,6 +620,11 @@ class WebRefreshCookieTest extends TestCase
                 ->with(OtpType::Register->value.':new@example.com')
                 ->andReturn(json_encode(['otp' => '123456', 'uuid' => 'test-uuid']));
             $mock->shouldReceive('deleteRedis')->with(Mockery::any())->andReturn(true);
+            // Register takes guess slot 1 (OtpAttempts::reserve), then claims the OTP session
+            // atomically before writing (OtpAttempts::consume). Both answer 1.
+            $mock->shouldReceive('evalRedis')
+                ->with(Mockery::any(), Mockery::on(fn (array $keys) => $keys[0] === OtpType::Register->value.':new@example.com'), Mockery::any())
+                ->andReturn(1);
         });
 
         return $this->send('POST', '/api/auth/register', [
@@ -597,10 +632,12 @@ class WebRefreshCookieTest extends TestCase
             'email' => 'new@example.com',
             'otp' => '123456',
             'uuid' => 'test-uuid',
-            'salt' => 'client-salt',
+            'salt' => self::rawSalt(),
             'auth_key' => self::AUTH_KEY,
-            'public_key' => 'public-key',
+            'public_key' => self::rsaPublicKey(),
             'wrapped_private_key' => 'wrapped-private-key',
+            'sign_public_key' => self::ecPublicKey(),
+            'wrapped_sign_private_key' => 'wrapped-sign-private-key',
         ], headers: $headers);
     }
 
@@ -610,9 +647,17 @@ class WebRefreshCookieTest extends TestCase
      */
     private function mockCredentialChange(User $user): void
     {
-        $this->mock(AuthService::class, function ($mock) use ($user) {
-            $mock->shouldReceive('changeCredentials')->andReturn($user);
-            $mock->shouldReceive('resetCredentials')->andReturn($user);
+        // Changed with the contract: ending every session is now part of the credential
+        // change itself (AuthService, inside its transaction), no longer the controller's
+        // job, so the double does it too. The real cleanup is covered by AuthOtpTest.
+        $endSessions = function () use ($user) {
+            UserSeasons::where('users', $user->id)->delete();
+
+            return $user;
+        };
+        $this->mock(AuthService::class, function ($mock) use ($endSessions) {
+            $mock->shouldReceive('changeCredentials')->andReturnUsing($endSessions);
+            $mock->shouldReceive('resetCredentials')->andReturnUsing($endSessions);
         });
     }
 
@@ -623,9 +668,10 @@ class WebRefreshCookieTest extends TestCase
     {
         return [
             'old_auth_key' => self::AUTH_KEY,
-            'new_salt' => 'new-salt',
+            'new_salt' => self::rawSalt(),
             'new_auth_key' => 'new-auth-key',
             'new_wrapped_private_key' => 'new-wrapped-private-key',
+            'new_wrapped_sign_private_key' => 'new-wrapped-sign-private-key',
             'otp' => '123456',
             'uuid' => 'test-uuid',
         ];
@@ -640,10 +686,12 @@ class WebRefreshCookieTest extends TestCase
             'email' => 'web@example.com',
             'otp' => '123456',
             'uuid' => 'test-uuid',
-            'new_salt' => 'new-salt',
+            'new_salt' => self::rawSalt(),
             'new_auth_key' => 'new-auth-key',
-            'new_public_key' => 'new-public-key',
+            'new_public_key' => self::rsaPublicKey(),
             'new_wrapped_private_key' => 'new-wrapped-private-key',
+            'new_sign_public_key' => self::ecPublicKey(),
+            'new_wrapped_sign_private_key' => 'new-wrapped-sign-private-key',
         ];
     }
 

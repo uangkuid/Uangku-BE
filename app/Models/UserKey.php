@@ -12,7 +12,8 @@ class UserKey extends Model
 
     protected $fillable = [
         'public_key',
-        'private_key',
+        'sign_public_key',
+        'private_key',        'wrapped_sign_private_key',
         'users',
         'salt',
         'iterations',

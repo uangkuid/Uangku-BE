@@ -13,5 +13,6 @@ class WalletSnapshot extends BaseModel
         'wallet',
         'wallet_transaction',
         'balance',
+        'revision',
     ];
 }

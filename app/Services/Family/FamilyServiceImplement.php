@@ -5,8 +5,13 @@ namespace App\Services\Family;
 use App\Enums\RedisKey;
 use App\Enums\RoleFamily;
 use App\Exceptions\FamilyException;
+use App\Exceptions\RecipientKeyChangedException;
+use App\Exceptions\RevisionConflictException;
 use App\Http\Resources\Models\FamilyMemberResource;
+use App\Models\Family;
+use App\Models\FamilyKey;
 use App\Models\FamilyMember;
+use App\Models\UserKey;
 use App\Repositories\Family\FamilyRepository;
 use App\Repositories\FamilyKey\FamilyKeyRepository;
 use App\Repositories\FamilyMember\FamilyMemberRepository;
@@ -70,7 +75,7 @@ class FamilyServiceImplement extends Service implements FamilyService
      *
      * @throws FamilyException
      */
-    public function createFamily(string $token, string $name, string $publicKey, string $wrappedPrivateKey): array
+    public function createFamily(string $token, string $id, string $name, string $publicKey, string $wrappedPrivateKey): array
     {
         $user = JWTAuth::setToken($token)->user();
 
@@ -84,6 +89,7 @@ class FamilyServiceImplement extends Service implements FamilyService
         }
 
         $families = $this->mainRepository->create([
+            'id' => $id,
             'name' => $name,
             'created_by' => $user->id,
         ]);
@@ -104,8 +110,10 @@ class FamilyServiceImplement extends Service implements FamilyService
         return [
             'id' => $families->id,
             'name' => $name,
+            'revision' => 1,
             'role' => $familyMember->role,
             'public_key' => $familyKey->public_key,
+            'key_version' => 1,
             'wrapped_private_key' => $wrappedPrivateKey,
         ];
     }
@@ -152,7 +160,7 @@ class FamilyServiceImplement extends Service implements FamilyService
      *
      * @throws FamilyException
      */
-    public function updateFamily(string $familyId, string $name): void
+    public function updateFamily(string $familyId, string $name, int $revision): void
     {
         $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
 
@@ -160,7 +168,14 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('Family Key not found');
         }
 
-        $this->mainRepository->update($familyId, ['name' => $name]);
+        // Conditional on the old revision, so two admins renaming at once cannot both win.
+        $affected = Family::whereKey($familyId)
+            ->where('revision', $revision - 1)
+            ->update(['name' => $name, 'revision' => $revision]);
+
+        if ($affected === 0) {
+            throw new RevisionConflictException((int) Family::whereKey($familyId)->value('revision'));
+        }
     }
 
     /**
@@ -229,18 +244,24 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('You only can join one family');
         }
 
-        $familyInvitation = $this->redisRepository->getRedis(
-            key: RedisKey::FamilyInvitation->value.":{$familyId}"
-        );
+        $invitationKey = RedisKey::FamilyInvitation->value.":{$familyId}";
+        $storedInvitation = $this->redisRepository->getRedis(key: $invitationKey);
 
-        if ($familyInvitation == null) {
+        if ($storedInvitation == null) {
             throw new FamilyException('Family invitation not found');
         }
 
-        $familyInvitation = json_decode($familyInvitation, true);
+        $familyInvitation = json_decode($storedInvitation, true);
 
-        if ($familyInvitation['id'] != $invitationId) {
+        if (! is_array($familyInvitation) || ! hash_equals((string) ($familyInvitation['id'] ?? ''), $invitationId)) {
             throw new FamilyException('Family invitation not valid');
+        }
+
+        // An invitation admits one person. Claiming it is an atomic compare-and-delete of
+        // the invitation validated above: of two concurrent joins only one wins, and a
+        // newer invitation stored in the meantime is left for its own recipient.
+        if (! $this->redisRepository->claimRedis($invitationKey, $storedInvitation)) {
+            throw new FamilyException('Family invitation not found');
         }
 
         $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
@@ -280,7 +301,7 @@ class FamilyServiceImplement extends Service implements FamilyService
     /**
      * @throws FamilyException
      */
-    public function grantMemberKey(string $familyId, string $userId, string $wrappedPrivateKey, string $token): void
+    public function grantMemberKey(string $familyId, string $userId, string $wrappedPrivateKey, int $keyVersion, string $recipientPublicKey, string $token): void
     {
         $admin = JWTAuth::setToken($token)->user();
 
@@ -294,7 +315,29 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User is not a member of this family');
         }
 
-        $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
+        // The wrap was sealed for $keyVersion. The family key row stays locked while the wrap is
+        // written, so a rotation (which updates that row, then replaces every member key) runs
+        // wholly before or wholly after: a wrap for an older key can never outlive a rotation.
+        // The same goes for the recipient: the wrap was sealed to $recipientPublicKey, and the
+        // member's key row stays locked until the wrap is written. A credential reset (which
+        // replaces that row, then drops the member's wraps, in one transaction holding the same
+        // lock) therefore runs wholly before, and the stale wrap is refused, or wholly after, and
+        // drops it: a wrap for a key the member no longer holds never marks them as granted.
+        DB::transaction(function () use ($familyId, $userId, $wrappedPrivateKey, $keyVersion, $recipientPublicKey) {
+            $current = FamilyKey::where('family', $familyId)->lockForUpdate()->value('key_version');
+
+            if ($current === null) {
+                throw new FamilyException('Family Key not found');
+            }
+
+            if ((int) $current !== $keyVersion) {
+                throw new RevisionConflictException((int) $current);
+            }
+
+            $this->assertRecipientKey($userId, $recipientPublicKey);
+
+            $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
+        });
     }
 
     /**
@@ -308,16 +351,22 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User not found');
         }
 
-        $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
+        // One snapshot: a shared lock on the family key row means a rotation (which holds it
+        // exclusively) cannot commit between the two reads, so the wrap always matches the
+        // returned public key and key_version.
+        [$familyKey, $memberKey] = DB::transaction(function () use ($familyId, $user) {
+            $familyKey = FamilyKey::where('family', $familyId)->sharedLock()->first();
+
+            return [$familyKey, $familyKey ? $this->familyMemberKeyRepository->getMemberKey($familyId, $user->id) : null];
+        });
 
         if ($familyKey == null) {
             throw new FamilyException('Family Key not found');
         }
 
-        $memberKey = $this->familyMemberKeyRepository->getMemberKey($familyId, $user->id);
-
         return [
             'public_key' => $familyKey->public_key,
+            'key_version' => $familyKey->key_version,
             'wrapped_private_key' => $memberKey?->wrapped_private_key,
             'key_status' => $memberKey ? 'granted' : 'pending',
         ];
@@ -332,11 +381,21 @@ class FamilyServiceImplement extends Service implements FamilyService
      * E2EE revocation shared by every product in this space.
      *
      * Rejected as a whole if $memberKeys names someone who is not an active
-     * member.
+     * member, or leaves out an active member who holds the current key: a
+     * client bug or a stale member list must not silently lock members out.
+     * Revoke a member first to drop them. Members still pending may be
+     * included or left out.
+     *
+     * Applied in one transaction: a failure halfway never leaves the family
+     * with the new public key but missing wrapped keys.
+     *
+     * $keyVersion must be the stored key_version + 1: every wrapped key was sealed for it, and
+     * a second rotation racing this one gets a conflict instead of mixing two keypairs.
      *
      * @throws FamilyException
+     * @throws RevisionConflictException
      */
-    public function rotateKey(string $familyId, string $publicKey, array $memberKeys, string $token): void
+    public function rotateKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys, string $token): void
     {
         $admin = JWTAuth::setToken($token)->user();
 
@@ -356,17 +415,70 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
         }
 
-        $familyKey->public_key = $publicKey;
-        $familyKey->save();
+        DB::transaction(function () use ($familyKey, $familyId, $publicKey, $keyVersion, $memberKeys) {
+            // Same row lock as grantMemberKey, taken before the coverage check and held until
+            // the wraps are replaced: a grant that committed first makes its member required
+            // here, and one that comes later waits and then gets a 409.
+            FamilyKey::whereKey($familyKey->getKey())->lockForUpdate()->first();
 
-        $this->familyMemberKeyRepository->deleteAllForFamily($familyId);
-
-        foreach ($memberKeys as $memberKey) {
-            $this->familyMemberKeyRepository->upsertMemberKey(
-                $familyId,
-                $memberKey['user_id'],
-                $memberKey['wrapped_private_key']
+            $missing = array_diff(
+                $this->familyMemberKeyRepository->getKeyedActiveUserIds($familyId),
+                array_column($memberKeys, 'user_id')
             );
+
+            if ($missing !== []) {
+                throw new FamilyException('Every member holding the family key must get the rotated key');
+            }
+
+            // Every wrap must be sealed to the member's current key, checked under the same
+            // user_keys row lock a credential reset takes (see grantMemberKey): one stale wrap
+            // rejects the whole rotation, so no member is left "granted" a key they cannot open.
+            // Recipients are locked in user id order, whatever order the request lists them in:
+            // rotations of two families sharing members then never wait on each other in a cycle.
+            $byUserId = $memberKeys;
+            usort($byUserId, fn (array $a, array $b) => strcmp($a['user_id'], $b['user_id']));
+            foreach ($byUserId as $memberKey) {
+                $this->assertRecipientKey($memberKey['user_id'], $memberKey['recipient_public_key']);
+            }
+
+            $affected = FamilyKey::whereKey($familyKey->getKey())
+                ->where('key_version', $keyVersion - 1)
+                ->update(['public_key' => $publicKey, 'key_version' => $keyVersion]);
+
+            if ($affected === 0) {
+                throw new RevisionConflictException((int) FamilyKey::whereKey($familyKey->getKey())->value('key_version'));
+            }
+
+            $this->familyMemberKeyRepository->deleteAllForFamily($familyId);
+
+            foreach ($memberKeys as $memberKey) {
+                $this->familyMemberKeyRepository->upsertMemberKey(
+                    $familyId,
+                    $memberKey['user_id'],
+                    $memberKey['wrapped_private_key']
+                );
+            }
+        });
+    }
+
+    /**
+     * Lock the member's key row (until the caller's transaction ends) and check that a wrap
+     * was sealed to their current public key.
+     *
+     * @throws RecipientKeyChangedException
+     */
+    private function assertRecipientKey(string $userId, string $recipientPublicKey): void
+    {
+        // Lock order family_keys -> users -> user_keys -> family_member_keys, the order credential
+        // changes and resets use (users -> user_keys). Locking the recipient's users row first
+        // means the family_member_keys insert's foreign-key check on users can never close a
+        // wait cycle with a concurrent change or reset of that recipient.
+        DB::table('users')->where('id', $userId)->lockForUpdate()->value('id');
+
+        $memberPublicKey = UserKey::where('users', $userId)->lockForUpdate()->value('public_key');
+
+        if ($memberPublicKey === null || ! hash_equals($memberPublicKey, $recipientPublicKey)) {
+            throw new RecipientKeyChangedException($userId);
         }
     }
 
@@ -514,6 +626,7 @@ class FamilyServiceImplement extends Service implements FamilyService
         return [
             'id' => $family->id,
             'name' => $family->name,
+            'revision' => $family->revision,
             'created_by' => $family->created_by,
             'member' => $member->map(function ($member) {
                 $avatar = null;

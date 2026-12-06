@@ -5,6 +5,7 @@ namespace App\Services\Transaction;
 use App\Exceptions\EncryptionException;
 use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
+use App\Exceptions\RevisionConflictException;
 use App\Models\Transaction;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use LaravelEasyRepository\BaseService;
@@ -32,9 +33,12 @@ interface TransactionService extends BaseService
     ): Transaction;
 
     /**
-     * Update an existing transaction.
+     * Update an existing transaction. $revision must be the stored revision + 1.
      *
      * @return void
+     *
+     * @throws GeneralException
+     * @throws RevisionConflictException
      */
     public function updateTransaction(
         string $id,
@@ -43,6 +47,7 @@ interface TransactionService extends BaseService
         string $walletId,
         string $amount,
         string $snapshotId,
+        int $revision,
         ?string $description = null,
         ?string $subCategoryId = null,
     );

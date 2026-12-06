@@ -116,4 +116,23 @@ class UserServiceImplement extends Service implements UserService
             'family' => $family,
         ];
     }
+
+    /**
+     * @throws UserException
+     */
+    public function getPublicKeys(string $callerId, string $userId): array
+    {
+        $allowed = $callerId === $userId || $this->mainRepository->sharesWorkspace($callerId, $userId);
+        $userKey = $allowed ? $this->mainRepository->getUserKey($userId) : null;
+
+        if ($userKey == null) {
+            throw new UserException('User not found');
+        }
+
+        return [
+            'id' => $userId,
+            'public_key' => $userKey->public_key,
+            'sign_public_key' => $userKey->sign_public_key,
+        ];
+    }
 }

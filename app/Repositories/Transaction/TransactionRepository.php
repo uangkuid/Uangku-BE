@@ -2,6 +2,7 @@
 
 namespace App\Repositories\Transaction;
 
+use App\Exceptions\RevisionConflictException;
 use App\Models\Transaction;
 use Illuminate\Pagination\LengthAwarePaginator;
 use LaravelEasyRepository\Repository;
@@ -23,13 +24,18 @@ interface TransactionRepository extends Repository
     ): Transaction;
 
     /**
-     * Update an existing transaction.
+     * Update an existing transaction, moving it from revision - 1 to $revision in one
+     * conditional UPDATE. The note is replaced too (null clears it): an old note envelope
+     * carries the old revision and would no longer open.
+     *
+     * @throws RevisionConflictException when $revision is not stored + 1
      */
     public function updateTransaction(
         string $id,
         string $userId,
         string $categoryId,
         string $amount,
+        int $revision,
         ?string $description = null,
         ?string $subCategoryId = null
     );

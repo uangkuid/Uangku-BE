@@ -146,10 +146,16 @@ class AppServiceProvider extends ServiceProvider
      */
     private function assertMinimumPepperLength(): void
     {
-        foreach (['MAIN_SALT_KEY', 'MAIN_SYSTEM_KEY', 'MAIN_BLIND_INDEX_KEY'] as $key) {
-            $value = env($key);
+        $keys = [
+            'MAIN_SALT_KEY' => 'uangku.salt_key',
+            'MAIN_SYSTEM_KEY' => 'uangku.system_key',
+            'MAIN_BLIND_INDEX_KEY' => 'uangku.blind_index_key',
+        ];
+
+        foreach ($keys as $name => $configKey) {
+            $value = config($configKey);
             if (! empty($value) && strlen($value) < 32) {
-                throw new EncryptionException("{$key} must be at least 32 characters long.");
+                throw new EncryptionException("{$name} must be at least 32 characters long.");
             }
         }
     }

@@ -43,6 +43,7 @@ class TransactionResource extends JsonResource
                 'name' => $this->transaction_type_name,
             ],
             'amount' => $this->amount,
+            'revision' => $this->revision,
             'note' => $this->note,
             'sub_categories' => $subCategory,
             'wallet' => [

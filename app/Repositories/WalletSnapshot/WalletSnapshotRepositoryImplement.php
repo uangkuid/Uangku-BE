@@ -38,7 +38,7 @@ class WalletSnapshotRepositoryImplement extends Eloquent implements WalletSnapsh
     {
         return $this->model
             ->where('wallet', $walletId)
-            ->latest('created_at')
+            ->orderByDesc('revision')
             ->first();
     }
 
@@ -49,11 +49,13 @@ class WalletSnapshotRepositoryImplement extends Eloquent implements WalletSnapsh
         string $wallet,
         string $walletTransaction,
         string $balance,
+        int $revision,
     ): WalletSnapshot {
         return $this->model->create([
             'wallet' => $wallet,
             'wallet_transaction' => $walletTransaction,
             'balance' => $balance,
+            'revision' => $revision,
         ]);
     }
 }

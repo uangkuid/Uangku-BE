@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\BuildsFamilies;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 /**
@@ -24,6 +25,7 @@ use Tests\TestCase;
 class FamilyRejoinTest extends TestCase
 {
     use BuildsFamilies, RefreshDatabase;
+    use CryptoFixtures;
 
     protected function setUp(): void
     {
@@ -202,9 +204,10 @@ class FamilyRejoinTest extends TestCase
     private function createFamilyThroughApi(User $user): TestResponse
     {
         return $this->asUser($user)->postJson('/api/family', [
-            'name' => 'ciphertext-name',
-            'public_key' => 'public-key',
-            'wrapped_private_key' => 'wrapped-key',
+            'id' => self::clientId(),
+            'name' => self::envelope($user->id),
+            'public_key' => self::rsaPublicKey(),
+            'wrapped_private_key' => self::envelope($user->id),
         ]);
     }
 

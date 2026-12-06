@@ -44,6 +44,7 @@ class GenerateKdfVectors extends Command
             'setC_aes_gcm_fixed_iv' => $this->buildSetC(),
             'setD_rsa' => $this->buildSetD(),
             'setE_hybrid_envelope' => $this->buildSetE(),
+            'setF_envelope_v3' => $this->buildSetF(),
         ];
 
         $json = json_encode($vectors, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -216,7 +217,94 @@ class GenerateKdfVectors extends Command
             ],
             'public_key_b64' => base64_encode($publicKeyPem),
             'private_key_pem_b64' => base64_encode($privateKeyPem),
-            'note' => 'envelope.ek is intentionally omitted: the server never performs RSA-OAEP-SHA256 itself (docs/encryption.md §4 — "Klien saja"), and PHP\'s built-in openssl_public_encrypt() OAEP padding is fixed to SHA-1, not SHA-256, so a PHP-produced ek would be actively misleading rather than authoritative. To validate: RSA-OAEP-SHA256-encrypt data_key_hex with public_key_b64 using YOUR implementation, confirm RSA-OAEP-SHA256-decrypt with private_key_pem_b64 recovers the same data_key_hex, and confirm aesGcmDecrypt(ct, data_key_hex) recovers plaintext.',
+            'note' => 'Envelope v2 is no longer accepted anywhere (envelope v3, docs/encryption.md §4.3, see setF); this set stays as the AES-GCM-without-AAD and RSA keypair vector. envelope.ek is intentionally omitted: the server never performs RSA-OAEP-SHA256 itself (docs/encryption.md §4 — "Klien saja"), and a real RSA-OAEP-SHA256 ek (possible since PHP 8.5 via the digest_algo parameter of openssl_public_encrypt()) is still a deferred item (docs/encryption.md §15). To validate: RSA-OAEP-SHA256-encrypt data_key_hex with public_key_b64 using YOUR implementation, confirm RSA-OAEP-SHA256-decrypt with private_key_pem_b64 recovers the same data_key_hex, and confirm aesGcmDecrypt(ct, data_key_hex) recovers plaintext.',
+        ];
+    }
+
+    /**
+     * Envelope v3 (docs/encryption.md §4.3): the canonical context, the signed message layout,
+     * ECDSA P-256 in raw r‖s, the wrapped signing key, and one sealed envelope with tampered
+     * copies that a client must all reject. `ek` is placeholder bytes for the reason given in
+     * setE: everything else is real and checkable.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildSetF(): array
+    {
+        $wallet = '5d2c1f0e-3b4a-4f6e-8d7c-9a0b1c2d3e4f';
+        $family = '9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+        $user = '3f1e2d3c-4b5a-4697-8877-665544332211';
+        $other = '7a6b5c4d-3e2f-4109-8a7b-6c5d4e3f2a1b';
+
+        $contexts = array_map(fn (array $c) => [...$c, 'canonical' => EncryptionHelper::envelopeAad(...array_values($c))], [
+            ['table' => 'wallets', 'record_id' => $wallet, 'field' => 'name', 'scope' => $wallet, 'revision' => 1],
+            ['table' => 'transactions', 'record_id' => $other, 'field' => 'amount', 'scope' => $wallet, 'revision' => 12],
+            ['table' => 'wallet_snapshots', 'record_id' => $wallet, 'field' => 'balance', 'scope' => $wallet, 'revision' => 4294967295],
+            ['table' => 'family_member_keys', 'record_id' => $user, 'field' => 'wrapped_private_key', 'scope' => $family, 'revision' => 3],
+        ]);
+
+        $invalidContexts = [
+            ['part' => 'table', 'context' => ['table' => 'Wallets', 'record_id' => $wallet, 'field' => 'name', 'scope' => $wallet, 'revision' => 1]],
+            ['part' => 'table', 'context' => ['table' => 'wallets|x', 'record_id' => $wallet, 'field' => 'name', 'scope' => $wallet, 'revision' => 1]],
+            ['part' => 'record_id', 'context' => ['table' => 'wallets', 'record_id' => strtoupper($wallet), 'field' => 'name', 'scope' => $wallet, 'revision' => 1]],
+            ['part' => 'field', 'context' => ['table' => 'wallets', 'record_id' => $wallet, 'field' => '1name', 'scope' => $wallet, 'revision' => 1]],
+            ['part' => 'scope', 'context' => ['table' => 'wallets', 'record_id' => $wallet, 'field' => 'name', 'scope' => 'family', 'revision' => 1]],
+            ['part' => 'revision', 'context' => ['table' => 'wallets', 'record_id' => $wallet, 'field' => 'name', 'scope' => $wallet, 'revision' => 0]],
+        ];
+
+        $signing = EncryptionHelper::generateSigningKeyPair();
+        $unlockKey = random_bytes(32);
+
+        $context = $contexts[1];
+        $dataKey = random_bytes(32);
+        $ek = random_bytes(512);
+        $plaintext = '15000000';
+        $envelope = EncryptionHelper::sealEnvelope($plaintext, $dataKey, $ek, $context['canonical'], $user, $signing['private_key_der']);
+
+        $flip = static function (string $b64): string {
+            $raw = base64_decode($b64);
+            $raw[strlen($raw) - 1] = chr(ord($raw[strlen($raw) - 1]) ^ 0x01);
+
+            return base64_encode($raw);
+        };
+        $with = static fn (array $change): array => [...$envelope, ...$change];
+        $contextWith = static fn (array $change): array => [...$context, ...$change, 'canonical' => EncryptionHelper::envelopeAad(...array_values(array_diff_key([...$context, ...$change], ['canonical' => 0])))];
+
+        return [
+            'contexts' => $contexts,
+            'invalid_contexts' => $invalidContexts,
+            'signed_message' => [
+                'aad' => 'aad',
+                'kid' => 'kid',
+                'ek_hex' => '0102',
+                'ct_hex' => '',
+                'message_hex' => bin2hex(EncryptionHelper::envelopeSignedMessage('aad', 'kid', "\x01\x02", '')),
+            ],
+            'signing_key' => [
+                'sign_public_key_b64' => $signing['public_key'],
+                'private_key_pkcs8_b64' => base64_encode($signing['private_key_der']),
+                'unlock_key_hex' => bin2hex($unlockKey),
+                'wrapped_sign_private_key' => EncryptionHelper::wrapSigningKey($signing['private_key_der'], $unlockKey),
+                'info' => EncryptionHelper::INFO_SIGN_WRAP,
+            ],
+            'envelope' => [
+                'plaintext' => $plaintext,
+                'data_key_hex' => bin2hex($dataKey),
+                'signer_id' => $user,
+                'context' => $context,
+                'json' => json_encode($envelope, JSON_UNESCAPED_SLASHES),
+            ],
+            // Each must fail to open under the context given with it (signature or GCM check).
+            'tampered' => [
+                ['name' => 'rolled back to an older revision', 'json' => json_encode($envelope, JSON_UNESCAPED_SLASHES), 'context' => $contextWith(['revision' => 11])],
+                ['name' => 'moved to another record', 'json' => json_encode($envelope, JSON_UNESCAPED_SLASHES), 'context' => $contextWith(['record_id' => $user])],
+                ['name' => 'moved to another field', 'json' => json_encode($envelope, JSON_UNESCAPED_SLASHES), 'context' => $contextWith(['field' => 'note'])],
+                ['name' => 'claims another signer', 'json' => json_encode($with(['kid' => $other]), JSON_UNESCAPED_SLASHES), 'context' => $context],
+                ['name' => 'ciphertext bit flipped', 'json' => json_encode($with(['ct' => $flip($envelope['ct'])]), JSON_UNESCAPED_SLASHES), 'context' => $context],
+                ['name' => 'encrypted key bit flipped', 'json' => json_encode($with(['ek' => $flip($envelope['ek'])]), JSON_UNESCAPED_SLASHES), 'context' => $context],
+                ['name' => 'signature bit flipped', 'json' => json_encode($with(['sig' => $flip($envelope['sig'])]), JSON_UNESCAPED_SLASHES), 'context' => $context],
+            ],
+            'note' => 'Check: every contexts[].canonical equals your EnvelopeContext; every invalid_contexts[] is refused; signed_message.message_hex equals your signedMessage(); envelope.json verifies under sign_public_key_b64 for envelope.context (ECDSA P-256/SHA-256, raw r||s) and its ct opens with data_key_hex and the context as AAD; wrapped_sign_private_key opens under HKDF(unlock_key_hex, info) to private_key_pkcs8_b64; every tampered[] fails to verify under its context. ek is placeholder bytes (see setE), so do not try to RSA-decrypt it. ECDSA signatures are randomized: regenerating this file changes sig.',
         ];
     }
 }
