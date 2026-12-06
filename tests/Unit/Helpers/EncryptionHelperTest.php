@@ -210,4 +210,74 @@ class EncryptionHelperTest extends TestCase
         $this->expectException(EncryptionException::class);
         EncryptionHelper::blindIndex('someone@example.com');
     }
+
+    public function test_rsa_oaep_wrap_uses_sha256_not_sha1(): void
+    {
+        [$privateKey, $publicPem] = $this->newKeyPair();
+        $dataKey = random_bytes(32);
+        $ek = EncryptionHelper::rsaOaepWrap($dataKey, $publicPem);
+
+        // ek is one RSA block: 2048-bit key -> 256 bytes
+        $this->assertSame(256, strlen($ek));
+        $this->assertTrue(openssl_private_decrypt($ek, $opened, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'));
+        $this->assertSame($dataKey, $opened);
+        // The default (SHA-1) OAEP digest used by PHP must NOT be able to open it.
+        $this->assertFalse(@openssl_private_decrypt($ek, $unused, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha1'));
+    }
+
+    public function test_rsa_oaep_wrap_is_non_deterministic(): void
+    {
+        [, $publicPem] = $this->newKeyPair();
+        $dataKey = random_bytes(32);
+
+        $this->assertNotSame(EncryptionHelper::rsaOaepWrap($dataKey, $publicPem), EncryptionHelper::rsaOaepWrap($dataKey, $publicPem));
+    }
+
+    public function test_rsa_oaep_wrap_wrong_private_key_cannot_open(): void
+    {
+        [, $publicPem] = $this->newKeyPair();
+        [$otherPrivateKey] = $this->newKeyPair();
+        $ek = EncryptionHelper::rsaOaepWrap(random_bytes(32), $publicPem);
+
+        $this->assertFalse(@openssl_private_decrypt($ek, $unused, $otherPrivateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'));
+    }
+
+    public function test_rsa_oaep_wrap_rejects_invalid_public_key(): void
+    {
+        $this->expectException(EncryptionException::class);
+        EncryptionHelper::rsaOaepWrap(random_bytes(32), 'not a pem');
+    }
+
+    /** A v3 envelope with a real ek opens the way a client opens it: unwrap, then GCM with the AAD. */
+    public function test_seal_envelope_with_a_real_wrap_round_trips(): void
+    {
+        [$privateKey, $publicPem] = $this->newKeyPair();
+        $signing = EncryptionHelper::generateSigningKeyPair();
+        $id = '11111111-1111-4111-8111-111111111111';
+        $aad = EncryptionHelper::envelopeAad('wallets', $id, 'name', $id, 1);
+
+        foreach (['0', '150000', "Administrator's Cash", 'Dompet 💰 Utama', str_repeat('x', 2000)] as $plaintext) {
+            $dataKey = random_bytes(32);
+            $envelope = EncryptionHelper::sealEnvelope(
+                $plaintext, $dataKey, EncryptionHelper::rsaOaepWrap($dataKey, $publicPem), $aad, $id, $signing['private_key_der']
+            );
+
+            $this->assertTrue(openssl_private_decrypt(
+                base64_decode($envelope['ek'], true), $opened, $privateKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256'
+            ));
+            $this->assertSame($plaintext, EncryptionHelper::aesGcmDecrypt($envelope['ct'], $opened, $aad));
+        }
+    }
+
+    /**
+     * Small (2048-bit) keys keep the suite fast; the OAEP logic is key-size independent.
+     *
+     * @return array{0: \OpenSSLAsymmetricKey, 1: string} private key, public key PEM
+     */
+    private function newKeyPair(): array
+    {
+        $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+
+        return [$key, openssl_pkey_get_details($key)['key']];
+    }
 }

@@ -282,9 +282,32 @@ class EncryptionHelper
     }
 
     /**
-     * Seals an envelope v3 around an already-wrapped data key. PHP cannot produce RSA-OAEP-SHA256
-     * (openssl's OAEP is fixed to SHA-1), so $ekRaw comes from the caller: the seeder and tests
-     * pass placeholder bytes, which keeps every part except `ek` real and verifiable.
+     * Wraps a data key for an envelope's `ek` exactly as clients do: RSA-OAEP with SHA-256 and
+     * MGF1-SHA-256. PHP's default OAEP digest is SHA-1, so the digest is passed explicitly
+     * (PHP >= 8.5, see composer.json). Returns the raw ciphertext (one RSA block).
+     *
+     * @param  string  $publicKeyPem  SPKI public key in PEM form (decode `user_keys.public_key` from base64 first).
+     *
+     * @throws EncryptionException
+     */
+    public static function rsaOaepWrap(string $dataKey, string $publicKeyPem): string
+    {
+        $publicKey = openssl_pkey_get_public($publicKeyPem);
+        if ($publicKey === false) {
+            throw new EncryptionException('Invalid RSA public key.');
+        }
+
+        if (! openssl_public_encrypt($dataKey, $encryptedKey, $publicKey, OPENSSL_PKCS1_OAEP_PADDING, 'sha256')) {
+            throw new EncryptionException('RSA-OAEP encryption of the data key failed.');
+        }
+
+        return $encryptedKey;
+    }
+
+    /**
+     * Seals an envelope v3 around an already-wrapped data key. $ekRaw is rsaOaepWrap($dataKey, ...)
+     * for an envelope a client must open (the seeder); tests may pass placeholder bytes, which
+     * keeps every other part real and verifiable.
      *
      * @return array{v: int, kid: string, ek: string, ct: string, sig: string}
      */

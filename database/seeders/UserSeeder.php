@@ -6,9 +6,11 @@ use App\Helpers\EncryptionHelper;
 use App\Services\Auth\AuthService;
 use App\Services\UserConfig\UserConfigService;
 use App\Services\UserSession\UserSessionService;
+use App\Services\Wallet\WalletService;
 use Exception;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class UserSeeder extends Seeder
 {
@@ -28,8 +30,9 @@ class UserSeeder extends Seeder
         $authService = app(AuthService::class);
         $userSessionService = app(UserSessionService::class);
         $userConfigService = app(UserConfigService::class);
+        $walletService = app(WalletService::class);
 
-        DB::transaction(function () use ($userConfigService, $authService, $userSessionService) {
+        DB::transaction(function () use ($userConfigService, $authService, $userSessionService, $walletService) {
             $password = 'Password123';
             $secretKey = env('ADMIN_SECRET_KEY', 'UANGKU-SEEDED-ADMIN0-00000-00000-00000');
             $salt = random_bytes(16);
@@ -81,10 +84,30 @@ class UserSeeder extends Seeder
                 'start_date_month' => null,
             ]);
 
-            // No seeded wallet: its name/amount must be envelopes v3 (RSA-OAEP-SHA256
-            // key wrap + signature), and a plaintext one would only fail to open on
-            // every client. The admin's client creates the first wallet after login,
-            // like any newly registered account (POST /wallet).
+            // The default wallet, sealed exactly as a real client would (docs/encryption.md
+            // §4.3): envelope v3 under the admin's public key, context bound to this wallet
+            // and revision 1, signed with the admin's signing key.
+            $walletId = Str::uuid()->toString();
+            $seal = static function (string $field, string $plaintext) use ($walletId, $publicKeyPem, $user, $signingKey): string {
+                $dataKey = random_bytes(32);
+
+                return json_encode(EncryptionHelper::sealEnvelope(
+                    plaintext: $plaintext,
+                    dataKey: $dataKey,
+                    ekRaw: EncryptionHelper::rsaOaepWrap($dataKey, $publicKeyPem),
+                    aad: EncryptionHelper::envelopeAad('wallets', $walletId, $field, $walletId, 1),
+                    kid: $user->id,
+                    signPrivateKeyDer: $signingKey['private_key_der'],
+                ), JSON_THROW_ON_ERROR);
+            };
+
+            // Personal wallet with admin access for the creator.
+            $walletService->createWallet(
+                id: $walletId,
+                name: $seal('name', "Administrator's Cash"),
+                amount: $seal('amount', '0'),
+                userId: $user->id,
+            );
 
             $userSessionService->create([
                 'refresh_token' => $registerResult['refresh_token'],
