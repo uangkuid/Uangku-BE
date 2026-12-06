@@ -63,10 +63,31 @@ class FamilyMemberKeyRepositoryImplement extends Eloquent implements FamilyMembe
             ->map(function (FamilyMember $member) {
                 $userKey = UserKey::where('users', $member->user)->first();
 
+                // The admin's client checks both keys against its pinned fingerprint
+                // for this user before wrapping the family key to public_key.
                 return [
                     'user_id' => $member->user,
                     'public_key' => $userKey?->public_key,
+                    'sign_public_key' => $userKey?->sign_public_key,
                 ];
             });
+    }
+
+    public function getKeyedActiveUserIds(string $familyId): array
+    {
+        $activeUserIds = FamilyMember::where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active)
+            ->pluck('user');
+
+        return $this->model
+            ->where('family', $familyId)
+            ->whereIn('users', $activeUserIds)
+            ->pluck('users')
+            ->all();
+    }
+
+    public function deleteAllForUser(string $userId): void
+    {
+        $this->model->where('users', $userId)->delete();
     }
 }

@@ -22,4 +22,14 @@ interface FamilyMemberKeyRepository extends Repository
      * Each item: {user_id, public_key}.
      */
     public function getPendingMembers(string $familyId): Collection;
+
+    /**
+     * Ids of active members who currently hold a wrapped family key.
+     *
+     * @return list<string>
+     */
+    public function getKeyedActiveUserIds(string $familyId): array;
+
+    /** Drop every family key wrapped for this user, in all families. */
+    public function deleteAllForUser(string $userId): void;
 }

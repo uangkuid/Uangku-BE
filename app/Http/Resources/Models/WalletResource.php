@@ -18,6 +18,7 @@ class WalletResource extends JsonResource
             'id' => $this->wallets,
             'name' => $this->wallet->name,
             'amount' => $this->wallet->amount,
+            'revision' => $this->wallet->revision,
             'type' => $this->wallet->type,
             'status' => $this->wallet->status,
             'created_at' => optional($this->wallet->created_at)->timezone('Asia/Jakarta')->toIso8601String(),

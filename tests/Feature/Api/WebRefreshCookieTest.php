@@ -20,10 +20,12 @@ use Illuminate\Testing\TestResponse;
 use Mockery;
 use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
 use Symfony\Component\HttpFoundation\Cookie;
+use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
 
 class WebRefreshCookieTest extends TestCase
 {
+    use CryptoFixtures;
     use RefreshDatabase;
 
     private const COOKIE = '__Host-uangku_rt';
@@ -618,6 +620,11 @@ class WebRefreshCookieTest extends TestCase
                 ->with(OtpType::Register->value.':new@example.com')
                 ->andReturn(json_encode(['otp' => '123456', 'uuid' => 'test-uuid']));
             $mock->shouldReceive('deleteRedis')->with(Mockery::any())->andReturn(true);
+            // Register takes guess slot 1 (OtpAttempts::reserve), then claims the OTP session
+            // atomically before writing (OtpAttempts::consume). Both answer 1.
+            $mock->shouldReceive('evalRedis')
+                ->with(Mockery::any(), Mockery::on(fn (array $keys) => $keys[0] === OtpType::Register->value.':new@example.com'), Mockery::any())
+                ->andReturn(1);
         });
 
         return $this->send('POST', '/api/auth/register', [
@@ -625,10 +632,12 @@ class WebRefreshCookieTest extends TestCase
             'email' => 'new@example.com',
             'otp' => '123456',
             'uuid' => 'test-uuid',
-            'salt' => 'client-salt',
+            'salt' => self::rawSalt(),
             'auth_key' => self::AUTH_KEY,
-            'public_key' => 'public-key',
+            'public_key' => self::rsaPublicKey(),
             'wrapped_private_key' => 'wrapped-private-key',
+            'sign_public_key' => self::ecPublicKey(),
+            'wrapped_sign_private_key' => 'wrapped-sign-private-key',
         ], headers: $headers);
     }
 
@@ -651,9 +660,10 @@ class WebRefreshCookieTest extends TestCase
     {
         return [
             'old_auth_key' => self::AUTH_KEY,
-            'new_salt' => 'new-salt',
+            'new_salt' => self::rawSalt(),
             'new_auth_key' => 'new-auth-key',
             'new_wrapped_private_key' => 'new-wrapped-private-key',
+            'new_wrapped_sign_private_key' => 'new-wrapped-sign-private-key',
             'otp' => '123456',
             'uuid' => 'test-uuid',
         ];
@@ -668,10 +678,12 @@ class WebRefreshCookieTest extends TestCase
             'email' => 'web@example.com',
             'otp' => '123456',
             'uuid' => 'test-uuid',
-            'new_salt' => 'new-salt',
+            'new_salt' => self::rawSalt(),
             'new_auth_key' => 'new-auth-key',
-            'new_public_key' => 'new-public-key',
+            'new_public_key' => self::rsaPublicKey(),
             'new_wrapped_private_key' => 'new-wrapped-private-key',
+            'new_sign_public_key' => self::ecPublicKey(),
+            'new_wrapped_sign_private_key' => 'new-wrapped-sign-private-key',
         ];
     }
 

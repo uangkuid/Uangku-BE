@@ -28,7 +28,7 @@ class FamilyRepositoryImplement extends Eloquent implements FamilyRepository
     public function getFamilyDetail(string $familyId): ?Family
     {
         return $this->model
-            ->select('id', 'name', 'avatar', 'created_by')
+            ->select('id', 'name', 'avatar', 'revision', 'created_by')
             ->where('id', $familyId)->first();
     }
 }

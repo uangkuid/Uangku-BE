@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Enums\RoleWallet;
 use App\Exceptions\AuthException;
 use App\Exceptions\OtpNotIssuedException;
 use App\Exceptions\SecurityException;
@@ -12,10 +11,12 @@ use App\Helpers\EncryptionHelper;
 use App\Helpers\WebAuthCookie;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
+use App\Rules\EcPublicKey;
+use App\Rules\RawSalt;
+use App\Rules\RsaPublicKey;
 use App\Services\Auth\AuthService;
 use App\Services\UserConfig\UserConfigService;
 use App\Services\UserSession\UserSessionService;
-use App\Services\Wallet\WalletService;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,23 +30,30 @@ use SensitiveParameter;
 
 class AuthController extends Controller
 {
+    /**
+     * Only the current default is accepted. /auth/salt answers an unknown email
+     * with the default, so any other per-user value would tell real accounts
+     * apart from decoys. Raise PBKDF2_ITERATIONS (and this rule with it) to
+     * strengthen new accounts.
+     */
+    private const ITERATIONS_RULE = 'nullable|integer|in:'.EncryptionHelper::PBKDF2_ITERATIONS;
+
+    /** A wrapped RSA-4096 PKCS#8 key is ~4.5 KB of base64; anything far larger is not one. */
+    private const WRAPPED_KEY_RULE = 'required|string|max:16384';
+
     private AuthService $authService;
 
     private UserSessionService $userSessionService;
-
-    private WalletService $walletService;
 
     private UserConfigService $userConfigService;
 
     public function __construct(
         AuthService $authService,
         UserSessionService $userSessionService,
-        WalletService $walletService,
         UserConfigService $userConfigService
     ) {
         $this->authService = $authService;
         $this->userSessionService = $userSessionService;
-        $this->walletService = $walletService;
         $this->userConfigService = $userConfigService;
     }
 
@@ -70,7 +78,7 @@ class AuthController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['name', 'email', 'otp', 'uuid', 'salt', 'auth_key', 'public_key', 'wrapped_private_key'],
+                required: ['name', 'email', 'otp', 'uuid', 'salt', 'auth_key', 'public_key', 'wrapped_private_key', 'sign_public_key', 'wrapped_sign_private_key'],
                 properties: [
                     new OA\Property(property: 'name', type: 'string'),
                     new OA\Property(property: 'email', type: 'string', format: 'email'),
@@ -81,8 +89,8 @@ class AuthController extends Controller
                     new OA\Property(property: 'auth_key', type: 'string', description: 'Client-derived authentication key (never the raw password)'),
                     new OA\Property(property: 'public_key', type: 'string', description: 'Client-generated RSA public key'),
                     new OA\Property(property: 'wrapped_private_key', type: 'string', description: 'RSA private key wrapped under the unlockKey'),
-                    new OA\Property(property: 'wallet_name', type: 'string', nullable: true),
-                    new OA\Property(property: 'wallet_amount', type: 'string', nullable: true),
+                    new OA\Property(property: 'sign_public_key', type: 'string', description: 'Client-generated ECDSA P-256 public key, base64 SPKI DER (envelope v3 signatures)'),
+                    new OA\Property(property: 'wrapped_sign_private_key', type: 'string', description: 'Signing private key wrapped under HKDF(unlockKey, "uangku-sign-wrap-v1")'),
                     new OA\Property(property: 'start_date_month', type: 'string', nullable: true),
                 ]
             )
@@ -106,13 +114,13 @@ class AuthController extends Controller
             'email' => 'required|email',
             'otp' => 'required|numeric|digits:6',
             'uuid' => 'required|string',
-            'salt' => 'required|string',
-            'iterations' => 'nullable|integer|min:100000',
+            'salt' => ['required', 'string', new RawSalt],
+            'iterations' => self::ITERATIONS_RULE,
             'auth_key' => 'required|string',
-            'public_key' => 'required|string',
-            'wrapped_private_key' => 'required|string',
-            'wallet_name' => 'nullable|string',
-            'wallet_amount' => 'nullable|string',
+            'public_key' => ['required', 'string', new RsaPublicKey],
+            'wrapped_private_key' => self::WRAPPED_KEY_RULE,
+            'sign_public_key' => ['required', 'string', new EcPublicKey],
+            'wrapped_sign_private_key' => self::WRAPPED_KEY_RULE,
             'start_date_month' => 'nullable|string',
         ]);
 
@@ -130,6 +138,8 @@ class AuthController extends Controller
                 salt: $request->salt,
                 publicKey: $request->public_key,
                 wrappedPrivateKey: $request->wrapped_private_key,
+                signPublicKey: $request->sign_public_key,
+                wrappedSignPrivateKey: $request->wrapped_sign_private_key,
                 otp: $request->otp,
                 uuid: $request->uuid,
                 iterations: $request->integer('iterations') ?: EncryptionHelper::PBKDF2_ITERATIONS,
@@ -143,19 +153,9 @@ class AuthController extends Controller
                 'start_date_month' => $request->start_date_month,
             ]);
 
-            if ($request->filled('wallet_name') && $request->filled('wallet_amount')) {
-                $wallet = $this->walletService->create([
-                    'name' => $request->wallet_name,
-                    'amount' => $request->wallet_amount,
-                    'created_by' => $user->id,
-                ]);
-
-                $this->walletService->grantAccess(
-                    userId: $user->id,
-                    walletId: $wallet->id,
-                    accessType: RoleWallet::Admin
-                );
-            }
+            // No first wallet here any more: its envelope must be signed by the user
+            // (kid = user id), which the client only learns from this response. It
+            // creates the wallet with POST /wallet right after.
 
             $this->userSessionService->create([
                 'refresh_token' => $registerResult['refresh_token'],
@@ -253,6 +253,8 @@ class AuthController extends Controller
                 'refresh_token' => $loginResult['refresh_token'],
                 'public_key' => $userKey->public_key,
                 'wrapped_private_key' => $userKey->private_key,
+                'sign_public_key' => $userKey->sign_public_key,
+                'wrapped_sign_private_key' => $userKey->wrapped_sign_private_key,
             ]);
         } catch (AuthException $e) {
             Log::error('Failed to login '.$e->getMessage());
@@ -593,13 +595,14 @@ class AuthController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['old_auth_key', 'new_salt', 'new_auth_key', 'new_wrapped_private_key', 'otp', 'uuid'],
+                required: ['old_auth_key', 'new_salt', 'new_auth_key', 'new_wrapped_private_key', 'new_wrapped_sign_private_key', 'otp', 'uuid'],
                 properties: [
                     new OA\Property(property: 'old_auth_key', type: 'string'),
                     new OA\Property(property: 'new_salt', type: 'string'),
                     new OA\Property(property: 'new_iterations', type: 'integer', nullable: true, description: 'PBKDF2 iterations used with new_salt (defaults to the server minimum if omitted)'),
                     new OA\Property(property: 'new_auth_key', type: 'string'),
                     new OA\Property(property: 'new_wrapped_private_key', type: 'string'),
+                    new OA\Property(property: 'new_wrapped_sign_private_key', type: 'string', description: 'The unchanged signing key, re-wrapped under the new unlockKey'),
                     new OA\Property(property: 'otp', type: 'string', example: '123456'),
                     new OA\Property(property: 'uuid', type: 'string'),
                 ]
@@ -616,10 +619,11 @@ class AuthController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'old_auth_key' => 'required|string',
-            'new_salt' => 'required|string',
-            'new_iterations' => 'nullable|integer|min:100000',
+            'new_salt' => ['required', 'string', new RawSalt],
+            'new_iterations' => self::ITERATIONS_RULE,
             'new_auth_key' => 'required|string',
-            'new_wrapped_private_key' => 'required|string',
+            'new_wrapped_private_key' => self::WRAPPED_KEY_RULE,
+            'new_wrapped_sign_private_key' => self::WRAPPED_KEY_RULE,
             'otp' => 'required|numeric|digits:6',
             'uuid' => 'required|string',
         ]);
@@ -635,6 +639,7 @@ class AuthController extends Controller
                 newSalt: $request->new_salt,
                 newAuthKey: $request->new_auth_key,
                 newWrappedPrivateKey: $request->new_wrapped_private_key,
+                newWrappedSignPrivateKey: $request->new_wrapped_sign_private_key,
                 otp: $request->otp,
                 uuid: $request->uuid,
                 newIterations: $request->integer('new_iterations') ?: EncryptionHelper::PBKDF2_ITERATIONS,
@@ -729,7 +734,7 @@ class AuthController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['email', 'otp', 'uuid', 'new_salt', 'new_auth_key', 'new_public_key', 'new_wrapped_private_key'],
+                required: ['email', 'otp', 'uuid', 'new_salt', 'new_auth_key', 'new_public_key', 'new_wrapped_private_key', 'new_sign_public_key', 'new_wrapped_sign_private_key'],
                 properties: [
                     new OA\Property(property: 'email', type: 'string', format: 'email'),
                     new OA\Property(property: 'otp', type: 'string', example: '123456'),
@@ -739,6 +744,8 @@ class AuthController extends Controller
                     new OA\Property(property: 'new_auth_key', type: 'string'),
                     new OA\Property(property: 'new_public_key', type: 'string'),
                     new OA\Property(property: 'new_wrapped_private_key', type: 'string'),
+                    new OA\Property(property: 'new_sign_public_key', type: 'string', description: 'Fresh ECDSA P-256 public key, base64 SPKI DER'),
+                    new OA\Property(property: 'new_wrapped_sign_private_key', type: 'string'),
                 ]
             )
         ),
@@ -755,11 +762,13 @@ class AuthController extends Controller
             'email' => 'required|email',
             'otp' => 'required|numeric|digits:6',
             'uuid' => 'required|string',
-            'new_salt' => 'required|string',
-            'new_iterations' => 'nullable|integer|min:100000',
+            'new_salt' => ['required', 'string', new RawSalt],
+            'new_iterations' => self::ITERATIONS_RULE,
             'new_auth_key' => 'required|string',
-            'new_public_key' => 'required|string',
-            'new_wrapped_private_key' => 'required|string',
+            'new_public_key' => ['required', 'string', new RsaPublicKey],
+            'new_wrapped_private_key' => self::WRAPPED_KEY_RULE,
+            'new_sign_public_key' => ['required', 'string', new EcPublicKey],
+            'new_wrapped_sign_private_key' => self::WRAPPED_KEY_RULE,
         ]);
 
         if ($validator->fails()) {
@@ -773,6 +782,8 @@ class AuthController extends Controller
                 newAuthKey: $request->new_auth_key,
                 newPublicKey: $request->new_public_key,
                 newWrappedPrivateKey: $request->new_wrapped_private_key,
+                newSignPublicKey: $request->new_sign_public_key,
+                newWrappedSignPrivateKey: $request->new_wrapped_sign_private_key,
                 otp: $request->otp,
                 uuid: $request->uuid,
                 newIterations: $request->integer('new_iterations') ?: EncryptionHelper::PBKDF2_ITERATIONS,

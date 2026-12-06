@@ -21,4 +21,32 @@ class RedisRepositoryImplement extends Eloquent implements RedisRepository
     {
         Redis::del($key);
     }
+
+    public function incrementRedis(string $key, int $expire): int
+    {
+        $value = (int) Redis::incr($key);
+
+        if ($value === 1) {
+            Redis::expire($key, $expire);
+        }
+
+        return $value;
+    }
+
+    public function claimRedis(string $key, string $expected): bool
+    {
+        $script = <<<'LUA'
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+                return redis.call('DEL', KEYS[1])
+            end
+            return 0
+            LUA;
+
+        return (int) $this->evalRedis($script, [$key], [$expected]) === 1;
+    }
+
+    public function evalRedis(string $script, array $keys, array $args = []): mixed
+    {
+        return Redis::eval($script, count($keys), ...$keys, ...$args);
+    }
 }

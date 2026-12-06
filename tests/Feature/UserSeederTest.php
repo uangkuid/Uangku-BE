@@ -11,9 +11,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * The seeded admin simulates a real client, so its default wallet must be a
- * hybrid envelope the client can open with the unwrapped private key
- * (docs/encryption.md §4.1) — not plaintext.
+ * The seeded admin simulates a real client, so its default wallet must be an
+ * envelope v3 the client can open with the unwrapped private key and verify
+ * with the admin's signing key (docs/encryption.md §4.3) — not plaintext.
  */
 class UserSeederTest extends TestCase
 {
@@ -37,24 +37,34 @@ class UserSeederTest extends TestCase
         $privateKeyPem = EncryptionHelper::aesGcmDecrypt($userKey->private_key, $unlockKey);
         $this->assertStringStartsWith('-----BEGIN PRIVATE KEY-----', $privateKeyPem, 'clients expect PKCS#8');
 
-        $this->assertSame("Administrator's Cash", $this->openEnvelope($wallet->name, $privateKeyPem));
-        $this->assertSame('0', $this->openEnvelope($wallet->amount, $privateKeyPem));
+        $this->assertSame("Administrator's Cash", $this->openEnvelope($wallet, 'name', $privateKeyPem, $userKey));
+        $this->assertSame('0', $this->openEnvelope($wallet, 'amount', $privateKeyPem, $userKey));
     }
 
-    private function openEnvelope(string $json, string $privateKeyPem): string
+    /** The client's open: verify the signature over the context first, then unwrap and decrypt. */
+    private function openEnvelope(Wallet $wallet, string $field, string $privateKeyPem, UserKey $userKey): string
     {
-        $envelope = json_decode($json, true);
+        $envelope = json_decode($wallet->{$field}, true);
         $this->assertIsArray($envelope, 'wallet field must be envelope JSON, got plaintext');
-        $this->assertSame(2, $envelope['v']);
+        $this->assertSame(3, $envelope['v']);
+        $this->assertSame($wallet->created_by, $envelope['kid']);
+
+        $aad = EncryptionHelper::envelopeAad('wallets', $wallet->id, $field, $wallet->id, (int) $wallet->revision);
+        $ek = base64_decode($envelope['ek'], true);
+        $this->assertTrue(EncryptionHelper::ecdsaVerify(
+            EncryptionHelper::envelopeSignedMessage($aad, $envelope['kid'], $ek, base64_decode($envelope['ct'], true)),
+            base64_decode($envelope['sig'], true),
+            $userKey->sign_public_key,
+        ));
 
         $this->assertTrue(openssl_private_decrypt(
-            base64_decode($envelope['ek'], true),
+            $ek,
             $dataKey,
             openssl_pkey_get_private($privateKeyPem),
             OPENSSL_PKCS1_OAEP_PADDING,
             'sha256',
         ));
 
-        return EncryptionHelper::aesGcmDecrypt($envelope['ct'], $dataKey);
+        return EncryptionHelper::aesGcmDecrypt($envelope['ct'], $dataKey, $aad);
     }
 }

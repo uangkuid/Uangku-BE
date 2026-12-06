@@ -40,4 +40,16 @@ interface UserService extends BaseService
         string $token,
         UploadedFile $avatar
     ): string;
+
+    /**
+     * Another user's public keys, for verifying envelopes they signed (kid) and wrapping
+     * family keys to them. Only for the caller itself or someone sharing a family or a
+     * wallet with the caller; anyone else gets the same answer as an unknown id. These
+     * keys are only as trustworthy as the fingerprint the client pins for them.
+     *
+     * @return array{id: string, public_key: string, sign_public_key: ?string}
+     *
+     * @throws UserException
+     */
+    public function getPublicKeys(string $callerId, string $userId): array;
 }

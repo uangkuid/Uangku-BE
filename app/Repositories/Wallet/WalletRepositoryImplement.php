@@ -4,6 +4,7 @@ namespace App\Repositories\Wallet;
 
 use App\Enums\WalletType;
 use App\Exceptions\GeneralException;
+use App\Exceptions\RevisionConflictException;
 use App\Models\Wallet;
 use LaravelEasyRepository\Implementations\Eloquent;
 
@@ -42,6 +43,7 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
                     'id' => $wallet->id,
                     'name' => $wallet->name,
                     'amount' => $wallet->amount,
+                    'revision' => $wallet->revision,
                     'role' => $access->role,
                     'is_active' => $access->is_active,
                 ];
@@ -76,10 +78,11 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
     /**
      * Create a new wallet.
      */
-    public function createWallet(string $name, string $amount, string $userId, ?string $familyId = null): Wallet
+    public function createWallet(string $id, string $name, string $amount, string $userId, ?string $familyId = null): Wallet
     {
         if ($familyId != null) {
             return $this->model->create([
+                'id' => $id,
                 'name' => $name,
                 'amount' => $amount,
                 'created_by' => $userId,
@@ -88,6 +91,7 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
             ]);
         } else {
             return $this->model->create([
+                'id' => $id,
                 'name' => $name,
                 'amount' => $amount,
                 'created_by' => $userId,
@@ -99,7 +103,7 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
     /**
      * @throws GeneralException
      */
-    public function updateWallet(string $name, string $walletId, ?string $familyId = null): void
+    public function updateWallet(string $name, string $amount, string $walletId, int $revision, ?string $familyId = null): void
     {
         // Bangun query dasar
         $query = $this->model->where('id', $walletId);
@@ -112,17 +116,19 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
             $query->where('type', WalletType::Personal);
         }
 
-        // Array perubahan
-        $changes = ['name' => $name];
-        if ($familyId !== null) {
-            $changes['families'] = $familyId;
+        $wallet = (clone $query)->select('id', 'revision')->first();
+
+        if ($wallet === null) {
+            throw new GeneralException('Failed to update wallet or wallet not found.');
         }
 
-        // Hanya 1 query UPDATE; cek baris terpengaruh
-        $affected = $query->update($changes);
+        // Hanya 1 query UPDATE, bersyarat pada revisi lama: penulis kedua kalah.
+        // name dan amount sama-sama terikat ke wallets.revision, jadi keduanya ditulis ulang.
+        $affected = $query->where('revision', $revision - 1)
+            ->update(['name' => $name, 'amount' => $amount, 'revision' => $revision]);
 
         if ($affected === 0) {
-            throw new GeneralException('Failed to update wallet or wallet not found.');
+            throw new RevisionConflictException((int) $this->model->whereKey($walletId)->value('revision'));
         }
     }
 

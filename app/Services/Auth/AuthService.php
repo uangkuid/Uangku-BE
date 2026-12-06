@@ -30,6 +30,8 @@ interface AuthService extends BaseService
      *                           so raising the global default later doesn't lock out old accounts.
      * @param  string  $publicKey  Base64 public key (plaintext by definition).
      * @param  string  $wrappedPrivateKey  Client ciphertext (AES-256-GCM under unlockKey).
+     * @param  string  $signPublicKey  base64(SPKI DER) ECDSA P-256 public key (envelope v3 signatures).
+     * @param  string  $wrappedSignPrivateKey  The signing private key, wrapped client-side.
      *
      * @throws AuthException
      */
@@ -40,6 +42,8 @@ interface AuthService extends BaseService
         string $salt,
         string $publicKey,
         string $wrappedPrivateKey,
+        string $signPublicKey,
+        string $wrappedSignPrivateKey,
         string $otp,
         string $uuid,
         bool $isSeeder = false,
@@ -94,6 +98,7 @@ interface AuthService extends BaseService
         string $newSalt,
         string $newAuthKey,
         string $newWrappedPrivateKey,
+        string $newWrappedSignPrivateKey,
         string $otp,
         string $uuid,
         int $newIterations = EncryptionHelper::PBKDF2_ITERATIONS
@@ -121,6 +126,8 @@ interface AuthService extends BaseService
         string $newAuthKey,
         string $newPublicKey,
         string $newWrappedPrivateKey,
+        string $newSignPublicKey,
+        string $newWrappedSignPrivateKey,
         string $otp,
         string $uuid,
         int $newIterations = EncryptionHelper::PBKDF2_ITERATIONS

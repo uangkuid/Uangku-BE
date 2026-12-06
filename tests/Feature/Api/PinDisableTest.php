@@ -3,6 +3,7 @@
 namespace Tests\Feature\Api;
 
 use App\Helpers\EncryptionHelper;
+use App\Helpers\OtpAttempts;
 use App\Models\User;
 use App\Models\UserConfig;
 use App\Models\UserKey;
@@ -198,6 +199,50 @@ class PinDisableTest extends TestCase
         $this->disablePin()->assertStatus(200);
 
         $this->assertPinDisabled();
+    }
+
+    /**
+     * A correct OTP does not use up the OTP guess budget when the PIN is mistyped: the user who
+     * got the OTP right on the last guess can still correct the PIN with the same OTP.
+     */
+    public function test_a_mistyped_pin_after_the_last_otp_guess_can_still_be_corrected(): void
+    {
+        $this->seedPinOtpSession();
+
+        for ($attempt = 1; $attempt < OtpAttempts::MAX_FAILURES; $attempt++) {
+            $this->disablePin(['otp' => '222222'])
+                ->assertStatus(400)
+                ->assertJsonPath('message', 'Invalid OTP');
+        }
+        $this->disablePin(['pin' => '000000'])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Invalid PIN');
+
+        $this->travel(61)->seconds();
+        $this->disablePin()->assertStatus(200);
+
+        $this->assertPinDisabled();
+    }
+
+    /** PIN guesses are bounded per OTP session too: the fifth wrong PIN burns it. */
+    public function test_the_fifth_wrong_pin_burns_the_otp_session(): void
+    {
+        $this->seedPinOtpSession();
+
+        for ($attempt = 1; $attempt < OtpAttempts::MAX_FAILURES; $attempt++) {
+            $this->disablePin(['pin' => '000000'])
+                ->assertStatus(400)
+                ->assertJsonPath('message', 'Invalid PIN');
+        }
+        $this->disablePin(['pin' => '000000'])
+            ->assertStatus(400)
+            ->assertJsonPath('message', OtpAttempts::PIN_BURNED_MESSAGE);
+        $this->assertNull(app(RedisRepository::class)->getRedis("pin:{$this->email}"));
+
+        $this->travel(61)->seconds();
+        $this->disablePin()->assertStatus(400);
+
+        $this->assertPinStillEnabled();
     }
 
     public function test_otp_session_is_consumed_on_success(): void

@@ -9,13 +9,16 @@ use App\Exceptions\EncryptionException;
 use App\Exceptions\OtpNotIssuedException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
+use App\Helpers\OtpAttempts;
 use App\Helpers\TokenHelper;
 use App\Models\User;
 use App\Models\UserKey;
+use App\Repositories\FamilyMemberKey\FamilyMemberKeyRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\S3\S3Repository;
 use App\Repositories\User\UserRepository;
 use Exception;
+use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
 use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
 use Random\RandomException;
@@ -32,14 +35,18 @@ class AuthServiceImplement extends Service implements AuthService
 
     protected S3Repository $s3Repository;
 
+    protected FamilyMemberKeyRepository $familyMemberKeyRepository;
+
     public function __construct(
         UserRepository $mainRepository,
         RedisRepository $redisRepository,
-        S3Repository $s3Repository
+        S3Repository $s3Repository,
+        FamilyMemberKeyRepository $familyMemberKeyRepository
     ) {
         $this->mainRepository = $mainRepository;
         $this->redisRepository = $redisRepository;
         $this->s3Repository = $s3Repository;
+        $this->familyMemberKeyRepository = $familyMemberKeyRepository;
     }
 
     /**
@@ -53,6 +60,8 @@ class AuthServiceImplement extends Service implements AuthService
         string $salt,
         string $publicKey,
         string $wrappedPrivateKey,
+        string $signPublicKey,
+        string $wrappedSignPrivateKey,
         string $otp,
         string $uuid,
         bool $isSeeder = false,
@@ -69,9 +78,11 @@ class AuthServiceImplement extends Service implements AuthService
                 throw new AuthException('Pre-register expired please try again!');
             }
 
-            $this->assertValidOtp($otpData, $otp, $uuid);
+            $this->assertValidOtp("{$otpKey->value}:{$email}", $otpData, $otp, $uuid);
 
-            $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
+            if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}", $otpData)) {
+                throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+            }
         }
 
         if ($this->mainRepository->isBlindIndexExist($blindIndex)) {
@@ -90,6 +101,8 @@ class AuthServiceImplement extends Service implements AuthService
             userId: $user->id,
             publicKey: $publicKey,
             privateKey: $wrappedPrivateKey,
+            signPublicKey: $signPublicKey,
+            wrappedSignPrivateKey: $wrappedSignPrivateKey,
             salt: $salt,
             iterations: $iterations,
         );
@@ -169,7 +182,7 @@ class AuthServiceImplement extends Service implements AuthService
             // hex ASCII text, so a decoy always base64-decodes to bytes in
             // [0-9a-f] while a real salt (random_bytes) almost never does —
             // a near-perfect enumeration oracle. See faq-backend.md Finding A.
-            $salt = base64_encode(substr(hash_hmac('sha256', "decoy-salt:{$blindIndex}", env('MAIN_BLIND_INDEX_KEY'), true), 0, 16));
+            $salt = base64_encode(substr(hash_hmac('sha256', "decoy-salt:{$blindIndex}", (string) config('uangku.blind_index_key'), true), 0, 16));
             // Decoy always reports the global default — a per-email decoy
             // iteration count would itself become a second enumeration oracle.
             $iterations = EncryptionHelper::PBKDF2_ITERATIONS;
@@ -190,7 +203,11 @@ class AuthServiceImplement extends Service implements AuthService
         $blindIndex = EncryptionHelper::blindIndex($email);
         $user = $this->mainRepository->getUserByBlindIndex($blindIndex);
 
-        if ($user == null || ! EncryptionHelper::validateSecret($authKey, $user->password)) {
+        // Run bcrypt for unknown emails too, so response time does not reveal
+        // whether the account exists.
+        $isValid = EncryptionHelper::validateSecret($authKey, $user?->password ?? self::dummyHash());
+
+        if ($user == null || ! $isValid) {
             throw new AuthException('Wrong email or credentials!');
         }
 
@@ -260,6 +277,7 @@ class AuthServiceImplement extends Service implements AuthService
         string $newSalt,
         string $newAuthKey,
         string $newWrappedPrivateKey,
+        string $newWrappedSignPrivateKey,
         string $otp,
         string $uuid,
         int $newIterations = EncryptionHelper::PBKDF2_ITERATIONS
@@ -278,9 +296,11 @@ class AuthServiceImplement extends Service implements AuthService
             throw new AuthException('Wrong current password or secret key!');
         }
 
-        $this->assertValidOtp($isExist, $otp, $uuid);
+        $this->assertValidOtp("{$otpKey->value}:{$email}", $isExist, $otp, $uuid);
 
-        $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}", $isExist)) {
+            throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+        }
 
         $userKey = $this->mainRepository->getUserKey($user->id);
 
@@ -294,6 +314,7 @@ class AuthServiceImplement extends Service implements AuthService
         $userKey->salt = $newSalt;
         $userKey->iterations = $newIterations;
         $userKey->private_key = $newWrappedPrivateKey;
+        $userKey->wrapped_sign_private_key = $newWrappedSignPrivateKey;
         $userKey->save();
 
         JWTAuth::setToken($token)->invalidate();
@@ -308,16 +329,15 @@ class AuthServiceImplement extends Service implements AuthService
     public function forgotPassword(string $email): void
     {
         $blindIndex = EncryptionHelper::blindIndex($email);
-
-        if (! $this->mainRepository->isBlindIndexExist($blindIndex)) {
-            throw new AuthException('Email not found!');
-        }
-
         $otpKey = OtpType::ForgotPassword;
 
+        // Unknown emails get the same session and the same answer, flagged so
+        // /otp/send/forgot-password goes through the motions without mailing.
+        // Saying "Email not found!" here would undo the /auth/salt decoy.
         $this->redisRepository->storeRedis("{$otpKey->value}:{$email}", json_encode([
             'email' => $email,
             'created_at' => now(),
+            'ghost' => ! $this->mainRepository->isBlindIndexExist($blindIndex),
         ]), (5 * 60));
     }
 
@@ -330,6 +350,8 @@ class AuthServiceImplement extends Service implements AuthService
         string $newAuthKey,
         string $newPublicKey,
         string $newWrappedPrivateKey,
+        string $newSignPublicKey,
+        string $newWrappedSignPrivateKey,
         string $otp,
         string $uuid,
         int $newIterations = EncryptionHelper::PBKDF2_ITERATIONS
@@ -341,9 +363,11 @@ class AuthServiceImplement extends Service implements AuthService
             throw new AuthException('Reset password session expired please try again!');
         }
 
-        $this->assertValidOtp($isExist, $otp, $uuid);
+        $this->assertValidOtp("{$otpKey->value}:{$email}", $isExist, $otp, $uuid);
 
-        $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
+        if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:{$email}", $isExist)) {
+            throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
+        }
 
         $blindIndex = EncryptionHelper::blindIndex($email);
         $user = $this->mainRepository->getUserByBlindIndex($blindIndex);
@@ -356,37 +380,86 @@ class AuthServiceImplement extends Service implements AuthService
         // password, so recovery necessarily replaces the key material with a
         // brand new keypair. Data encrypted under the old key is unreadable
         // afterwards — this is the same limitation every E2EE product has.
-        $user->password = EncryptionHelper::hashSecret($newAuthKey);
-        $user->save();
+        //
+        // One transaction, holding the user's key row: grantMemberKey() locks the same row
+        // while it checks the recipient key, so a family key wrapped to the old public key
+        // can never be stored after the wraps below are dropped.
+        DB::transaction(function () use (
+            $user, $newAuthKey, $newPublicKey, $newWrappedPrivateKey, $newSignPublicKey,
+            $newWrappedSignPrivateKey, $newSalt, $newIterations,
+        ) {
+            $user->password = EncryptionHelper::hashSecret($newAuthKey);
+            $user->save();
 
-        $userKey = $this->mainRepository->getUserKey($user->id);
+            $userKey = UserKey::where('users', $user->id)->lockForUpdate()->first();
 
+            $this->replaceUserKey(
+                $user, $userKey, $newPublicKey, $newWrappedPrivateKey, $newSignPublicKey,
+                $newWrappedSignPrivateKey, $newSalt, $newIterations,
+            );
+
+            // Family keys wrapped to the old public key can no longer be opened.
+            // Dropping them puts the user back on the family's pending list, so an
+            // admin has to wrap the family key again for the NEW public key, and
+            // the admin's client sees the key change (fingerprint) before it does.
+            $this->familyMemberKeyRepository->deleteAllForUser($user->id);
+        });
+
+        return $user;
+    }
+
+    private function replaceUserKey(
+        User $user,
+        ?UserKey $userKey,
+        string $newPublicKey,
+        string $newWrappedPrivateKey,
+        string $newSignPublicKey,
+        string $newWrappedSignPrivateKey,
+        string $newSalt,
+        int $newIterations,
+    ): void {
         if ($userKey == null) {
             $this->mainRepository->saveUserKey(
                 userId: $user->id,
                 publicKey: $newPublicKey,
                 privateKey: $newWrappedPrivateKey,
+                signPublicKey: $newSignPublicKey,
+                wrappedSignPrivateKey: $newWrappedSignPrivateKey,
                 salt: $newSalt,
                 iterations: $newIterations,
             );
         } else {
             $userKey->public_key = $newPublicKey;
             $userKey->private_key = $newWrappedPrivateKey;
+            $userKey->sign_public_key = $newSignPublicKey;
+            $userKey->wrapped_sign_private_key = $newWrappedSignPrivateKey;
             $userKey->salt = $newSalt;
             $userKey->iterations = $newIterations;
             $userKey->save();
         }
+    }
 
-        return $user;
+    private static ?string $dummyHash = null;
+
+    /**
+     * A verifier no auth key matches, made with the configured bcrypt cost so
+     * checking against it takes as long as checking a real account. Cached per
+     * worker (Octane keeps it across requests).
+     *
+     * @throws EncryptionException
+     */
+    private static function dummyHash(): string
+    {
+        return self::$dummyHash ??= EncryptionHelper::hashSecret(random_bytes(32));
     }
 
     /**
-     * Check a submitted OTP against its Redis session. A wrong guess leaves the
-     * session in place; the routes are rate limited.
+     * Check a submitted OTP against its Redis session. Wrong guesses are counted
+     * against that session and burn it at OtpAttempts::MAX_FAILURES (see OtpAttempts).
      *
      * @throws AuthException
      */
-    private function assertValidOtp(string $session, string $otp, string $uuid): void
+    private function assertValidOtp(string $sessionKey, string $session, string $otp, string $uuid): void
     {
         $otpData = json_decode($session, true);
 
@@ -396,12 +469,30 @@ class AuthServiceImplement extends Service implements AuthService
             throw new OtpNotIssuedException('Invalid OTP!');
         }
 
-        if (! hash_equals((string) $otpData['otp'], $otp)) {
-            throw new AuthException('Invalid OTP!');
+        // Every guess takes a slot of this exact session before it is compared, so concurrent
+        // requests can never get more than OtpAttempts::MAX_FAILURES guesses evaluated.
+        $slot = OtpAttempts::reserve($this->redisRepository, $sessionKey, $session);
+
+        if ($slot === OtpAttempts::STALE) {
+            throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 
-        if (! hash_equals((string) $otpData['uuid'], $uuid)) {
-            throw new AuthException('Illegal OTP access!');
+        if ($slot === OtpAttempts::BURNED) {
+            throw new AuthException(OtpAttempts::BURNED_MESSAGE);
         }
+
+        $otpMatches = hash_equals((string) $otpData['otp'], $otp);
+        $uuidMatches = hash_equals((string) $otpData['uuid'], $uuid);
+
+        if ($otpMatches && $uuidMatches) {
+            // The counter is cleared only by OtpAttempts::consume(), atomically with the claim.
+            return;
+        }
+
+        if (OtpAttempts::recordFailure($this->redisRepository, $sessionKey, $session, $slot)) {
+            throw new AuthException(OtpAttempts::BURNED_MESSAGE);
+        }
+
+        throw new AuthException($otpMatches ? 'Illegal OTP access!' : 'Invalid OTP!');
     }
 }
