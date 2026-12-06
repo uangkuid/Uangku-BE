@@ -433,7 +433,11 @@ class FamilyServiceImplement extends Service implements FamilyService
             // Every wrap must be sealed to the member's current key, checked under the same
             // user_keys row lock a credential reset takes (see grantMemberKey): one stale wrap
             // rejects the whole rotation, so no member is left "granted" a key they cannot open.
-            foreach ($memberKeys as $memberKey) {
+            // Recipients are locked in user id order, whatever order the request lists them in:
+            // rotations of two families sharing members then never wait on each other in a cycle.
+            $byUserId = $memberKeys;
+            usort($byUserId, fn (array $a, array $b) => strcmp($a['user_id'], $b['user_id']));
+            foreach ($byUserId as $memberKey) {
                 $this->assertRecipientKey($memberKey['user_id'], $memberKey['recipient_public_key']);
             }
 

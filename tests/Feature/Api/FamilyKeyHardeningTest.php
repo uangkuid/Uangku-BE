@@ -11,7 +11,9 @@ use App\Repositories\FamilyMemberKey\FamilyMemberKeyRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\Redis\RedisRepositoryImplement;
 use App\Services\Auth\AuthService;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Mockery;
 use RuntimeException;
@@ -143,6 +145,34 @@ class FamilyKeyHardeningTest extends TestCase
 
         $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'public_key' => 'family-public-key', 'key_version' => 1]);
         $this->assertDatabaseHas('family_member_keys', ['users' => $this->member->id, 'wrapped_private_key' => 'old-member-key']);
+    }
+
+    /**
+     * Two rotations of different families sharing members must not lock those members in
+     * opposite orders (a deadlock), so the recipients are locked in user id order whatever
+     * order the request lists them in.
+     */
+    public function test_rotation_locks_recipients_in_user_id_order(): void
+    {
+        $this->grantKey($this->owner, 'old-owner-key');
+        $this->grantKey($this->member, 'old-member-key');
+        $ids = [$this->owner->id, $this->member->id];
+        rsort($ids);
+
+        $locked = [];
+        DB::listen(function (QueryExecuted $query) use (&$locked) {
+            if (preg_match('/^select .* from [`"]users[`"] .*for update/i', $query->sql)) {
+                $locked[] = $query->bindings[0];
+            }
+        });
+
+        $this->rotate(array_map(fn (string $id) => [
+            'user_id' => $id,
+            'wrapped_private_key' => $this->wrapped("new-key-{$id}"),
+        ], $ids))->assertOk();
+
+        sort($ids);
+        $this->assertSame($ids, $locked);
     }
 
     public function test_rotation_may_leave_out_a_member_still_pending(): void
