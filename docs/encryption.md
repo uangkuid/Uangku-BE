@@ -450,6 +450,9 @@ Setelah berhasil, **semua sesi user dicabut** (`UserSessionService::revokeAllSes
 yang sudah terbit ikut mati saat itu juga**, bukan saat kedaluwarsa: setiap token membawa `token_version` user (claim
 `tv`), penggantian kredensial menaikkannya, dan `token.access` menolak `tv` yang tidak sama (`401`). Setiap perangkat,
 termasuk yang dipakai untuk mengganti, wajib login ulang dengan kredensial baru. Refresh token lama membalas `401`.
+Refresh token juga membawa `tv`: `refresh-token` menolak (`401`) refresh token yang `tv`-nya lebih lama walaupun baris
+sesinya masih ada, dan sesi baru hanya disimpan selama `tv` token sama dengan `users.token_version` (dicek di bawah
+lock baris user). Login yang berbarengan dengan penggantian kredensial tidak bisa meninggalkan sesi yang masih hidup.
 
 ### 7.2 Lupa password (`forgot-password` / `reset-password`)
 

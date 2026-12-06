@@ -3,11 +3,13 @@
 namespace Tests\Feature\Api;
 
 use App\Enums\UserStatus;
+use App\Exceptions\AuthException;
 use App\Helpers\TokenHelper;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Models\UserSeasons;
 use App\Services\UserSession\UserSessionService;
+use App\Services\UserSession\UserSessionServiceImplement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
@@ -192,6 +194,38 @@ class JwtHardeningTest extends TestCase
         $this->assertSame(1, UserSeasons::where('users', $bystander->id)->count());
         $this->refresh($rotated)->assertStatus(401);
         $this->refresh($otherDevice)->assertStatus(401);
+    }
+
+    public function test_refresh_token_issued_before_a_credential_change_is_rejected(): void
+    {
+        $user = User::factory()->create();
+        $stale = $this->issueSession($user);
+        // What a credential change or reset does to the version (its session cleanup aside):
+        // a session that slipped in around the cleanup must still be useless.
+        $user->revokeAccessTokens();
+        $current = $this->issueSession($user);
+
+        $this->refresh($stale)->assertStatus(401);
+
+        // Only the stale session is dropped; the session issued after the change still works.
+        $this->assertSame(1, UserSeasons::where('users', $user->id)->count());
+        $this->refresh($current)->assertStatus(200);
+    }
+
+    public function test_a_session_is_not_stored_for_a_token_issued_before_a_credential_change(): void
+    {
+        $user = User::factory()->create();
+        $stale = TokenHelper::generateRefreshToken($user);
+        $user->revokeAccessTokens();
+
+        try {
+            app(UserSessionService::class)->create(['users' => $user->id, 'refresh_token' => $stale]);
+            $this->fail('A session was stored for a refresh token older than the credentials');
+        } catch (AuthException $e) {
+            $this->assertSame(UserSessionServiceImplement::CREDENTIALS_CHANGED_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
     }
 
     public function test_expired_refresh_token_is_rejected(): void

@@ -28,7 +28,9 @@ interface UserSessionService extends BaseService
      *
      * The old session is removed and the old refresh token blacklisted. A
      * correctly signed refresh token that has no session left is treated as
-     * stolen: every session of that user is revoked.
+     * stolen: every session of that user is revoked. A token issued before the
+     * last credential change or reset (`tv` older than users.token_version) is
+     * rejected and its session dropped.
      *
      * @param  string|null  $accessToken  optional Bearer token, blacklisted too when it is a valid access token of the same user
      * @return array{token: string, refresh_token: string}
