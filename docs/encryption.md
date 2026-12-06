@@ -538,6 +538,10 @@ Aturan klien:
    berlaku walaupun ada snapshot lama yang terverifikasi: snapshot terbaru bisa mencatat perubahan yang tidak terlihat
    oleh perangkat ini, seperti transaksi yang dihapus, dan saldo dari snapshot lama akan menghapus perubahan itu. Record
    tetap "menunggu verifikasi ulang" sampai perangkat yang bisa memverifikasi snapshot terbaru melakukan re-seal.
+   Untuk `PUT /wallet/{id}`, `amount` **tidak** diambil dari snapshot. Isinya adalah envelope `wallets.amount` yang
+   tersimpan pada revisi saat ini, disegel ulang **tanpa diubah** seperti `name`. Server tidak mewajibkan nilainya sama
+   dengan saldo snapshot dan tidak memeriksanya, jadi re-seal tidak boleh menyamakannya. Kedua envelope wajib lolos
+   langkah 2. Kalau salah satunya gagal diverifikasi, wallet itu tidak disegel ulang.
    Jangan pernah menandatangani nilai yang hanya diambil dari server.
 5. Sebaiknya otomatis di latar belakang: penulis setelah login ulang, anggota lain saat membuka family.
 
@@ -815,8 +819,13 @@ reset PIN oleh user.
   kuota terpisah per route.
 - `email` pada `/otp/send/register` dan `/otp/send/forgot-password` wajib string.
 
-Semua field kripto dikirim sebagai string base64 (kecuali `wrapped_private_key`/ciphertext data finansial yang formatnya
-bebas ditentukan klien, lihat §4.1).
+Semua field kripto dikirim sebagai string base64, dengan dua pengecualian:
+
+- **Wrap private key akun sendiri** dalam format bebas buatan klien (§4.1), berupa string maksimal 16384 karakter. Ini
+  hanya berlaku untuk `wrapped_private_key` dan `wrapped_sign_private_key` di `/auth/register`, serta
+  `new_wrapped_private_key` dan `new_wrapped_sign_private_key` di `/auth/change-password` dan `/auth/reset-password`.
+- **Data finansial dan wrap family key** (`family_member_keys.wrapped_private_key`) **wajib** berupa envelope v3 JSON
+  (§4.3), bukan format bebas.
 
 ---
 
