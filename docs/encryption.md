@@ -821,11 +821,13 @@ reset PIN oleh user.
 
 Semua field kripto dikirim sebagai string base64, dengan dua pengecualian:
 
-- **Wrap private key akun sendiri** dalam format bebas buatan klien (§4.1), berupa string maksimal 16384 karakter. Ini
-  hanya berlaku untuk `wrapped_private_key` dan `wrapped_sign_private_key` di `/auth/register`, serta
+- **Wrap private key akun sendiri.** Server menerima string apa saja sampai 16384 karakter dan tidak memeriksa isinya.
+  Ini hanya berlaku untuk `wrapped_private_key` dan `wrapped_sign_private_key` di `/auth/register`, serta
   `new_wrapped_private_key` dan `new_wrapped_sign_private_key` di `/auth/change-password` dan `/auth/reset-password`.
-- **Data finansial dan wrap family key** (`family_member_keys.wrapped_private_key`) **wajib** berupa envelope v3 JSON
-  (§4.3), bukan format bebas.
+  Server memang tidak memvalidasi formatnya, tapi klien **wajib** memakai container yang ditetapkan §4.1. Kalau tidak,
+  klien lain (mis. web vs mobile) yang menerima wrap itu saat login tidak bisa membukanya.
+- **Data finansial, `families.name`, dan wrap family key** (`family_member_keys.wrapped_private_key`) **wajib** berupa
+  envelope v3 JSON (§4.3), bukan base64 dan bukan format bebas. Server menolak bentuk lain.
 
 ---
 
