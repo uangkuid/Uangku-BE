@@ -271,7 +271,8 @@ lp(x)   = uint32_be(len(x)) ‖ x
 
 1. JSON valid, `v == 3`, kelima field ada; selain itu tolak (`UnsupportedVersion` / `InvalidCiphertextFormat`).
 2. Ambil `sign_public_key` milik `kid` dari **pin lokal yang sudah diverifikasi** (fingerprint §9), bukan
-   dari respons server yang sama. Kalau pembaca mengharapkan penulis tertentu (mis. data pribadi = dirinya
+   dari respons server yang sama. Signing key lama `kid` yang masih disimpan perangkat dari sebelum ia reset
+   password juga boleh dipakai (§7.3). Kalau pembaca mengharapkan penulis tertentu (mis. data pribadi = dirinya
    sendiri), `kid` wajib sama.
 3. Verifikasi `sig` atas `msg` yang dibangun ulang dari konteks **yang dihitung pembaca sendiri** (bukan
    konteks dari server). Gagal → `SignatureInvalid`, **berhenti sebelum dekripsi apa pun**.
@@ -481,7 +482,56 @@ Akibat lain dari reset:
   `/otp/send/forgot-password` menjalankan alur yang sama tanpa mengirim email. Email OTP dikirim **setelah** respons
   (`defer`), jadi waktu respons juga tidak membedakan email terdaftar dari yang tidak.
 
+- **Data family yang ditandatangani signing key lama** tetap bisa dibaca anggota lain, tapi hanya bisa diverifikasi
+  dengan key lama itu. Perlakuannya diatur di §7.3.
+
 **Implementasi:** `AuthServiceImplement::changeCredentials()` / `resetCredentials()`.
+
+### 7.3 Data family yang ditandatangani sebelum reset (re-seal)
+
+Reset (§7.2) mengganti `user_keys.sign_public_key`, dan server **tidak menyimpan** key yang lama. Envelope family yang
+ditulis user itu sebelum reset (`kid` = dia) ditandatangani key lama. Isinya masih bisa dibuka anggota lain karena
+family key tidak berubah, tapi tanda tangannya hanya bisa diverifikasi dengan key lama. Yang terkena: `transactions` dan
+`wallets` milik wallet family, `families.name`, dan wrap `family_member_keys` yang ia berikan sebagai admin.
+
+Aturan klien:
+
+- **Simpan signing key yang pernah dipercaya.** Setiap `sign_public_key` yang cocok dengan pin seseorang (`Unverified`
+  atau `Verified`) disimpan per user: `KeyPinStore.retainSignKey()` saat memeriksa key orang lain, dan
+  `KeyPinStore.pinOwnKeys()` untuk key sendiri setelah login. `completeLogin` sudah membuktikan key itu milik password
+  yang diketik, jadi key sendiri yang berbeda dari pin adalah key lama sendiri, bukan tukaran server. Key yang
+  `Changed` **tidak pernah** disimpan.
+- **Membuka** memakai key saat ini plus key yang disimpan (`openWithAnyKey`). Perangkat yang menyimpan key lama penulis
+  tetap bisa memverifikasi data lamanya.
+- **Perangkat tanpa key lama** (mis. HP baru) tidak bisa memverifikasi. Perangkat itu **tidak boleh** mendekripsi atau
+  menampilkan isinya sebagai data sah, dan menampilkannya sebagai "menunggu verifikasi ulang" sampai record itu
+  disegel ulang. Key lama **tidak** diminta dari server, karena key dari server tidak bisa dibuktikan asli. Itu juga
+  alasan riwayat signing key di server tidak dipakai.
+
+**Re-seal** (`HybridEnvelopeCryptor.reseal`; web `resealEnvelope`):
+
+1. Dilakukan perangkat yang **menyimpan key lama penulis** dan **berhak mengupdate** record itu. Utamanya penulis
+   sendiri, di perangkat tempat ia pernah login sebelum reset (`pinOwnKeys` menyimpan key lamanya). Boleh juga anggota
+   lain yang berhak: anggota wallet untuk transaksi, admin wallet untuk `wallets`, admin family untuk `families.name`.
+2. Verifikasi envelope lama dengan key yang disimpan. Kalau gagal, **berhenti** dan jangan tanda tangani apa pun:
+   menyegel ulang isi yang tidak terverifikasi sama dengan mengesahkan data buatan server.
+3. Segel isi yang sama untuk **revisi berikutnya** dari record, field, dan scope yang sama. Pindah record/field/scope
+   ditolak (`InvalidEnvelopeContext("reseal")`), revisi mundur juga ditolak (`"revision"`). Envelope barunya ditandatangani
+   penyegel ulang (`kid` = penyegel ulang).
+4. Kirim lewat endpoint update yang sudah ada, dengan `revision` = tersimpan + 1: `PUT /transaction/{id}`,
+   `PUT /wallet/{id}`, `PUT /family/{id}`. **Tidak ada endpoint baru.** Server tetap hanya memeriksa bentuk envelope dan
+   `kid` = pemanggil.
+5. Sebaiknya otomatis di latar belakang: penulis setelah login ulang, anggota lain saat membuka family.
+
+Pengecualian:
+
+- **`wallet_snapshots`** tidak pernah diupdate. Snapshot dari transaksi berikutnya menggantikannya. Snapshot lama yang
+  tidak terverifikasi diabaikan, dan saldo dihitung dari transaksi yang terverifikasi.
+- **Wrap `family_member_keys` dari admin yang reset:** admin lain menjalankan `rotate-key`, sehingga semua wrap baru
+  ditandatangani pelaku rotasi. Kalau satu-satunya admin yang reset, wrap miliknya sudah dihapus (§7.2) dan ia tidak bisa
+  merotasi. Anggota yang masih menyimpan key lama admin tetap bisa membuka wrap mereka, tapi admin itu baru bisa
+  mendapat family key lagi dari admin lain. Family tanpa admin lain tidak bisa dipulihkan, sama seperti batasan E2EE di
+  §7.2.
 
 ---
 
@@ -615,7 +665,9 @@ menyelipkan public key milik penyerang supaya admin me-wrap `famPriv` untuknya. 
 - **Wajib `Verified` sebelum me-wrap family key** untuk seseorang (`requireVerified`). `Changed` memblokir sampai
   dibandingkan ulang — bisa karena user itu reset password (§7.2), bisa karena server menukar kuncinya.
 - Membuka envelope family (dan data family yang ditulis member lain) dengan `sign_public_key` penulis dari pin
-  lokal, bukan dari respons yang membawa envelope itu.
+  lokal, bukan dari respons yang membawa envelope itu. Data yang penulisnya sudah reset password mengikuti §7.3:
+  diverifikasi dengan signing key lama yang masih disimpan perangkat, lalu disegel ulang. Perangkat tanpa key lama
+  menampilkannya sebagai "menunggu verifikasi ulang".
 
 `GET /user/{id}/keys` → `{ id, public_key, sign_public_key }` hanya untuk diri sendiri atau user yang berbagi family
 atau wallet dengan pemanggil; selain itu `404` (sama seperti user yang tidak ada, supaya tidak bisa dienumerasi).
@@ -916,3 +968,10 @@ Greenfield → migrasi diedit langsung (tanpa dual-read/backward-compat shim).
   di dalam core lib.
 - [ ] End-to-end setelah aplikasi terintegrasi: grant family key dengan fingerprint ter-scan berhasil; server yang
   menukar `public_key` member berujung `Changed` dan grant diblokir.
+- [x] Re-seal di core lib (§7.3): `HybridEnvelopeTest` (verifikasi dengan key yang disimpan, menolak isi yang tidak
+  terverifikasi, tetap di record/field/scope yang sama, revisi tidak mundur), `KeyIdentityTest` (key disimpan hanya
+  bila cocok dengan pin, key tukaran tidak pernah disimpan, key lama sendiri tetap ada setelah login ulang), dan
+  `resealEnvelope` di `UangkuCryptoTest` (JS).
+- [ ] End-to-end re-seal setelah aplikasi terintegrasi: anggota reset password, perangkat baru anggota lain menampilkan
+  "menunggu verifikasi ulang", lalu penulis (atau anggota yang menyimpan key lamanya) menyegel ulang dan perangkat baru
+  itu bisa memverifikasi.
