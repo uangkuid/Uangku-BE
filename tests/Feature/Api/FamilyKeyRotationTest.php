@@ -368,10 +368,11 @@ class FamilyKeyRotationTest extends TestCase
         $expiresAt = FamilyKeyRotation::where('family', $this->family->id)->value('expires_at');
 
         // Stand-in for a second connection holding the row (a staging batch) until past the deadline:
-        // the clock moves on the moment the renewal's lock is granted.
+        // the clock moves on the moment the renewal's locked read of the deadline returns. Matched on
+        // that read rather than on `for update`, which SQLite (CI) leaves out of the SQL.
         $waited = false;
         DB::listen(function (QueryExecuted $query) use (&$waited) {
-            if (! $waited && str_contains($query->sql, 'family_key_rotations') && str_contains($query->sql, 'for update')) {
+            if (! $waited && preg_match('/^select [`"]?expires_at[`"]? from [`"]?family_key_rotations[`"]?/i', $query->sql) === 1) {
                 $waited = true;
                 $this->travel(16)->minutes();
             }
