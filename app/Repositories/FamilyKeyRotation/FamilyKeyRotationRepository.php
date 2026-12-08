@@ -26,8 +26,11 @@ interface FamilyKeyRotationRepository extends Repository
 
     public function start(string $familyId, string $userId, int $keyVersion, CarbonInterface $expiresAt): FamilyKeyRotation;
 
-    /** Move the deadline of a rotation that has not expired yet; false if it already has (or is gone). */
-    public function extend(FamilyKeyRotation $rotation, CarbonInterface $expiresAt): bool;
+    /**
+     * Move the deadline of a rotation that has not expired yet to $ttlMinutes from now; false if it
+     * already has (or is gone). Expiry is judged after the row is locked, never from an earlier clock.
+     */
+    public function extend(FamilyKeyRotation $rotation, int $ttlMinutes): bool;
 
     /** Drop the rotation and everything staged for it; false if it was already gone. */
     public function deleteRotation(FamilyKeyRotation $rotation): bool;

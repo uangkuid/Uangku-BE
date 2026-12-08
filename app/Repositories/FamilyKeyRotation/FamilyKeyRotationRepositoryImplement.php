@@ -50,21 +50,26 @@ class FamilyKeyRotationRepositoryImplement extends Eloquent implements FamilyKey
         ]);
     }
 
-    public function extend(FamilyKeyRotation $rotation, CarbonInterface $expiresAt): bool
+    public function extend(FamilyKeyRotation $rotation, int $ttlMinutes): bool
     {
-        // Conditional in the same statement: a request that read the rotation just before its
-        // deadline must not revive it once it has expired.
-        $updated = $this->model
-            ->whereKey($rotation->id)
-            ->where('expires_at', '>', now())
-            ->update(['expires_at' => $expiresAt]) === 1;
+        // The clock is read only once the row is locked: a request that waited for the lock (e.g.
+        // behind a staging batch) past the deadline must not revive the rotation it read before.
+        return DB::transaction(function () use ($rotation, $ttlMinutes) {
+            $expiresAt = $this->model
+                ->whereKey($rotation->id)
+                ->lockForUpdate()
+                ->value('expires_at');
 
-        // MariaDB counts changed rows only: moving the deadline to the value it already holds (two
-        // requests in the same second) updates nothing, yet the rotation is still active.
-        return $updated || $this->model
-            ->whereKey($rotation->id)
-            ->where('expires_at', '>=', $expiresAt)
-            ->exists();
+            $now = now();
+
+            if ($expiresAt === null || $now->greaterThanOrEqualTo($expiresAt)) {
+                return false;
+            }
+
+            $this->model->whereKey($rotation->id)->update(['expires_at' => $now->copy()->addMinutes($ttlMinutes)]);
+
+            return true;
+        });
     }
 
     public function deleteRotation(FamilyKeyRotation $rotation): bool

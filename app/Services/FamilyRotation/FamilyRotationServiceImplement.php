@@ -364,7 +364,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
      */
     private function extend(FamilyKeyRotation $rotation): void
     {
-        if (! $this->mainRepository->extend($rotation, $this->expiry())) {
+        if (! $this->mainRepository->extend($rotation, self::TTL_MINUTES)) {
             throw new FamilyRotationException('No family key rotation in progress', 404);
         }
     }

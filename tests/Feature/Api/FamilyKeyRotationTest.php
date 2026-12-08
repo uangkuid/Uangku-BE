@@ -5,6 +5,7 @@ namespace Tests\Feature\Api;
 use App\Enums\RoleFamily;
 use App\Models\Category;
 use App\Models\FamilyKey;
+use App\Models\FamilyKeyRotation;
 use App\Models\FamilyMember;
 use App\Models\FamilyMemberKey;
 use App\Models\Transaction;
@@ -13,7 +14,9 @@ use App\Models\Wallet;
 use App\Models\WalletAccess;
 use App\Models\WalletSnapshot;
 use App\Models\WalletTransaction;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\Concerns\BuildsFamilies;
 use Tests\Concerns\CryptoFixtures;
@@ -356,6 +359,28 @@ class FamilyKeyRotationTest extends TestCase
         $this->stageOne($item['table'], $item['record_id'], $item['field'], $item['revision'] + 1)->assertStatus(404);
         $this->assertDatabaseCount('family_key_rotation_records', 0);
 
+        $this->asUser($this->owner)->postJson("/api/wallet/{$this->wallet->id}/status", ['status' => 'inactive'])->assertOk();
+    }
+
+    public function test_a_renewal_that_gets_the_lock_after_the_deadline_does_not_revive_the_rotation(): void
+    {
+        $this->start()->assertOk();
+        $expiresAt = FamilyKeyRotation::where('family', $this->family->id)->value('expires_at');
+
+        // Stand-in for a second connection holding the row (a staging batch) until past the deadline:
+        // the clock moves on the moment the renewal's lock is granted.
+        $waited = false;
+        DB::listen(function (QueryExecuted $query) use (&$waited) {
+            if (! $waited && str_contains($query->sql, 'family_key_rotations') && str_contains($query->sql, 'for update')) {
+                $waited = true;
+                $this->travel(16)->minutes();
+            }
+        });
+
+        $this->asUser($this->owner)->getJson("/api/family/{$this->family->id}/rotation/records")->assertStatus(404);
+
+        $this->assertTrue($waited);
+        $this->assertTrue($expiresAt->equalTo(FamilyKeyRotation::where('family', $this->family->id)->value('expires_at')));
         $this->asUser($this->owner)->postJson("/api/wallet/{$this->wallet->id}/status", ['status' => 'inactive'])->assertOk();
     }
 
