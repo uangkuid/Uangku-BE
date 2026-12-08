@@ -796,10 +796,15 @@ commit. Penulisan data personal tidak terpengaruh.
 
 - Admin yang merotasi menandatangani ulang semua data family. Setelah rotasi, `kid` setiap record adalah admin itu,
   bukan penulis aslinya. Siapa penulis aslinya tidak bisa lagi dibuktikan secara kriptografis.
-- Selama satu rotasi, klien memakai satu key kandidat untuk semua percobaan commit dan tidak membuatnya ulang. Kalau
-  sebuah kandidat sudah terkirim di commit lalu rotasinya di-abort, server yang dibobol tetap bisa menyajikan kandidat
-  itu kepada sebagian anggota. Dampaknya terbatas pada ketersediaan data (kelas yang sama dengan menahan data, §4.3).
-  Menutupnya butuh log transparansi family key, dan itu pekerjaan terpisah.
+- **Satu kandidat per `key_version`.** Klien membuat kandidat sekali untuk satu versi dan menyimpannya sebelum
+  mengunggah apa pun. Kandidat yang sama dipakai untuk setiap percobaan berikutnya pada versi itu, termasuk setelah
+  abort atau kedaluwarsa. Mengeluarkan anggota baru dilakukan setelah versi itu di-commit. Dengan begitu, kandidat
+  yang tidak di-commit tidak pernah punya penerima yang berbeda dari key yang sah. Aturan lengkapnya ada di
+  `Uangku-Mobile-Core-Lib/docs/core_crypto.md`.
+- Klien menyimpan `key_version` tertinggi yang pernah ia buka per family dan menolak `my-key` yang lebih lama
+  (anti-rollback, sama seperti revisi di §4.3). Perangkat yang belum pernah melihat versi yang lebih baru tetap bisa
+  disajikan versi lama oleh server yang dibobol. Menutup celah ini butuh bukti tepercaya tentang key yang berlaku
+  (log transparansi family key atau perbandingan fingerprint-nya antar anggota), dan itu pekerjaan terpisah.
 
 ---
 
