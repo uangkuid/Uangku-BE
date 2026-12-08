@@ -560,7 +560,9 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User is owner of this family');
         }
 
-        $this->familyMemberRepository->revokeAdmin($userId, $familyId);
+        if (! $this->familyMemberRepository->revokeAdmin($userId, $familyId)) {
+            throw new FamilyException('User is not an admin of this family');
+        }
     }
 
     /**

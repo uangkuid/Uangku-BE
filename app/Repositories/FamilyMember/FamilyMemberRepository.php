@@ -61,7 +61,7 @@ interface FamilyMemberRepository extends Repository
     public function isFamilyOwner(string $userId, string $familyId): bool;
 
     /**
-     * Revoke admin access from a user
+     * Revoke admin access from a user; false if they are not an active admin of the family.
      */
     public function revokeAdmin(string $userId, string $familyId): bool;
 

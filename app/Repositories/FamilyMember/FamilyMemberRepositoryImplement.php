@@ -159,10 +159,14 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
      */
     public function revokeAdmin(string $userId, string $familyId): bool
     {
+        // Only an actual demotion of an active admin counts: a repeated or stale revoke changes
+        // nothing and must not be reported as one (it would drop a rotation in progress for nothing).
         return $this->model
             ->where('user', $userId)
             ->where('family', $familyId)
-            ->update(['role' => RoleFamily::Member->value]);
+            ->where('role', RoleFamily::Admin->value)
+            ->where('status', FamilyMemberStatus::Active)
+            ->update(['role' => RoleFamily::Member->value]) > 0;
     }
 
     /**

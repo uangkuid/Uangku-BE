@@ -432,6 +432,22 @@ class FamilyKeyRotationTest extends TestCase
         $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'key_version' => 1]);
     }
 
+    public function test_a_repeated_admin_revoke_changes_nothing_and_keeps_the_rotation(): void
+    {
+        FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Admin->value]);
+        $url = "/api/family/{$this->family->id}/admin/{$this->member->id}/revoke";
+
+        $this->asUser($this->owner)->postJson($url)->assertOk();
+
+        $this->start()->assertOk();
+        $this->stage($this->manifest())->assertOk();
+
+        $this->asUser($this->owner)->postJson($url)->assertStatus(400);
+
+        $this->assertDatabaseCount('family_key_rotations', 1);
+        $this->commit()->assertOk();
+    }
+
     public function test_a_member_can_leave_while_a_rotation_is_in_progress(): void
     {
         $this->start()->assertOk();
