@@ -64,6 +64,14 @@ interface FamilyRotationService extends BaseService
     public function abort(string $familyId): void;
 
     /**
+     * Drop the family's rotation, if any, for a membership change (revoke, leave) that must never wait
+     * for one: otherwise an admin could keep starting rotations to stall it. Call it inside the
+     * change's transaction; the family key row stays locked for update until it ends, so no rotation
+     * can start or commit before the change lands.
+     */
+    public function supersede(string $familyId): void;
+
+    /**
      * Refuse a write to the family's data while a rotation is in progress (423). With $keyVersion,
      * the write's envelopes were sealed to that family key version and it must be the stored one
      * (409 otherwise). Call it inside the write's transaction: the family key row stays locked (share

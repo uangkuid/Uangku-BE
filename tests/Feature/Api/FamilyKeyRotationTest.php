@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Enums\FamilyMemberStatus;
 use App\Enums\RoleFamily;
 use App\Models\Category;
 use App\Models\FamilyKey;
@@ -159,9 +160,8 @@ class FamilyKeyRotationTest extends TestCase
             ['owner', 'deleteJson', "/api/transaction/{$transaction}", ['wallet' => $this->wallet->id, 'snapshot_id' => $snapshot, 'balance' => self::envelope($this->owner->id)] + $familyWrite],
             ['owner', 'postJson', "/api/family/{$this->family->id}/invite", []],
             ['owner', 'postJson', "/api/family/{$this->family->id}/member-key", ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1, 'recipient_public_key' => $this->recipientKey($this->member)]],
-            ['owner', 'postJson', "/api/family/{$this->family->id}/member/{$this->member->id}/revoke", []],
-            ['owner', 'postJson', "/api/family/{$this->family->id}/admin/{$this->member->id}/revoke", []],
-            ['member', 'postJson', "/api/family/{$this->family->id}/leave", []],
+            // Revoke and leave are not here: they supersede the rotation instead of waiting for it
+            // (test_a_revoke_or_leave_supersedes_the_rotation_in_progress).
             ['other', 'postJson', '/api/family/join', ['invitation_id' => 'any', 'family_id' => $this->family->id]],
         ];
 
@@ -406,6 +406,53 @@ class FamilyKeyRotationTest extends TestCase
         $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'key_version' => 1]);
         $this->assertDatabaseHas('families', ['id' => $this->family->id, 'name' => 'ciphertext-family', 'revision' => 1]);
         $this->assertDatabaseCount('wallet_snapshots', 2);
+    }
+
+    public function test_a_revoke_or_leave_supersedes_the_rotation_in_progress(): void
+    {
+        $changes = [
+            fn () => $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/admin/{$this->member->id}/revoke"),
+            fn () => $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/member/{$this->member->id}/revoke"),
+        ];
+
+        FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Admin->value]);
+
+        foreach ($changes as $change) {
+            $this->start()->assertOk();
+            $this->stage($this->manifest())->assertOk();
+
+            $change()->assertOk();
+
+            $this->assertDatabaseCount('family_key_rotations', 0);
+            $this->assertDatabaseCount('family_key_rotation_records', 0);
+            $this->commit()->assertStatus(404);
+        }
+
+        $this->assertDatabaseHas('family_members', ['user' => $this->member->id, 'family' => $this->family->id, 'status' => FamilyMemberStatus::Revoked->value]);
+        $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'key_version' => 1]);
+    }
+
+    public function test_a_member_can_leave_while_a_rotation_is_in_progress(): void
+    {
+        $this->start()->assertOk();
+
+        $this->asUser($this->member)->postJson("/api/family/{$this->family->id}/leave")->assertOk();
+
+        $this->assertDatabaseCount('family_key_rotations', 0);
+        $this->assertDatabaseHas('family_members', ['user' => $this->member->id, 'family' => $this->family->id, 'status' => FamilyMemberStatus::Left->value]);
+    }
+
+    public function test_a_refused_revoke_keeps_the_rotation(): void
+    {
+        $this->start()->assertOk();
+        $this->stage($this->manifest())->assertOk();
+
+        $this->asUser($this->owner)
+            ->postJson("/api/family/{$this->family->id}/member/{$this->createUser()->id}/revoke")
+            ->assertStatus(400);
+
+        $this->assertDatabaseCount('family_key_rotations', 1);
+        $this->commit()->assertOk();
     }
 
     public function test_an_abort_without_a_rotation_in_progress_is_not_found(): void

@@ -25,6 +25,9 @@ interface FamilyKeyRotationRepository extends Repository
     /** Forget a rotation of the family expired at $at (default now) and its staged envelopes (expired = aborted). */
     public function deleteExpired(string $familyId, ?CarbonInterface $at = null): void;
 
+    /** Forget the family's rotation, active or expired, and its staged envelopes. */
+    public function deleteForFamily(string $familyId): void;
+
     public function start(string $familyId, string $userId, int $keyVersion, CarbonInterface $expiresAt): FamilyKeyRotation;
 
     /**

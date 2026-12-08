@@ -193,6 +193,13 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         }
     }
 
+    public function supersede(string $familyId): void
+    {
+        // Same row start and commit lock; a family without a key has no rotation to drop either.
+        FamilyKey::where('family', $familyId)->lockForUpdate()->value('id');
+        $this->mainRepository->deleteForFamily($familyId);
+    }
+
     public function assertWritable(string $familyId, ?int $keyVersion = null): void
     {
         // Rotation start and commit lock this row for update, so a write admitted here finishes

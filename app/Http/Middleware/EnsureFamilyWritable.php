@@ -10,6 +10,7 @@ use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /**
  * Write lock for family data during a key rotation (docs/encryption.md §9): `423` + `data.expires_at`
@@ -25,6 +26,9 @@ use Symfony\Component\HttpFoundation\Response;
  * otherwise: the client still holds a rotated-out key). For every route the check and the write share
  * one database transaction holding the family key row (share mode for versioned writes, for update
  * otherwise), so a rotation cannot start or commit between them.
+ *
+ * `supersedes` routes (revoke, leave) are never refused: they drop the rotation in progress and make
+ * their change in the same locked transaction, so an admin cannot stall them by starting rotations.
  */
 class EnsureFamilyWritable
 {
@@ -55,6 +59,10 @@ class EnsureFamilyWritable
             $keyVersion = (int) $keyVersion;
         }
 
+        if ($mode === 'supersedes') {
+            return $this->supersede($familyId, $request, $next);
+        }
+
         try {
             return DB::transaction(function () use ($familyId, $keyVersion, $request, $next) {
                 $this->familyRotationService->assertWritable($familyId, $keyVersion);
@@ -64,6 +72,31 @@ class EnsureFamilyWritable
         } catch (FamilyRotationException $e) {
             return $this->refuse($e);
         }
+    }
+
+    /**
+     * Run a membership change that a rotation must not stall: drop the rotation and make the change in
+     * one transaction under the family key lock. A refused change (non-2xx) rolls back, so the
+     * rotation survives requests that change nothing.
+     *
+     * @param  Closure(Request):Response  $next
+     */
+    private function supersede(string $familyId, Request $request, Closure $next): Response
+    {
+        DB::beginTransaction();
+
+        try {
+            $this->familyRotationService->supersede($familyId);
+            $response = $next($request);
+        } catch (Throwable $e) {
+            DB::rollBack();
+
+            throw $e;
+        }
+
+        $response->isSuccessful() ? DB::commit() : DB::rollBack();
+
+        return $response;
     }
 
     private function familyId(Request $request, string $source): ?string

@@ -784,8 +784,14 @@ membuat data tidak terbaca.
 
 - `POST /transaction`, `PUT /transaction/{id}`, `DELETE /transaction/{id}` untuk wallet family;
 - `POST /wallet` dengan `family_id`, `PUT /wallet/{id}`, dan `POST /wallet/{id}/status` untuk wallet family;
-- `PUT /family/{id}`, `POST /family/join`, `POST /family/{id}/leave`, `POST /family/{id}/invite`,
-  `POST /family/{id}/member-key`, serta revoke member dan admin.
+- `PUT /family/{id}`, `POST /family/join`, `POST /family/{id}/invite`, dan `POST /family/{id}/member-key`.
+
+Revoke member dan admin serta `POST /family/{id}/leave` **tidak** ditolak. Ketiganya membatalkan rotasi yang sedang
+berjalan (staging ikut dibuang) dan menerapkan perubahannya dalam satu transaksi yang memegang baris `family_keys`
+`FOR UPDATE`, jadi tidak ada rotasi baru yang bisa menyelip di antaranya. Tanpa ini, admin (termasuk yang hendak
+dicabut) bisa terus memulai rotasi supaya revoke atau leave tidak pernah lolos. Kalau perubahannya ditolak (bukan
+2xx), transaksinya di-rollback dan rotasi tetap berjalan. Admin yang memulai rotasi melihatnya sebagai `404` saat
+commit.
 
 **`key_version` pada penulisan data family.** Semua route di atas yang mengirim envelope yang disegel ke family key
 (transaksi dan wallet family, serta `PUT /family/{id}`) **wajib** menyertakan `key_version`, yaitu versi family key
@@ -805,8 +811,8 @@ terpengaruh.
 - **Satu kandidat per `key_version`.** Klien membuat kandidat sekali untuk satu versi dan menyimpannya sebelum
   mengunggah apa pun. Kandidat yang sama dipakai untuk setiap percobaan berikutnya pada versi itu, termasuk setelah
   abort atau kedaluwarsa. Aturan lengkapnya ada di `Uangku-Mobile-Core-Lib/docs/core_crypto.md`.
-- **Mengeluarkan anggota: revoke dulu, baru rotasi** (urutan diagram §9). Revoke ikut dikunci selama rotasi, jadi
-  rotasi yang sedang berjalan di-abort dulu. Kalau belum ada kandidat yang wrap-nya
+- **Mengeluarkan anggota: revoke dulu, baru rotasi** (urutan diagram §9). Revoke tidak perlu menunggu: ia
+  membatalkan rotasi yang sedang berjalan (lihat kunci tulis di atas). Kalau belum ada kandidat yang wrap-nya
   pernah diunggah, admin langsung merotasi ke versi berikutnya tanpa anggota itu. Kalau sudah ada kandidat versi N
   yang pernah dikirim, admin meng-commit kandidat N yang tersimpan itu dengan `member_keys` tanpa anggota yang
   dikeluarkan, lalu langsung merotasi lagi ke N + 1 tanpa mereka (N + 1 menyegel ulang semua data). Kandidat N

@@ -124,7 +124,7 @@ Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:
     Route::post('join', 'responseInvitation')->middleware('family.writable:input-family');
 
     Route::middleware(['family'])->group(function () {
-        Route::post('{id}/leave', 'leave')->middleware('family.writable:family');
+        Route::post('{id}/leave', 'leave')->middleware('family.writable:family,supersedes');
         Route::get('{id}', 'show');
         Route::get('{id}/member', 'getFamilyMember');
         Route::get('{id}/my-key', 'myKey');
@@ -136,9 +136,12 @@ Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:
         Route::get('{id}/admin', 'getFamilyAdmin');
         Route::post('{id}/admin', 'grantAdmin');
 
-        Route::middleware('family.writable:family')->group(function () {
+        Route::middleware('family.writable:family,supersedes')->group(function () {
             Route::post('{id}/admin/{userId}/revoke', 'revokeAdmin');
             Route::post('{id}/member/{userId}/revoke', 'revokeMember');
+        });
+
+        Route::middleware('family.writable:family')->group(function () {
             Route::post('{id}/invite', 'inviteMember');
             Route::post('{id}/member-key', 'grantMemberKey');
         });

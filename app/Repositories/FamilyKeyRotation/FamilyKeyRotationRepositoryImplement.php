@@ -47,6 +47,11 @@ class FamilyKeyRotationRepositoryImplement extends Eloquent implements FamilyKey
             ->delete();
     }
 
+    public function deleteForFamily(string $familyId): void
+    {
+        $this->model->where('family', $familyId)->delete();
+    }
+
     public function start(string $familyId, string $userId, int $keyVersion, CarbonInterface $expiresAt): FamilyKeyRotation
     {
         return $this->model->create([
