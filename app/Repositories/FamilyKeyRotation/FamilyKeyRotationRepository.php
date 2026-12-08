@@ -17,7 +17,8 @@ interface FamilyKeyRotationRepository extends Repository
 {
     /**
      * The family's rotation that has not expired at $at (default now), if any. With $lock the row
-     * is locked for update until the caller's transaction ends.
+     * is locked for update until the caller's transaction ends, and expiry is judged against the
+     * clock read after the lock is granted ($at is ignored).
      */
     public function findActive(string $familyId, ?CarbonInterface $at = null, bool $lock = false): ?FamilyKeyRotation;
 

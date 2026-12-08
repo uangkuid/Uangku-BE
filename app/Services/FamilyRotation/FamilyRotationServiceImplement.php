@@ -181,9 +181,8 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         $aborted = DB::transaction(function () use ($familyId) {
             $this->lockFamilyKey($familyId);
 
-            $now = now();
-            $rotation = $this->mainRepository->findActive($familyId, $now, lock: true);
-            $this->mainRepository->deleteExpired($familyId, $now);
+            $rotation = $this->mainRepository->findActive($familyId, lock: true);
+            $this->mainRepository->deleteExpired($familyId);
 
             return $rotation !== null && $this->mainRepository->deleteRotation($rotation);
         });

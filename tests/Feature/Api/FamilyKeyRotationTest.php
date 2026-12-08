@@ -385,6 +385,29 @@ class FamilyKeyRotationTest extends TestCase
         $this->asUser($this->owner)->postJson("/api/wallet/{$this->wallet->id}/status", ['status' => 'inactive'])->assertOk();
     }
 
+    public function test_a_commit_that_gets_the_lock_after_the_deadline_changes_nothing(): void
+    {
+        $this->start()->assertOk();
+        $this->stage($this->manifest())->assertOk();
+
+        // Stand-in for a staging batch holding the rotation row past the deadline: the clock moves on
+        // the moment the commit's locked read of the rotation returns.
+        $waited = false;
+        DB::listen(function (QueryExecuted $query) use (&$waited) {
+            if (! $waited && preg_match('/^select \* from [`"]?family_key_rotations[`"]? where [`"]?family[`"]? = \? limit 1/i', $query->sql) === 1) {
+                $waited = true;
+                $this->travel(16)->minutes();
+            }
+        });
+
+        $this->commit()->assertStatus(404);
+
+        $this->assertTrue($waited);
+        $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'key_version' => 1]);
+        $this->assertDatabaseHas('families', ['id' => $this->family->id, 'name' => 'ciphertext-family', 'revision' => 1]);
+        $this->assertDatabaseCount('wallet_snapshots', 2);
+    }
+
     public function test_an_abort_without_a_rotation_in_progress_is_not_found(): void
     {
         $url = "/api/family/{$this->family->id}/rotation";

@@ -25,11 +25,18 @@ class FamilyKeyRotationRepositoryImplement extends Eloquent implements FamilyKey
 
     public function findActive(string $familyId, ?CarbonInterface $at = null, bool $lock = false): ?FamilyKeyRotation
     {
-        return $this->model
-            ->where('family', $familyId)
-            ->where('expires_at', '>', $at ?? now())
-            ->when($lock, fn ($query) => $query->lockForUpdate())
-            ->first();
+        if (! $lock) {
+            return $this->model
+                ->where('family', $familyId)
+                ->where('expires_at', '>', $at ?? now())
+                ->first();
+        }
+
+        // Lock first, then read the clock: a caller that waited for the row (e.g. behind a staging
+        // batch) past the deadline must see the rotation as expired, not as it was before the wait.
+        $rotation = $this->model->where('family', $familyId)->lockForUpdate()->first();
+
+        return $rotation !== null && $rotation->expires_at->greaterThan(now()) ? $rotation : null;
     }
 
     public function deleteExpired(string $familyId, ?CarbonInterface $at = null): void
