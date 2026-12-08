@@ -74,14 +74,14 @@ class FamilyControllerTest extends TestCase
         $response->assertStatus(401);
     }
 
-    public function test_rotate_key_requires_authentication(): void
+    /** Changed with the contract (docs/encryption.md §9.1): rotate-key was replaced by the rotation routes. */
+    public function test_rotation_routes_require_authentication(): void
     {
-        $response = $this->postJson('/api/family/1/rotate-key', [
-            'public_key' => 'test-public-key',
-            'member_keys' => [],
-        ]);
-
-        $response->assertStatus(401);
+        $this->postJson('/api/family/1/rotation', ['key_version' => 2])->assertStatus(401);
+        $this->getJson('/api/family/1/rotation/records')->assertStatus(401);
+        $this->postJson('/api/family/1/rotation/records', ['records' => []])->assertStatus(401);
+        $this->postJson('/api/family/1/rotation/commit', ['public_key' => 'test-public-key', 'member_keys' => []])->assertStatus(401);
+        $this->deleteJson('/api/family/1/rotation')->assertStatus(401);
     }
 
     public function test_update_family_requires_authentication(): void

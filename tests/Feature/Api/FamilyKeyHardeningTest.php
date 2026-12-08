@@ -68,11 +68,9 @@ class FamilyKeyHardeningTest extends TestCase
             'recipient_public_key' => $this->recipientKey(User::findOrFail($key['user_id'])),
         ], $memberKeys);
 
-        return $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotate-key", [
-            'public_key' => $publicKey ?? self::rsaPublicKey('b'),
-            'key_version' => $keyVersion,
-            'member_keys' => $memberKeys,
-        ]);
+        // Changed with the contract (docs/encryption.md §9.1): rotate-key is gone, a rotation re-seals the family's
+        // data before its commit. The checks these tests cover now run at the commit.
+        return $this->rotateFamilyKey($this->owner, $this->family, $memberKeys, $publicKey ?? self::rsaPublicKey('b'), $keyVersion);
     }
 
     /** A family key wrapped by the owner (the admin rotating), as an envelope v3. */

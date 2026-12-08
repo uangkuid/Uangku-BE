@@ -297,15 +297,17 @@ class EnvelopeV3ApiTest extends TestCase
     {
         $url = "/api/family/{$this->family->id}";
 
-        $this->asUser($this->owner)->putJson($url, ['name' => self::envelope($this->owner->id), 'revision' => 5])
+        // Changed with the contract (docs/encryption.md §9.1): writes to family data name the family key version they
+        // were sealed to.
+        $this->asUser($this->owner)->putJson($url, ['name' => self::envelope($this->owner->id), 'revision' => 5, 'key_version' => 1])
             ->assertStatus(409)
             ->assertJsonPath('data.revision', 1);
 
-        $this->asUser($this->owner)->putJson($url, ['name' => self::envelope($this->member->id), 'revision' => 2])
+        $this->asUser($this->owner)->putJson($url, ['name' => self::envelope($this->member->id), 'revision' => 2, 'key_version' => 1])
             ->assertStatus(400)
             ->assertJsonStructure(['data' => ['name']]);
 
-        $this->asUser($this->owner)->putJson($url, ['name' => $name = self::envelope($this->owner->id), 'revision' => 2])
+        $this->asUser($this->owner)->putJson($url, ['name' => $name = self::envelope($this->owner->id), 'revision' => 2, 'key_version' => 1])
             ->assertOk()
             ->assertJsonPath('data.revision', 2);
 
