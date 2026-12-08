@@ -270,8 +270,9 @@ class FamilyRotationController extends Controller
     #[OA\Delete(
         path: '/family/{id}/rotation',
         summary: 'Abort a family key rotation',
-        description: 'Requires family-admin role. Drops the rotation in progress (if any) and everything staged for it, '
-            .'and releases the write lock. The family\'s data and key are unchanged.',
+        description: 'Requires family-admin role. Drops the rotation in progress and everything staged for it, '
+            .'and releases the write lock. The family\'s data and key are unchanged. 404 when no rotation is in progress '
+            .'(none was started, it expired, or a commit landed first).',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
