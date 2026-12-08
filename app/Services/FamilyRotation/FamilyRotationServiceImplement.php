@@ -43,9 +43,12 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
             // finishes before the rotation exists, and every later one sees the rotation.
             $familyKey = $this->lockFamilyKey($familyId);
 
-            $this->mainRepository->deleteExpired($familyId);
+            // One deadline observation for both queries: a rotation expiring in between must not be
+            // kept by the first and ignored by the second (the insert would then hit the unique key).
+            $now = now();
+            $this->mainRepository->deleteExpired($familyId, $now);
 
-            $active = $this->mainRepository->findActive($familyId);
+            $active = $this->mainRepository->findActive($familyId, $now);
 
             if ($active !== null) {
                 throw new FamilyRotationException('A family key rotation is already in progress', 409, [
@@ -65,7 +68,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     public function records(string $familyId, string $userId, int $page, int $perPage): array
     {
         $rotation = $this->rotationStartedBy($familyId, $userId);
-        $this->mainRepository->extend($rotation, $this->expiry());
+        $this->extend($rotation);
 
         $manifest = $this->mainRepository->manifest($familyId);
         $total = count($manifest);
@@ -83,7 +86,19 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
 
     public function stage(string $familyId, string $userId, array $records): int
     {
-        $rotation = $this->rotationStartedBy($familyId, $userId);
+        // The rotation row stays locked until the batch is staged: an abort or a commit that got it
+        // first leaves nothing to stage into (404), one that comes later waits and then discards it.
+        return DB::transaction(fn () => $this->stageLocked($familyId, $userId, $records));
+    }
+
+    /**
+     * @param  list<array{table: string, record_id: string, field: string, revision: int, envelope: string}>  $records
+     *
+     * @throws FamilyRotationException
+     */
+    private function stageLocked(string $familyId, string $userId, array $records): int
+    {
+        $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
         $manifest = $this->keyed($this->mainRepository->manifest($familyId));
 
         // The whole batch is checked before anything is staged.
@@ -115,7 +130,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
             'revision' => (int) $record['revision'],
             'envelope' => $record['envelope'],
         ], $records));
-        $this->mainRepository->extend($rotation, $this->expiry());
+        $this->extend($rotation);
 
         return count($records);
     }
@@ -124,7 +139,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     {
         DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys) {
             $familyKey = $this->lockFamilyKey($familyId);
-            $rotation = $this->rotationStartedBy($familyId, $userId);
+            $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
 
             if ($keyVersion !== $rotation->key_version) {
                 throw new RevisionConflictException((int) $familyKey->key_version);
@@ -153,28 +168,42 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
 
             $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys);
 
-            $this->mainRepository->deleteRotation($rotation);
+            if (! $this->mainRepository->deleteRotation($rotation)) {
+                throw new FamilyRotationException('No family key rotation in progress', 404);
+            }
         });
     }
 
     public function abort(string $familyId): void
     {
-        $rotation = $this->mainRepository->findActive($familyId);
+        // Under the family key lock a commit holds: an abort either lands before the commit (which
+        // then finds no rotation) or after it, and then reports that nothing was in progress.
+        $aborted = DB::transaction(function () use ($familyId) {
+            $this->lockFamilyKey($familyId);
 
-        if ($rotation !== null) {
-            $this->mainRepository->deleteRotation($rotation);
+            $now = now();
+            $rotation = $this->mainRepository->findActive($familyId, $now, lock: true);
+            $this->mainRepository->deleteExpired($familyId, $now);
+
+            return $rotation !== null && $this->mainRepository->deleteRotation($rotation);
+        });
+
+        // Thrown after the transaction, so the cleanup of an expired rotation is kept.
+        if (! $aborted) {
+            throw new FamilyRotationException('No family key rotation in progress', 404);
         }
-
-        $this->mainRepository->deleteExpired($familyId);
     }
 
     public function assertWritable(string $familyId, ?int $keyVersion = null): void
     {
-        $storedVersion = null;
-
-        if ($keyVersion !== null) {
-            $storedVersion = FamilyKey::where('family', $familyId)->sharedLock()->value('key_version');
-        }
+        // Rotation start and commit lock this row for update, so a write admitted here finishes
+        // before a rotation can begin or land. Versioned writes share it. Other writes take it for
+        // update: some (member-key) lock it for update themselves later in the same transaction,
+        // and upgrading a shared lock there could deadlock two of them.
+        $query = FamilyKey::where('family', $familyId);
+        $storedVersion = $keyVersion !== null
+            ? $query->sharedLock()->value('key_version')
+            : $query->lockForUpdate()->value('key_version');
 
         $rotation = $this->mainRepository->findActive($familyId);
 
@@ -184,7 +213,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
             ]);
         }
 
-        if ($storedVersion !== null && (int) $storedVersion !== $keyVersion) {
+        if ($keyVersion !== null && $storedVersion !== null && (int) $storedVersion !== $keyVersion) {
             throw new FamilyRotationException('The family key has been rotated: open the current key and seal again', 409, [
                 'key_version' => (int) $storedVersion,
             ]);
@@ -295,9 +324,9 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     /**
      * @throws FamilyRotationException
      */
-    private function rotationStartedBy(string $familyId, string $userId): FamilyKeyRotation
+    private function rotationStartedBy(string $familyId, string $userId, bool $lock = false): FamilyKeyRotation
     {
-        $rotation = $this->mainRepository->findActive($familyId);
+        $rotation = $this->mainRepository->findActive($familyId, lock: $lock);
 
         if ($rotation === null) {
             throw new FamilyRotationException('No family key rotation in progress', 404);
@@ -328,6 +357,16 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     private function key(string $table, string $recordId, string $field): string
     {
         return "{$table}|{$recordId}|{$field}";
+    }
+
+    /**
+     * @throws FamilyRotationException when the rotation expired (or was removed) since it was read
+     */
+    private function extend(FamilyKeyRotation $rotation): void
+    {
+        if (! $this->mainRepository->extend($rotation, $this->expiry())) {
+            throw new FamilyRotationException('No family key rotation in progress', 404);
+        }
     }
 
     private function expiry(): CarbonInterface

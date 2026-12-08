@@ -345,6 +345,43 @@ class FamilyKeyRotationTest extends TestCase
         $this->assertDatabaseCount('family_key_rotation_records', 0);
     }
 
+    public function test_an_expired_rotation_cannot_be_revived_by_more_activity(): void
+    {
+        $this->start()->assertOk();
+        $item = $this->manifest()[0];
+
+        $this->travel(16)->minutes();
+
+        $this->asUser($this->owner)->getJson("/api/family/{$this->family->id}/rotation/records")->assertStatus(404);
+        $this->stageOne($item['table'], $item['record_id'], $item['field'], $item['revision'] + 1)->assertStatus(404);
+        $this->assertDatabaseCount('family_key_rotation_records', 0);
+
+        $this->asUser($this->owner)->postJson("/api/wallet/{$this->wallet->id}/status", ['status' => 'inactive'])->assertOk();
+    }
+
+    public function test_an_abort_without_a_rotation_in_progress_is_not_found(): void
+    {
+        $url = "/api/family/{$this->family->id}/rotation";
+
+        $this->asUser($this->owner)->deleteJson($url)->assertStatus(404);
+
+        $this->start()->assertOk();
+        $this->travel(16)->minutes();
+
+        $this->asUser($this->owner)->deleteJson($url)->assertStatus(404);
+        $this->assertDatabaseCount('family_key_rotations', 0);
+    }
+
+    public function test_an_abort_after_the_commit_reports_nothing_to_abort(): void
+    {
+        $this->start()->assertOk();
+        $this->stage($this->manifest())->assertOk();
+        $this->commit()->assertOk();
+
+        $this->asUser($this->owner)->deleteJson("/api/family/{$this->family->id}/rotation")->assertStatus(404);
+        $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'key_version' => 2]);
+    }
+
     public function test_activity_extends_the_rotation(): void
     {
         $this->start()->assertOk();

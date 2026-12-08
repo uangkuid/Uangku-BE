@@ -23,19 +23,20 @@ class FamilyKeyRotationRepositoryImplement extends Eloquent implements FamilyKey
         $this->model = $model;
     }
 
-    public function findActive(string $familyId): ?FamilyKeyRotation
+    public function findActive(string $familyId, ?CarbonInterface $at = null, bool $lock = false): ?FamilyKeyRotation
     {
         return $this->model
             ->where('family', $familyId)
-            ->where('expires_at', '>', now())
+            ->where('expires_at', '>', $at ?? now())
+            ->when($lock, fn ($query) => $query->lockForUpdate())
             ->first();
     }
 
-    public function deleteExpired(string $familyId): void
+    public function deleteExpired(string $familyId, ?CarbonInterface $at = null): void
     {
         $this->model
             ->where('family', $familyId)
-            ->where('expires_at', '<=', now())
+            ->where('expires_at', '<=', $at ?? now())
             ->delete();
     }
 
@@ -49,14 +50,26 @@ class FamilyKeyRotationRepositoryImplement extends Eloquent implements FamilyKey
         ]);
     }
 
-    public function extend(FamilyKeyRotation $rotation, CarbonInterface $expiresAt): void
+    public function extend(FamilyKeyRotation $rotation, CarbonInterface $expiresAt): bool
     {
-        $rotation->update(['expires_at' => $expiresAt]);
+        // Conditional in the same statement: a request that read the rotation just before its
+        // deadline must not revive it once it has expired.
+        $updated = $this->model
+            ->whereKey($rotation->id)
+            ->where('expires_at', '>', now())
+            ->update(['expires_at' => $expiresAt]) === 1;
+
+        // MariaDB counts changed rows only: moving the deadline to the value it already holds (two
+        // requests in the same second) updates nothing, yet the rotation is still active.
+        return $updated || $this->model
+            ->whereKey($rotation->id)
+            ->where('expires_at', '>=', $expiresAt)
+            ->exists();
     }
 
-    public function deleteRotation(FamilyKeyRotation $rotation): void
+    public function deleteRotation(FamilyKeyRotation $rotation): bool
     {
-        $rotation->delete();
+        return $this->model->whereKey($rotation->id)->delete() === 1;
     }
 
     public function manifest(string $familyId): array

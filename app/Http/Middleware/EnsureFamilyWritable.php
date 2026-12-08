@@ -22,9 +22,9 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * `versioned` routes write envelopes sealed to the family key. They must send `key_version`, the
  * family key version they sealed to, which must be the stored one (`409` + `data.key_version`
- * otherwise: the client still holds a rotated-out key). The check and the write share one database
- * transaction holding the family key row in share mode, so a rotation commit cannot land between
- * them.
+ * otherwise: the client still holds a rotated-out key). For every route the check and the write share
+ * one database transaction holding the family key row (share mode for versioned writes, for update
+ * otherwise), so a rotation cannot start or commit between them.
  */
 class EnsureFamilyWritable
 {
@@ -41,27 +41,23 @@ class EnsureFamilyWritable
             return $next($request);
         }
 
-        if ($mode !== 'versioned') {
-            try {
-                $this->familyRotationService->assertWritable($familyId);
-            } catch (FamilyRotationException $e) {
-                return $this->refuse($e);
+        $keyVersion = null;
+
+        if ($mode === 'versioned') {
+            $keyVersion = $request->input('key_version');
+
+            if (! is_int($keyVersion) && ! (is_string($keyVersion) && ctype_digit($keyVersion))) {
+                return response()->json(new BaseResponse(400, 'The key_version of the family key is required', [
+                    'key_version' => ['The key_version field is required for family data.'],
+                ]), 400);
             }
 
-            return $next($request);
-        }
-
-        $keyVersion = $request->input('key_version');
-
-        if (! is_int($keyVersion) && ! (is_string($keyVersion) && ctype_digit($keyVersion))) {
-            return response()->json(new BaseResponse(400, 'The key_version of the family key is required', [
-                'key_version' => ['The key_version field is required for family data.'],
-            ]), 400);
+            $keyVersion = (int) $keyVersion;
         }
 
         try {
             return DB::transaction(function () use ($familyId, $keyVersion, $request, $next) {
-                $this->familyRotationService->assertWritable($familyId, (int) $keyVersion);
+                $this->familyRotationService->assertWritable($familyId, $keyVersion);
 
                 return $next($request);
             });

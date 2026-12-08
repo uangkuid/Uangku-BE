@@ -770,8 +770,11 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
      snapshot baru ditambahkan.
    - Key family dan wrap anggota diganti dengan aturan §9 (cakupan wrap, `recipient_public_key`, kunci baris).
    - Rotasi ditutup dan staging dihapus.
-6. **Abort:** `DELETE /family/{id}/rotation` (admin mana pun). Staging dihapus dan kunci tulis lepas. Rotasi yang
-   kedaluwarsa dianggap sudah di-abort dan dibersihkan saat rotasi berikutnya dimulai.
+6. **Abort:** `DELETE /family/{id}/rotation` (admin mana pun). Staging dihapus dan kunci tulis lepas. Tidak ada
+   rotasi yang aktif (tidak pernah dimulai, sudah kedaluwarsa, atau commit lebih dulu selesai) → `404`, jadi abort
+   tidak pernah melaporkan berhasil untuk rotasi yang ternyata sudah di-commit. Rotasi yang kedaluwarsa dianggap sudah
+   di-abort: manifest, unggah, dan commit menjawab `404` dan tidak memperpanjangnya lagi. Barisnya dibersihkan saat
+   rotasi berikutnya dimulai atau saat abort.
 
 Hanya admin yang memulai rotasi yang boleh mengambil manifest, mengunggah, dan commit (`403` untuk admin lain, `404`
 kalau tidak ada rotasi yang aktif). `POST /family/{id}/rotate-key` **dihapus**, karena rotasi tanpa menyegel ulang
@@ -788,9 +791,12 @@ membuat data tidak terbaca.
 (transaksi dan wallet family, serta `PUT /family/{id}`) **wajib** menyertakan `key_version`, yaitu versi family key
 yang dipakai klien untuk menyegel. Kalau tidak dikirim → `400`. Kalau bukan versi tersimpan → `409` dengan
 `data.key_version`: klien masih memegang key yang sudah dirotasi, jadi ia membuka `my-key` lagi lalu menyegel ulang.
-Pengecekan ini dan penulisannya berjalan dalam satu transaksi DB yang memegang baris `family_keys` dalam mode share.
-Commit mengunci baris yang sama secara eksklusif, jadi tidak ada penulisan yang bisa menyelip di antara pengecekan dan
-commit. Penulisan data personal tidak terpengaruh.
+Untuk setiap route di atas, pengecekan dan penulisannya berjalan dalam satu transaksi DB yang memegang baris
+`family_keys`: mode share untuk penulisan ber-`key_version`, `FOR UPDATE` untuk yang lain (beberapa di antaranya,
+seperti `member-key`, mengunci baris itu `FOR UPDATE` lagi, dan menaikkan kunci share bisa deadlock). Start dan commit
+rotasi mengunci baris yang sama `FOR UPDATE`, jadi tidak ada penulisan yang bisa menyelip di antara pengecekan dan
+penulisannya: rotasi baru bisa dimulai setelah penulisan yang sudah lolos selesai. Penulisan data personal tidak
+terpengaruh.
 
 **Batasan:**
 
@@ -798,9 +804,15 @@ commit. Penulisan data personal tidak terpengaruh.
   bukan penulis aslinya. Siapa penulis aslinya tidak bisa lagi dibuktikan secara kriptografis.
 - **Satu kandidat per `key_version`.** Klien membuat kandidat sekali untuk satu versi dan menyimpannya sebelum
   mengunggah apa pun. Kandidat yang sama dipakai untuk setiap percobaan berikutnya pada versi itu, termasuk setelah
-  abort atau kedaluwarsa. Mengeluarkan anggota baru dilakukan setelah versi itu di-commit. Dengan begitu, kandidat
-  yang tidak di-commit tidak pernah punya penerima yang berbeda dari key yang sah. Aturan lengkapnya ada di
-  `Uangku-Mobile-Core-Lib/docs/core_crypto.md`.
+  abort atau kedaluwarsa. Aturan lengkapnya ada di `Uangku-Mobile-Core-Lib/docs/core_crypto.md`.
+- **Mengeluarkan anggota: revoke dulu, baru rotasi** (urutan diagram §9). Revoke ikut dikunci selama rotasi, jadi
+  rotasi yang sedang berjalan di-abort dulu. Kalau belum ada kandidat yang wrap-nya
+  pernah diunggah, admin langsung merotasi ke versi berikutnya tanpa anggota itu. Kalau sudah ada kandidat versi N
+  yang pernah dikirim, admin meng-commit kandidat N yang tersimpan itu dengan `member_keys` tanpa anggota yang
+  dikeluarkan, lalu langsung merotasi lagi ke N + 1 tanpa mereka (N + 1 menyegel ulang semua data). Kandidat N
+  tidak boleh diganti, karena wrap-nya untuk anggota itu sudah ditandatangani dan pernah dikirim: server yang dibobol
+  bisa saja menyimpannya dan memberikannya. Data yang ditulis di bawah N sampai N + 1 di-commit dianggap bisa dibaca
+  anggota yang dikeluarkan.
 - Klien menyimpan `key_version` tertinggi yang pernah ia buka per family dan menolak `my-key` yang lebih lama
   (anti-rollback, sama seperti revisi di §4.3). Perangkat yang belum pernah melihat versi yang lebih baru tetap bisa
   disajikan versi lama oleh server yang dibobol. Menutup celah ini butuh bukti tepercaya tentang key yang berlaku

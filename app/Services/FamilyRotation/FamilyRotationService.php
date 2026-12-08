@@ -55,14 +55,20 @@ interface FamilyRotationService extends BaseService
      */
     public function commit(string $familyId, string $userId, string $publicKey, int $keyVersion, array $memberKeys): void;
 
-    /** Drop the family's rotation (if any) and what was staged for it. */
+    /**
+     * Drop the family's rotation and what was staged for it. 404 when none is in progress, also when a
+     * commit got there first.
+     *
+     * @throws FamilyRotationException
+     */
     public function abort(string $familyId): void;
 
     /**
      * Refuse a write to the family's data while a rotation is in progress (423). With $keyVersion,
      * the write's envelopes were sealed to that family key version and it must be the stored one
-     * (409 otherwise); the family key row is then share-locked until the caller's transaction ends,
-     * so a commit cannot slip in between this check and the write.
+     * (409 otherwise). Call it inside the write's transaction: the family key row stays locked (share
+     * mode with $keyVersion, for update without) until it ends, so a rotation cannot start or commit
+     * between this check and the write.
      *
      * @throws FamilyRotationException
      */

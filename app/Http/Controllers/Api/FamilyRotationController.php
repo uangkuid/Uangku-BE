@@ -277,6 +277,7 @@ class FamilyRotationController extends Controller
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         responses: [
             new OA\Response(response: 200, description: 'Rotation aborted', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 404, description: 'No family key rotation in progress', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
         ]
     )]
     public function abort(string $id): JsonResponse

@@ -15,18 +15,22 @@ use LaravelEasyRepository\Repository;
  */
 interface FamilyKeyRotationRepository extends Repository
 {
-    /** The family's rotation that has not expired yet, if any. */
-    public function findActive(string $familyId): ?FamilyKeyRotation;
+    /**
+     * The family's rotation that has not expired at $at (default now), if any. With $lock the row
+     * is locked for update until the caller's transaction ends.
+     */
+    public function findActive(string $familyId, ?CarbonInterface $at = null, bool $lock = false): ?FamilyKeyRotation;
 
-    /** Forget an expired rotation of the family and its staged envelopes (expired = aborted). */
-    public function deleteExpired(string $familyId): void;
+    /** Forget a rotation of the family expired at $at (default now) and its staged envelopes (expired = aborted). */
+    public function deleteExpired(string $familyId, ?CarbonInterface $at = null): void;
 
     public function start(string $familyId, string $userId, int $keyVersion, CarbonInterface $expiresAt): FamilyKeyRotation;
 
-    public function extend(FamilyKeyRotation $rotation, CarbonInterface $expiresAt): void;
+    /** Move the deadline of a rotation that has not expired yet; false if it already has (or is gone). */
+    public function extend(FamilyKeyRotation $rotation, CarbonInterface $expiresAt): bool;
 
-    /** Drop the rotation and everything staged for it. */
-    public function deleteRotation(FamilyKeyRotation $rotation): void;
+    /** Drop the rotation and everything staged for it; false if it was already gone. */
+    public function deleteRotation(FamilyKeyRotation $rotation): bool;
 
     /**
      * Every envelope of the family's live data, in a stable order: the family name, its wallets,
