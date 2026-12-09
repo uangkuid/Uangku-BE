@@ -34,7 +34,7 @@
 }
 
 .fi-sidebar-group-btn {
-    min-height: 56px;
+    min-height: 44px;
     padding-inline: 16px;
 }
 
@@ -55,11 +55,11 @@
     row-gap: 0;
 }
 
-/* Destinations: 56px pill, 24px icon, Label/Large. */
+/* Destinations: 44px pill, 24px icon, Label/Large. */
 .fi-sidebar-item-btn,
 .fi-sidebar-group-dropdown-trigger-btn,
 .fi-sidebar-database-notifications-btn {
-    min-height: 56px;
+    min-height: 44px;
     border-radius: var(--uk-radius-full);
     padding-inline: 16px;
     column-gap: 12px;
@@ -112,17 +112,17 @@
     }
 }
 
-/* Collapsed on desktop: icon-only 56px targets, centred. */
+/* Collapsed on desktop: icon-only 44px targets, centred. */
 @media (min-width: 64rem) {
     .fi-body-has-sidebar-collapsible-on-desktop .fi-sidebar:not(.fi-sidebar-open) {
         & .fi-sidebar-nav-groups {
-            max-width: 56px;
+            max-width: 44px;
         }
 
         & .fi-sidebar-item-btn,
         & .fi-sidebar-group-dropdown-trigger-btn,
         & .fi-sidebar-database-notifications-btn {
-            width: 56px;
+            width: 44px;
             padding-inline: 0;
         }
 

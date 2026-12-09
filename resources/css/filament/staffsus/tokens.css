@@ -5,7 +5,8 @@
  * never clash with Filament's own `--primary-*` / `--gray-*` palette variables. Keep the values in
  * step with the frontend by hand: the frontend is the source of truth.
  *
- * `success`, `warning` and `info` have no dark values in the design yet, so dark = light.
+ * `success`, `warning` and `info` have no dark values in the FE design yet. The dark values below are a
+ * local deviation (the light buttons were only ~2.9:1 against the dark surface); replace them if the FE adds its own.
  */
 :root {
     --uk-primary: #276389;
@@ -73,6 +74,8 @@
     --uk-radius-card: 32px;
     --uk-radius-field: 14px;
     --uk-radius-list-outer: 24px;
+    /* Data surfaces (cards, tables) in this admin panel: tighter than the consumer app. */
+    --uk-radius-surface: 16px;
     --uk-radius-full: 9999px;
 
     /* Type. */
@@ -118,6 +121,18 @@
     --uk-inverse-surface: #e0e3e8;
     --uk-inverse-on-surface: #2d3135;
     --uk-inverse-primary: #276389;
+    --uk-success: #97d5a8;
+    --uk-on-success: #003919;
+    --uk-success-container: #15512c;
+    --uk-on-success-container: #b3f1bf;
+    --uk-warning: #ffb77c;
+    --uk-on-warning: #4c2700;
+    --uk-warning-container: #6c3a07;
+    --uk-on-warning-container: #ffdcc3;
+    --uk-info: #aac7ff;
+    --uk-on-info: #0a305f;
+    --uk-info-container: #284777;
+    --uk-on-info-container: #d7e3ff;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -126,5 +141,16 @@
         --uk-motion-default-spatial: 0s linear;
         --uk-motion-fast-effects: 0s linear;
         --uk-motion-default-effects: 0s linear;
+    }
+}
+
+/* Filament's own animations are not driven by the tokens above. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
     }
 }

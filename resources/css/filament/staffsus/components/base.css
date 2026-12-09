@@ -36,12 +36,12 @@
 .fi-fo-repeater-item,
 .fi-in-repeatable-item {
     background-color: var(--uk-surface-container-lowest);
-    border-radius: var(--uk-radius-list-outer);
+    border-radius: var(--uk-radius-surface);
     box-shadow: 0 0 0 1px var(--uk-outline-variant);
 }
 
 .fi-section:not(.fi-section-not-contained):not(.fi-aside).fi-compact {
-    border-radius: var(--uk-radius-lg);
+    border-radius: var(--uk-radius-md);
 }
 
 .fi-section:not(.fi-section-not-contained):not(.fi-aside).fi-secondary {

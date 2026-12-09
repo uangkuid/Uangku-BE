@@ -112,7 +112,10 @@
     }
 }
 
-.fi-btn:focus-visible {
+.fi-btn:focus-visible,
+.fi-icon-btn:focus-visible,
+.fi-tabs-item:focus-visible,
+.fi-link:focus-visible {
     outline: 2px solid var(--uk-primary);
     outline-offset: 2px;
 }

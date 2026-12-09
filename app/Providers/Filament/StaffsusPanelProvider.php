@@ -46,8 +46,8 @@ class StaffsusPanelProvider extends PanelProvider
             ->viteTheme('resources/css/filament/staffsus/theme.css')
             ->font('Poppins', url: self::GOOGLE_FONTS_URL, provider: GoogleFontProvider::class)
             ->sidebarCollapsibleOnDesktop()
-            ->sidebarWidth('20rem')
-            ->collapsedSidebarWidth('5rem')
+            ->sidebarWidth('16rem')
+            ->collapsedSidebarWidth('4.5rem')
             ->renderHook(PanelsRenderHook::TOPBAR_LOGO_AFTER, fn (): View => view('filament.staffsus.staff-tag'))
             ->renderHook(PanelsRenderHook::SIDEBAR_LOGO_AFTER, fn (): View => view('filament.staffsus.staff-tag'))
             ->renderHook(
