@@ -6555,16 +6555,16 @@
         },
         {
             "name": "secondnetwork/blade-tabler-icons",
-            "version": "v3.52.0",
+            "version": "v3.54.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/secondnetwork/blade-tabler-icons.git",
-                "reference": "e4f2fc36aa0da9590a9d6c251318a5987f6d1b97"
+                "reference": "9dbf648331d285b2780b033f5eb6db74936ccbb4"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/secondnetwork/blade-tabler-icons/zipball/e4f2fc36aa0da9590a9d6c251318a5987f6d1b97",
-                "reference": "e4f2fc36aa0da9590a9d6c251318a5987f6d1b97",
+                "url": "https://api.github.com/repos/secondnetwork/blade-tabler-icons/zipball/9dbf648331d285b2780b033f5eb6db74936ccbb4",
+                "reference": "9dbf648331d285b2780b033f5eb6db74936ccbb4",
                 "shasum": ""
             },
             "require": {
@@ -6607,9 +6607,9 @@
             ],
             "support": {
                 "issues": "https://github.com/secondnetwork/blade-tabler-icons/issues",
-                "source": "https://github.com/secondnetwork/blade-tabler-icons/tree/v3.52.0"
+                "source": "https://github.com/secondnetwork/blade-tabler-icons/tree/v3.54.0"
             },
-            "time": "2026-11-17T11:19:41+00:00"
+            "time": "2026-12-01T12:36:26+00:00"
         },
         {
             "name": "spatie/color",
