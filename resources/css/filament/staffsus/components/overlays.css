@@ -1,0 +1,49 @@
+/* Dialogs, side sheets, menus and notifications. */
+
+.fi-modal-close-overlay {
+    background-color: color-mix(in srgb, var(--uk-scrim) 32%, transparent);
+}
+
+.fi-modal > .fi-modal-window-ctn > .fi-modal-window {
+    background-color: var(--uk-surface-container-high);
+    box-shadow: var(--uk-elevation-3);
+}
+
+/* Dialog: extra-large corners. Side sheets keep square edges against the screen. */
+.fi-modal:not(.fi-modal-slide-over) > .fi-modal-window-ctn > .fi-modal-window {
+    border-radius: var(--uk-radius-xl);
+}
+
+.fi-modal-heading {
+    font-family: var(--uk-font-display);
+    font-weight: 600;
+}
+
+.fi-modal-description {
+    color: var(--uk-on-surface-variant);
+}
+
+.fi-dropdown-panel {
+    background-color: var(--uk-surface-container);
+    border-radius: var(--uk-radius-lg);
+    box-shadow: var(--uk-elevation-2);
+}
+
+.fi-dropdown-list-item:hover,
+.fi-dropdown-list-item:focus-visible {
+    background-color: color-mix(in srgb, var(--uk-on-surface) var(--uk-state-hover), transparent);
+}
+
+.fi-no-notification {
+    background-color: var(--uk-surface-container-high);
+    border-radius: var(--uk-radius-lg);
+    box-shadow: var(--uk-elevation-2);
+}
+
+.fi-no-notification-title {
+    color: var(--uk-on-surface);
+}
+
+.fi-no-notification-body {
+    color: var(--uk-on-surface-variant);
+}

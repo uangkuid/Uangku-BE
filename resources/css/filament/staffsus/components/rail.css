@@ -1,0 +1,170 @@
+/*
+ * Desktop navigation: a navigation rail of categories beside a panel with the selected category's
+ * items, after m3.material.io (decision 030). The panel closes to leave the rail alone, through
+ * Filament's own sidebar collapse. Below `lg` the rail is hidden and the panel is the usual drawer.
+ */
+
+.uk-rail,
+.uk-rail-panel-heading {
+    display: none;
+}
+
+/* The drawer on phones and tablets stays a drawer, not rail + panel width. */
+@media (max-width: 63.999rem) {
+    .uk-railed-sidebar.fi-sidebar-open {
+        width: min(20rem, 85vw);
+    }
+}
+
+@media (min-width: 64rem) {
+    .uk-railed-sidebar {
+        transition: width var(--uk-motion-default-spatial);
+    }
+
+    .uk-railed-sidebar .fi-sidebar-nav.uk-nav {
+        display: flex;
+        flex-direction: row;
+        gap: 0;
+        padding: 0;
+        overflow: hidden;
+        /* Filament reserves a scrollbar gutter here; the rail and panel scroll on their own. */
+        scrollbar-gutter: auto;
+    }
+
+    /* Rail: 96px column (M3 Expressive rail) of destinations, icon over label. */
+    .uk-rail {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        flex: none;
+        width: 6rem;
+        padding-block: 12px;
+        overflow-y: auto;
+        scrollbar-width: none;
+    }
+
+    .uk-rail > li {
+        width: 100%;
+    }
+
+    .uk-rail-item {
+        display: flex;
+        width: 100%;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding-block: 6px;
+        color: var(--uk-on-surface-variant);
+        text-align: center;
+        cursor: pointer;
+        outline: none;
+    }
+
+    /* Active indicator: 56×32 pill behind the icon. */
+    .uk-rail-indicator {
+        display: flex;
+        width: 56px;
+        height: 32px;
+        align-items: center;
+        justify-content: center;
+        border-radius: var(--uk-radius-full);
+        transition: background-color var(--uk-motion-fast-effects);
+
+        & .fi-icon {
+            width: 24px;
+            height: 24px;
+            color: currentColor;
+        }
+    }
+
+    .uk-rail-icon-filled {
+        display: none;
+    }
+
+    /* Label/Medium; wraps between words only, never inside one. */
+    .uk-rail-label {
+        max-width: 88px;
+        padding-inline: 4px;
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        letter-spacing: 0.1px;
+        text-wrap: balance;
+    }
+
+    .uk-rail-item:hover .uk-rail-indicator {
+        background-color: color-mix(in srgb, var(--uk-on-surface) var(--uk-state-hover), transparent);
+    }
+
+    .uk-rail-item:focus-visible .uk-rail-indicator {
+        outline: 2px solid var(--uk-primary);
+        outline-offset: 2px;
+    }
+
+    /* The current page's category while another category's panel is shown: an outline pill. */
+    .uk-rail-item.uk-rail-item-current:not(.uk-rail-item-selected) .uk-rail-indicator {
+        box-shadow: inset 0 0 0 1.5px var(--uk-outline);
+    }
+
+    .uk-rail-item.uk-rail-item-selected {
+        color: var(--uk-on-surface);
+
+        & .uk-rail-indicator {
+            background-color: var(--uk-secondary-container);
+            color: var(--uk-on-secondary-container);
+        }
+
+        & .uk-rail-label {
+            font-weight: 600;
+        }
+
+        & .uk-rail-icon-regular {
+            display: none;
+        }
+
+        & .uk-rail-icon-filled {
+            display: inline-flex;
+        }
+    }
+
+    /* Panel: the selected category's items, separated from the rail by a hairline. */
+    .uk-rail-panel {
+        flex: 1;
+        min-width: 0;
+        padding: 12px;
+        overflow-y: auto;
+        box-shadow: inset 1px 0 0 var(--uk-outline-variant);
+    }
+
+    .uk-rail-panel-heading {
+        display: block;
+        padding: 14px 16px 10px;
+        font-family: var(--uk-font-display);
+        font-size: 22px;
+        line-height: 28px;
+        font-weight: 600;
+        color: var(--uk-on-surface);
+    }
+
+    /* The panel heading names the category, so the group's own header is not repeated. */
+    .uk-rail-panel .fi-sidebar-group-btn {
+        display: none;
+    }
+
+    .uk-rail-panel .fi-sidebar-group + .fi-sidebar-group {
+        border-top: 0;
+        padding-top: 0;
+    }
+
+    /* Closed: the rail alone. */
+    .fi-body-has-sidebar-collapsible-on-desktop .uk-railed-sidebar:not(.fi-sidebar-open) {
+        & .uk-rail-panel {
+            display: none;
+        }
+
+        & .fi-sidebar-nav.uk-nav {
+            padding: 0;
+        }
+    }
+}

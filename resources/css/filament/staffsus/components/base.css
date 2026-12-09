@@ -1,0 +1,60 @@
+/* Surfaces, page type and the top app bar. */
+
+.fi-body {
+    background-color: var(--uk-surface);
+    color: var(--uk-on-surface);
+}
+
+.fi-topbar {
+    background-color: var(--uk-surface);
+    box-shadow: inset 0 -1px 0 var(--uk-outline-variant);
+}
+
+/* Page title: Headline/Medium Emphasized on the display face. */
+.fi-header-heading,
+.fi-simple-header-heading {
+    font-family: var(--uk-font-display);
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--uk-on-surface);
+}
+
+.fi-header-heading {
+    font-size: 28px;
+    line-height: 36px;
+}
+
+.fi-header-subheading,
+.fi-simple-header-subheading {
+    color: var(--uk-on-surface-variant);
+}
+
+/* Cards: sections, table containers and stats sit on the lowest container with a hairline. */
+.fi-section:not(.fi-section-not-contained):not(.fi-aside),
+.fi-wi-stats-overview-stat,
+.fi-ta-ctn,
+.fi-fo-repeater-item,
+.fi-in-repeatable-item {
+    background-color: var(--uk-surface-container-lowest);
+    border-radius: var(--uk-radius-surface);
+    box-shadow: 0 0 0 1px var(--uk-outline-variant);
+}
+
+.fi-section:not(.fi-section-not-contained):not(.fi-aside).fi-compact {
+    border-radius: var(--uk-radius-md);
+}
+
+.fi-section:not(.fi-section-not-contained):not(.fi-aside).fi-secondary {
+    background-color: var(--uk-surface-container-low);
+}
+
+.fi-section-header-heading {
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    letter-spacing: 0.15px;
+}
+
+.fi-section-header-description {
+    color: var(--uk-on-surface-variant);
+}

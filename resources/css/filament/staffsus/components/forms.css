@@ -1,0 +1,73 @@
+/* Text fields follow the design's `Text Field`: radius 14, `outline` border, 2px focus ring. */
+
+.fi-input-wrp {
+    border-radius: var(--uk-radius-field);
+    background-color: var(--uk-surface-container-lowest);
+    box-shadow: inset 0 0 0 1px var(--uk-outline);
+    transition: box-shadow var(--uk-motion-fast-effects);
+
+    &:not(.fi-disabled):not(.fi-invalid):not(:has(.fi-input-wrp-actions :focus)):focus-within {
+        box-shadow: inset 0 0 0 2px var(--uk-primary);
+    }
+
+    &.fi-invalid {
+        box-shadow: inset 0 0 0 1px var(--uk-error);
+
+        &:not(.fi-disabled):focus-within {
+            box-shadow: inset 0 0 0 2px var(--uk-error);
+        }
+    }
+
+    &.fi-disabled {
+        background-color: transparent;
+        box-shadow: inset 0 0 0 1px var(--uk-outline-variant);
+    }
+
+    & .fi-input-wrp-prefix:not(.fi-inline),
+    & .fi-input-wrp-suffix:not(.fi-inline) {
+        border-color: var(--uk-outline-variant);
+    }
+}
+
+.fi-input-wrp .fi-input,
+.fi-input-wrp .fi-select-input {
+    color: var(--uk-on-surface);
+}
+
+/* Field labels: Label/Large. */
+.fi-fo-field-label-content {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    color: var(--uk-on-surface);
+}
+
+.fi-fo-field-wrp-helper-text,
+.fi-sc-text {
+    color: var(--uk-on-surface-variant);
+}
+
+.fi-fo-field-wrp-error-message {
+    color: var(--uk-error);
+}
+
+/* Checkboxes, radios and toggles take the primary token in both themes. */
+.fi-checkbox-input:checked,
+.fi-radio-input:checked {
+    background-color: var(--uk-primary);
+    border-color: var(--uk-primary);
+}
+
+/* Filament draws the check and the radio dot as white SVGs: in dark mode the light primary would
+   leave them at 1.7:1, so the checked fill stays a darker primary tone there. */
+.dark .fi-checkbox-input:checked,
+.dark .fi-radio-input:checked {
+    background-color: var(--primary-600);
+    border-color: var(--primary-600);
+}
+
+.fi-toggle.fi-toggle-on:not(.fi-color),
+.fi-toggle.fi-toggle-on.fi-color-primary {
+    background-color: var(--uk-primary);
+}

@@ -23,14 +23,15 @@ use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
-use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 
 class UserResource extends Resource
 {
     protected static ?string $model = User::class;
 
-    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedUser;
+    protected static string|BackedEnum|null $navigationIcon = 'fluentui-person-24-o';
+
+    protected static string|BackedEnum|null $activeNavigationIcon = 'fluentui-person-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Users';
 

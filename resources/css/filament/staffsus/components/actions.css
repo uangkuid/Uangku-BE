@@ -1,0 +1,142 @@
+/*
+ * Buttons follow the design's `Button` (Shape=Round): Filled for coloured actions, Neutral (tonal,
+ * secondary-container) for gray ones, Outlined with an `outline` stroke. Label/Large type.
+ */
+
+.fi-btn {
+    border-radius: var(--uk-radius-full);
+    min-height: 40px;
+    padding-inline: 16px;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    transition:
+        background-color var(--uk-motion-fast-effects),
+        color var(--uk-motion-fast-effects),
+        box-shadow var(--uk-motion-fast-effects);
+}
+
+.fi-btn.fi-size-xs,
+.fi-btn.fi-size-sm {
+    min-height: 32px;
+    padding-inline: 12px;
+}
+
+.fi-btn.fi-size-lg {
+    min-height: 48px;
+    padding-inline: 20px;
+}
+
+.fi-btn.fi-size-xl {
+    min-height: 56px;
+    padding-inline: 24px;
+    font-size: 16px;
+    line-height: 24px;
+}
+
+/* Neutral: gray buttons without a colour of their own. */
+.fi-btn:not(.fi-outlined):not(.fi-color) {
+    background-color: var(--uk-secondary-container);
+    color: var(--uk-on-secondary-container);
+    box-shadow: none;
+
+    & > .fi-icon {
+        color: var(--uk-on-secondary-container);
+    }
+
+    &:not(.fi-disabled):not([disabled]):hover {
+        background-color: color-mix(
+            in srgb,
+            var(--uk-on-secondary-container) var(--uk-state-hover),
+            var(--uk-secondary-container)
+        );
+    }
+}
+
+/* Filled: each Filament colour maps to its token pair, so dark mode follows the design. */
+.fi-btn:not(.fi-outlined).fi-color:not(label):not([aria-pressed]) {
+    --uk-btn-bg: var(--uk-primary);
+    --uk-btn-fg: var(--uk-on-primary);
+
+    background-color: var(--uk-btn-bg);
+    color: var(--uk-btn-fg);
+    box-shadow: none;
+
+    & > .fi-icon {
+        color: var(--uk-btn-fg);
+    }
+
+    &:not(.fi-disabled):not([disabled]):hover {
+        background-color: color-mix(in srgb, var(--uk-btn-fg) var(--uk-state-hover), var(--uk-btn-bg));
+        color: var(--uk-btn-fg);
+        box-shadow: var(--uk-elevation-1);
+    }
+
+    &.fi-color-danger {
+        --uk-btn-bg: var(--uk-error);
+        --uk-btn-fg: var(--uk-on-error);
+    }
+
+    &.fi-color-success {
+        --uk-btn-bg: var(--uk-success);
+        --uk-btn-fg: var(--uk-on-success);
+    }
+
+    &.fi-color-warning {
+        --uk-btn-bg: var(--uk-warning);
+        --uk-btn-fg: var(--uk-on-warning);
+    }
+
+    &.fi-color-info {
+        --uk-btn-bg: var(--uk-info);
+        --uk-btn-fg: var(--uk-on-info);
+    }
+}
+
+/* Outlined. */
+.fi-btn.fi-outlined {
+    box-shadow: inset 0 0 0 1px var(--uk-outline);
+    color: var(--uk-on-surface-variant);
+
+    &.fi-color-primary {
+        color: var(--uk-primary);
+    }
+
+    &.fi-color-danger {
+        color: var(--uk-error);
+    }
+
+    &:not(.fi-disabled):not([disabled]):hover {
+        background-color: color-mix(in srgb, currentColor var(--uk-state-hover), transparent);
+    }
+}
+
+.fi-btn:focus-visible,
+.fi-icon-btn:focus-visible,
+.fi-tabs-item:focus-visible,
+.fi-link:focus-visible {
+    outline: 2px solid var(--uk-primary);
+    outline-offset: 2px;
+}
+
+/* Icon buttons are circular with a state layer. */
+.fi-icon-btn {
+    border-radius: var(--uk-radius-full);
+    color: var(--uk-on-surface-variant);
+    transition: background-color var(--uk-motion-fast-effects);
+
+    &:not(.fi-disabled):not([disabled]):hover {
+        background-color: color-mix(in srgb, var(--uk-on-surface-variant) var(--uk-state-hover), transparent);
+    }
+}
+
+/* Links. */
+.fi-link.fi-color-primary {
+    color: var(--uk-primary);
+}
+
+/* Pagination items. */
+.fi-pagination-item-btn {
+    border-radius: var(--uk-radius-full);
+}

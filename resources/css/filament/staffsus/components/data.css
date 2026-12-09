@@ -1,0 +1,92 @@
+/* Tables, badges and tabs. */
+
+.fi-ta-table > thead > tr {
+    background-color: var(--uk-surface-container-low);
+}
+
+/* Header cells: Title/Small on the variant colour. */
+.fi-ta-header-cell {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    color: var(--uk-on-surface-variant);
+}
+
+.fi-ta-row.fi-clickable:hover {
+    background-color: color-mix(in srgb, var(--uk-on-surface) var(--uk-state-hover), transparent);
+}
+
+.fi-ta-row.fi-selected {
+    background-color: color-mix(in srgb, var(--uk-primary) var(--uk-state-focus), transparent);
+}
+
+/* Badges follow the design's `Tag`: a pill on the matching container colour. */
+.fi-badge {
+    --uk-badge-bg: var(--uk-secondary-container);
+    --uk-badge-fg: var(--uk-on-secondary-container);
+
+    border-radius: var(--uk-radius-full);
+    padding: 2px 10px;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    letter-spacing: 0.5px;
+    background-color: var(--uk-badge-bg);
+    color: var(--uk-badge-fg);
+    box-shadow: none;
+
+    & .fi-icon {
+        color: var(--uk-badge-fg);
+    }
+
+    &.fi-color-primary {
+        --uk-badge-bg: var(--uk-primary-container);
+        --uk-badge-fg: var(--uk-on-primary-container);
+    }
+
+    &.fi-color-danger {
+        --uk-badge-bg: var(--uk-error-container);
+        --uk-badge-fg: var(--uk-on-error-container);
+    }
+
+    &.fi-color-success {
+        --uk-badge-bg: var(--uk-success-container);
+        --uk-badge-fg: var(--uk-on-success-container);
+    }
+
+    &.fi-color-warning {
+        --uk-badge-bg: var(--uk-warning-container);
+        --uk-badge-fg: var(--uk-on-warning-container);
+    }
+
+    &.fi-color-info {
+        --uk-badge-bg: var(--uk-info-container);
+        --uk-badge-fg: var(--uk-on-info-container);
+    }
+}
+
+/* Tabs follow the design's `Tab`: a pill track with a tonal active pill. */
+.fi-tabs:not(.fi-contained) {
+    background-color: var(--uk-surface-container-low);
+    border-radius: var(--uk-radius-full);
+    box-shadow: none;
+}
+
+.fi-tabs-item {
+    border-radius: var(--uk-radius-full);
+    color: var(--uk-on-surface-variant);
+
+    &:hover {
+        background-color: color-mix(in srgb, var(--uk-on-surface) var(--uk-state-hover), transparent);
+    }
+
+    &.fi-active {
+        background-color: var(--uk-secondary-container);
+
+        & .fi-tabs-item-label,
+        & > .fi-icon {
+            color: var(--uk-on-secondary-container);
+        }
+    }
+}
