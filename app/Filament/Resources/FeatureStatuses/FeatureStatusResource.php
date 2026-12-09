@@ -22,7 +22,9 @@ class FeatureStatusResource extends Resource
 {
     protected static ?string $model = FeatureStatus::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'tabler-settings-check';
+    protected static string|\BackedEnum|null $navigationIcon = 'fluentui-toggle-left-24-o';
+
+    protected static string|\BackedEnum|null $activeNavigationIcon = 'fluentui-toggle-left-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Settings';
 

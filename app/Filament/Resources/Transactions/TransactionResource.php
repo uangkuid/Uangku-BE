@@ -31,7 +31,9 @@ class TransactionResource extends Resource
 {
     protected static ?string $model = Transaction::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-arrows-right-left';
+    protected static string|\BackedEnum|null $navigationIcon = 'fluentui-arrow-swap-24-o';
+
+    protected static string|\BackedEnum|null $activeNavigationIcon = 'fluentui-arrow-swap-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Operations';
 

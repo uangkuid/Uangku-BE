@@ -1,0 +1,18 @@
+@import '../../../../vendor/filament/filament/resources/css/theme.css';
+
+/*
+ * Uangku Design System for the staffsus panel. The overrides are unlayered on purpose: they win
+ * over Filament's `components` layer without `!important`. They only paint `fi-*` classes (colour,
+ * shape, type), never layout utilities.
+ */
+@import './tokens.css';
+@import './components/base.css';
+@import './components/actions.css';
+@import './components/forms.css';
+@import './components/data.css';
+@import './components/overlays.css';
+@import './components/navigation.css';
+@import './components/auth.css';
+
+@source '../../../../app/Filament/**/*';
+@source '../../../../resources/views/filament/**/*';

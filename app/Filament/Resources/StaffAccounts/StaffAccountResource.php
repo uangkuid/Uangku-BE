@@ -26,7 +26,9 @@ class StaffAccountResource extends Resource
 {
     protected static ?string $model = StaffAccount::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-user-group';
+    protected static string|\BackedEnum|null $navigationIcon = 'fluentui-people-settings-24-o';
+
+    protected static string|\BackedEnum|null $activeNavigationIcon = 'fluentui-people-settings-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Staff Management';
 

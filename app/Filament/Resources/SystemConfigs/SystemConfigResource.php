@@ -21,7 +21,9 @@ class SystemConfigResource extends Resource
 {
     protected static ?string $model = SystemConfig::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'tabler-settings-cog';
+    protected static string|\BackedEnum|null $navigationIcon = 'fluentui-settings-24-o';
+
+    protected static string|\BackedEnum|null $activeNavigationIcon = 'fluentui-settings-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Settings';
 

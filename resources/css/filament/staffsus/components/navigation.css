@@ -1,0 +1,159 @@
+/*
+ * Sidebar as an M3 standard navigation drawer (decision: not the Navigation Rail, which suits a
+ * handful of flat destinations, not ~10 grouped ones). Docked to the edge, collapsible to icons.
+ */
+
+.fi-sidebar {
+    background-color: var(--uk-surface-container-low);
+}
+
+@media (min-width: 64rem) {
+    .fi-sidebar {
+        background-color: var(--uk-surface-container-low);
+        box-shadow: inset -1px 0 0 var(--uk-outline-variant);
+    }
+}
+
+.fi-sidebar-close-overlay {
+    background-color: color-mix(in srgb, var(--uk-scrim) 32%, transparent);
+}
+
+.fi-sidebar-nav {
+    padding: 12px;
+}
+
+.fi-sidebar-nav-groups {
+    margin-inline: 0;
+    row-gap: 8px;
+}
+
+/* Section headers: Title/Small, with a hairline between sections. */
+.fi-sidebar-group + .fi-sidebar-group {
+    border-top: 1px solid var(--uk-outline-variant);
+    padding-top: 8px;
+}
+
+.fi-sidebar-group-btn {
+    min-height: 56px;
+    padding-inline: 16px;
+}
+
+.fi-sidebar-group-label {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    color: var(--uk-on-surface-variant);
+}
+
+.fi-sidebar-group-btn .fi-icon,
+.fi-sidebar-group-dropdown-trigger-btn .fi-icon {
+    color: var(--uk-on-surface-variant);
+}
+
+.fi-sidebar-group-items {
+    row-gap: 0;
+}
+
+/* Destinations: 56px pill, 24px icon, Label/Large. */
+.fi-sidebar-item-btn,
+.fi-sidebar-group-dropdown-trigger-btn,
+.fi-sidebar-database-notifications-btn {
+    min-height: 56px;
+    border-radius: var(--uk-radius-full);
+    padding-inline: 16px;
+    column-gap: 12px;
+    transition: background-color var(--uk-motion-fast-effects);
+}
+
+.fi-sidebar-item-btn > .fi-icon {
+    width: 24px;
+    height: 24px;
+    color: var(--uk-on-surface-variant);
+}
+
+.fi-sidebar-item-label {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    color: var(--uk-on-surface-variant);
+}
+
+.fi-sidebar-item.fi-sidebar-item-has-url > .fi-sidebar-item-btn:hover,
+.fi-sidebar-item.fi-sidebar-item-has-url > .fi-sidebar-item-btn:focus-visible,
+.fi-sidebar-group-dropdown-trigger-btn:hover {
+    background-color: color-mix(in srgb, var(--uk-on-surface) var(--uk-state-hover), transparent);
+}
+
+/* Active indicator: secondary-container pill; the filled icon comes from `activeNavigationIcon`. */
+.fi-sidebar-item.fi-active > .fi-sidebar-item-btn {
+    background-color: var(--uk-secondary-container);
+
+    & > .fi-icon,
+    & > .fi-sidebar-item-label {
+        color: var(--uk-on-secondary-container);
+    }
+
+    & > .fi-sidebar-item-label {
+        font-weight: 600;
+    }
+
+    & > .fi-sidebar-item-grouped-border > .fi-sidebar-item-grouped-border-part {
+        background-color: var(--uk-on-secondary-container);
+    }
+}
+
+.fi-sidebar-group.fi-active .fi-sidebar-group-dropdown-trigger-btn {
+    background-color: var(--uk-secondary-container);
+
+    & .fi-icon {
+        color: var(--uk-on-secondary-container);
+    }
+}
+
+/* Collapsed on desktop: icon-only 56px targets, centred. */
+@media (min-width: 64rem) {
+    .fi-body-has-sidebar-collapsible-on-desktop .fi-sidebar:not(.fi-sidebar-open) {
+        & .fi-sidebar-nav-groups {
+            max-width: 56px;
+        }
+
+        & .fi-sidebar-item-btn,
+        & .fi-sidebar-group-dropdown-trigger-btn,
+        & .fi-sidebar-database-notifications-btn {
+            width: 56px;
+            padding-inline: 0;
+        }
+
+        & .fi-sidebar-group + .fi-sidebar-group {
+            padding-top: 8px;
+        }
+    }
+}
+
+.fi-sidebar-footer {
+    border-top-color: var(--uk-outline-variant);
+}
+
+/* "Staff" tag beside the logo (design `Tag`, tertiary). */
+.uk-staff-tag {
+    display: inline-flex;
+    align-items: center;
+    margin-inline-start: 8px;
+    padding: 2px 10px;
+    border-radius: var(--uk-radius-full);
+    background-color: var(--uk-tertiary-container);
+    color: var(--uk-on-tertiary-container);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}
+
+/* User menu avatar and topbar icon buttons as `Header Actions`. */
+.fi-topbar .fi-icon-btn,
+.fi-user-menu-trigger {
+    border-radius: var(--uk-radius-full);
+}
