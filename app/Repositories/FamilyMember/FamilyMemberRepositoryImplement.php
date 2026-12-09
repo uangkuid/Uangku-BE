@@ -137,7 +137,7 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
      */
     public function revokeMember(string $userId, string $familyId): bool
     {
-        return $this->setStatus($userId, $familyId, FamilyMemberStatus::Revoked);
+        return $this->endMembership($userId, $familyId, FamilyMemberStatus::Revoked);
     }
 
     /**
@@ -174,7 +174,7 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
      */
     public function leaveFamily(string $userId, string $familyId): bool
     {
-        return $this->setStatus($userId, $familyId, FamilyMemberStatus::Left);
+        return $this->endMembership($userId, $familyId, FamilyMemberStatus::Left);
     }
 
     /**
@@ -257,5 +257,21 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
             ->where('user', $userId)
             ->where('family', $familyId)
             ->update(['status' => $status]);
+    }
+
+    /**
+     * End an active membership (revoke, leave). False when there is none to end: a repeated or
+     * stale request changes nothing, and callers refuse it (which also keeps a rotation in progress).
+     */
+    private function endMembership(string $userId, string $familyId, FamilyMemberStatus $status): bool
+    {
+        $active = fn () => $this->model
+            ->where('user', $userId)
+            ->where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active);
+
+        $active()->where('role', RoleFamily::Admin->value)->update(['role' => RoleFamily::Member->value]);
+
+        return $active()->update(['status' => $status]) > 0;
     }
 }

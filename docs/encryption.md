@@ -810,8 +810,10 @@ terpengaruh.
   biarkan instance lama (yang masih menerima penulisan family tanpa pengecekan dan masih punya `rotate-key`) berbagi
   database dengan instance baru yang sudah menerima rotasi: penulisan lewat instance lama setelah commit tersimpan
   dengan key yang sudah pensiun, dan rotasi yang sudah selesai tidak bisa memperbaikinya. Jalankan migrasi, ganti
-  **semua** instance (dan worker Octane) ke versi ini, baru izinkan klien memulai rotasi. Rollback ke versi sebelum ini
-  tidak boleh menghidupkan lagi `rotate-key` tanpa rencana kompatibilitas tersendiri.
+  **semua** instance (dan worker Octane) ke versi ini, baru izinkan klien memulai rotasi. Aturan yang sama berlaku untuk
+  rollback: setelah ada rotasi yang di-commit, versi sebelum ini tidak boleh dijalankan lagi terhadap database yang
+  sama, karena rute penulisan family-nya tidak punya kunci tulis maupun pengecekan `key_version` dan `rotate-key`-nya
+  mengganti key tanpa menyegel ulang. Rollback seperti itu butuh rencana kompatibilitas tersendiri.
 - Admin yang merotasi menandatangani ulang semua data family. Setelah rotasi, `kid` setiap record adalah admin itu,
   bukan penulis aslinya. Siapa penulis aslinya tidak bisa lagi dibuktikan secara kriptografis.
 - **Satu kandidat per `key_version`.** Klien membuat kandidat sekali untuk satu versi dan menyimpannya sebelum

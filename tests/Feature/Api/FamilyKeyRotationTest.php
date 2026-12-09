@@ -492,6 +492,26 @@ class FamilyKeyRotationTest extends TestCase
         $this->assertTrue($waited);
     }
 
+    public function test_a_leave_whose_membership_already_ended_keeps_the_rotation(): void
+    {
+        $this->start()->assertOk();
+
+        // Stand-in for a concurrent revoke ending the membership while this leave waited for the
+        // family key lock: the status changes the moment that lock is granted.
+        $ended = false;
+        DB::listen(function (QueryExecuted $query) use (&$ended) {
+            if (! $ended && preg_match('/^select [`"]?id[`"]? from [`"]?family_keys[`"]?/i', $query->sql) === 1) {
+                $ended = true;
+                FamilyMember::where('user', $this->member->id)->update(['status' => FamilyMemberStatus::Revoked->value]);
+            }
+        });
+
+        $this->asUser($this->member)->postJson("/api/family/{$this->family->id}/leave")->assertStatus(400);
+
+        $this->assertTrue($ended);
+        $this->assertDatabaseCount('family_key_rotations', 1);
+    }
+
     public function test_a_member_can_leave_while_a_rotation_is_in_progress(): void
     {
         $this->start()->assertOk();

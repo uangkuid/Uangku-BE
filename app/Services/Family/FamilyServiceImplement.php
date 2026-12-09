@@ -534,7 +534,10 @@ class FamilyServiceImplement extends Service implements FamilyService
         $this->cancelInvitation($familyId);
 
         DB::transaction(function () use ($userId, $familyId) {
-            $this->familyMemberRepository->revokeMember($userId, $familyId);
+            if (! $this->familyMemberRepository->revokeMember($userId, $familyId)) {
+                throw new FamilyException('User has been revoked or left from this family');
+            }
+
             $this->removeFamilyAccess($userId, $familyId);
         });
     }
@@ -579,7 +582,10 @@ class FamilyServiceImplement extends Service implements FamilyService
         $this->cancelInvitation($familyId);
 
         DB::transaction(function () use ($user, $familyId) {
-            $this->familyMemberRepository->leaveFamily($user->id, $familyId);
+            if (! $this->familyMemberRepository->leaveFamily($user->id, $familyId)) {
+                throw new FamilyException('You are not an active member of this family');
+            }
+
             $this->removeFamilyAccess($user->id, $familyId);
         });
     }
