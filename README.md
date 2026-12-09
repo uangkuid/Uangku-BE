@@ -55,6 +55,13 @@ php artisan vendor:publish --provider="LaravelEasyRepository\LaravelEasyReposito
 php artisan vendor:publish --tag=filament-config
 ```
 
+The staff panel (`/staffsus`) loads its theme through Vite, so build the assets before opening it, or keep `npm run dev` running. Without a build the panel, its login page included, fails with "Unable to locate file in Vite manifest". The Docker image builds them for you.
+
+```
+npm ci
+npm run build
+```
+
 ### Laravel Debugbar
 
 ```
