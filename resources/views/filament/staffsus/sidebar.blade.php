@@ -92,6 +92,9 @@
                 labels: @js($categoryLabels),
 
                 init() {
+                    {{-- Groups cannot be collapsed here: drop any state saved by Filament's own sidebar, which would still hide their items. --}}
+                    this.$store.sidebar.collapsedGroups = null
+
                     {{-- A page outside every category (Home) shows the rail alone, like m3.material.io. --}}
                     if (! this.$store.sidebar.isMobile && this.category === null) {
                         this.$store.sidebar.close()
