@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Exceptions\FamilyRotationException;
 use App\Http\Resources\BaseResponse;
 use App\Models\Wallet;
+use App\Services\Family\FamilyService;
 use App\Services\FamilyRotation\FamilyRotationService;
 use Closure;
 use Illuminate\Http\Request;
@@ -29,15 +30,19 @@ use Throwable;
  *
  * `supersedes` routes (revoke, leave) are never refused: they drop the rotation in progress and make
  * their change in the same locked transaction, so an admin cannot stall them by starting rotations.
+ * `supersedes,admin` also rechecks under that lock that the caller is still a family admin.
  */
 class EnsureFamilyWritable
 {
-    public function __construct(private readonly FamilyRotationService $familyRotationService) {}
+    public function __construct(
+        private readonly FamilyRotationService $familyRotationService,
+        private readonly FamilyService $familyService,
+    ) {}
 
     /**
      * @param  Closure(Request):Response  $next
      */
-    public function handle(Request $request, Closure $next, string $source, ?string $mode = null): Response
+    public function handle(Request $request, Closure $next, string $source, ?string $mode = null, ?string $requirement = null): Response
     {
         $familyId = $this->familyId($request, $source);
 
@@ -60,7 +65,7 @@ class EnsureFamilyWritable
         }
 
         if ($mode === 'supersedes') {
-            return $this->supersede($familyId, $request, $next);
+            return $this->supersede($familyId, $request, $next, $requirement === 'admin');
         }
 
         try {
@@ -81,12 +86,21 @@ class EnsureFamilyWritable
      *
      * @param  Closure(Request):Response  $next
      */
-    private function supersede(string $familyId, Request $request, Closure $next): Response
+    private function supersede(string $familyId, Request $request, Closure $next, bool $requiresAdmin): Response
     {
         DB::beginTransaction();
 
         try {
             $this->familyRotationService->supersede($familyId);
+
+            // Rechecked under the family key lock every supersede takes: a caller demoted by an
+            // earlier revoke (which held this lock) can no longer demote anyone or drop a rotation.
+            if ($requiresAdmin && ! $this->familyService->isHasAdminAccess($familyId, (string) $request->bearerToken())) {
+                DB::rollBack();
+
+                return response()->json(new BaseResponse(403, 'You not have permission admin access on family!'), 403);
+            }
+
             $response = $next($request);
         } catch (Throwable $e) {
             DB::rollBack();

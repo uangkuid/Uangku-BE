@@ -211,7 +211,9 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
             ? $query->sharedLock()->value('key_version')
             : $query->lockForUpdate()->value('key_version');
 
-        $rotation = $this->mainRepository->findActive($familyId);
+        // Shared lock on the rotation row: an uncommitted deadline extension (which holds it for
+        // update) is waited for, so this gate and the extension agree on when the freeze ends.
+        $rotation = $this->mainRepository->findActiveShared($familyId);
 
         if ($rotation !== null) {
             throw new FamilyRotationException('The family key is being rotated, try again later', 423, [

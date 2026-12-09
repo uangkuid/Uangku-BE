@@ -22,6 +22,12 @@ interface FamilyKeyRotationRepository extends Repository
      */
     public function findActive(string $familyId, ?CarbonInterface $at = null, bool $lock = false): ?FamilyKeyRotation;
 
+    /**
+     * Like findActive() with a shared lock instead: waits for a writer holding the row (a deadline
+     * extension) and judges expiry against the clock read after the lock is granted.
+     */
+    public function findActiveShared(string $familyId): ?FamilyKeyRotation;
+
     /** Forget a rotation of the family expired at $at (default now) and its staged envelopes (expired = aborted). */
     public function deleteExpired(string $familyId, ?CarbonInterface $at = null): void;
 

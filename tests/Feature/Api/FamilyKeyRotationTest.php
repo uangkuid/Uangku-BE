@@ -448,6 +448,50 @@ class FamilyKeyRotationTest extends TestCase
         $this->commit()->assertOk();
     }
 
+    public function test_an_admin_demoted_while_their_revoke_waits_cannot_revoke_or_drop_the_rotation(): void
+    {
+        $target = $this->createUser();
+        FamilyMember::create(['user' => $target->id, 'family' => $this->family->id, 'role' => RoleFamily::Admin->value, 'status' => FamilyMemberStatus::Active->value]);
+        FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Admin->value]);
+
+        $this->start()->assertOk();
+
+        // Stand-in for an earlier revoke demoting the caller while this request waited for the
+        // family key lock: the role changes the moment that lock is granted.
+        $demoted = false;
+        DB::listen(function (QueryExecuted $query) use (&$demoted) {
+            if (! $demoted && preg_match('/^select [`"]?id[`"]? from [`"]?family_keys[`"]?/i', $query->sql) === 1) {
+                $demoted = true;
+                FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Member->value]);
+            }
+        });
+
+        $this->asUser($this->member)->postJson("/api/family/{$this->family->id}/admin/{$target->id}/revoke")->assertForbidden();
+
+        $this->assertTrue($demoted);
+        $this->assertDatabaseHas('family_members', ['user' => $target->id, 'role' => RoleFamily::Admin->value]);
+        $this->assertDatabaseCount('family_key_rotations', 1);
+    }
+
+    public function test_the_write_gate_judges_the_deadline_after_waiting_for_the_rotation_row(): void
+    {
+        $this->start()->assertOk();
+
+        // Stand-in for a write that waited behind a deadline extension until past the deadline: the
+        // clock moves on the moment the gate's locked read of the rotation returns.
+        $waited = false;
+        DB::listen(function (QueryExecuted $query) use (&$waited) {
+            if (! $waited && preg_match('/^select \* from [`"]?family_key_rotations[`"]? where [`"]?family[`"]? = \? limit 1/i', $query->sql) === 1) {
+                $waited = true;
+                $this->travel(16)->minutes();
+            }
+        });
+
+        $this->asUser($this->owner)->postJson("/api/wallet/{$this->wallet->id}/status", ['status' => 'inactive'])->assertOk();
+
+        $this->assertTrue($waited);
+    }
+
     public function test_a_member_can_leave_while_a_rotation_is_in_progress(): void
     {
         $this->start()->assertOk();

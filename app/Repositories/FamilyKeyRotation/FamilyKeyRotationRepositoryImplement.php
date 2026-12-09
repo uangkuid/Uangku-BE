@@ -39,6 +39,13 @@ class FamilyKeyRotationRepositoryImplement extends Eloquent implements FamilyKey
         return $rotation !== null && $rotation->expires_at->greaterThan(now()) ? $rotation : null;
     }
 
+    public function findActiveShared(string $familyId): ?FamilyKeyRotation
+    {
+        $rotation = $this->model->where('family', $familyId)->sharedLock()->first();
+
+        return $rotation !== null && $rotation->expires_at->greaterThan(now()) ? $rotation : null;
+    }
+
     public function deleteExpired(string $familyId, ?CarbonInterface $at = null): void
     {
         $this->model

@@ -136,7 +136,7 @@ Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:
         Route::get('{id}/admin', 'getFamilyAdmin');
         Route::post('{id}/admin', 'grantAdmin');
 
-        Route::middleware('family.writable:family,supersedes')->group(function () {
+        Route::middleware('family.writable:family,supersedes,admin')->group(function () {
             Route::post('{id}/admin/{userId}/revoke', 'revokeAdmin');
             Route::post('{id}/member/{userId}/revoke', 'revokeMember');
         });
