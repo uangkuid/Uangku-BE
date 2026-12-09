@@ -24,7 +24,9 @@ class FamilyResource extends Resource
 {
     protected static ?string $model = Family::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-user-group';
+    protected static string|\BackedEnum|null $navigationIcon = 'fluentui-people-team-24-o';
+
+    protected static string|\BackedEnum|null $activeNavigationIcon = 'fluentui-people-team-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Operations';
 

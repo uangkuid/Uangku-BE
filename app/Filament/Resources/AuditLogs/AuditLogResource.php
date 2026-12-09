@@ -25,7 +25,9 @@ class AuditLogResource extends Resource
 {
     protected static ?string $model = AuditLog::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-shield-check';
+    protected static string|\BackedEnum|null $navigationIcon = 'fluentui-document-bullet-list-clock-24-o';
+
+    protected static string|\BackedEnum|null $activeNavigationIcon = 'fluentui-document-bullet-list-clock-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Security';
 

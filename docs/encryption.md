@@ -550,7 +550,7 @@ Pengecualian:
 - **`wallet_snapshots`** tidak pernah diupdate. Snapshot dari transaksi berikutnya menggantikannya. Snapshot lama yang
   tidak terverifikasi diabaikan, dan saldo dihitung dari transaksi yang terverifikasi. Saldo hitungan itu hanya untuk
   ditampilkan, dan **tidak pernah** dipakai sebagai `balance` yang ditandatangani. Re-seal mengikuti langkah 4 di atas.
-- **Wrap `family_member_keys` dari admin yang reset:** admin lain menjalankan `rotate-key`, sehingga semua wrap baru
+- **Wrap `family_member_keys` dari admin yang reset:** admin lain merotasi family key (§9.1), sehingga semua wrap baru
   ditandatangani pelaku rotasi. Kalau satu-satunya admin yang reset, wrap miliknya sudah dihapus (§7.2) dan ia tidak bisa
   merotasi. Anggota yang masih menyimpan key lama admin tetap bisa membuka wrap mereka, tapi admin itu baru bisa
   mendapat family key lagi dari admin lain. Family tanpa admin lain tidak bisa dipulihkan, sama seperti batasan E2EE di
@@ -665,11 +665,14 @@ sequenceDiagram
     Note over O, S: Revoke member
     O ->> S: POST /family/{id}/member/{userId}/revoke
     S ->> S: hapus family_member_keys row milik userId (akses fetch berikutnya diputus)
-    Note over O, S: Rotasi penuh (opsional, direkomendasikan setelah revoke)
-    O ->> O: (famPub', famPriv') = keypair baru
-    O ->> O: re-wrap untuk tiap member tersisa, ctx key_version + 1
-    O->>S: POST /family/{id}/rotate-key { public_key, key_version, member_keys: [...] }
-S->>S: atomik: key_version harus = tersimpan + 1 (selain itu 409), member_keys wajib mencakup semua pemegang kunci
+    Note over O, S: Rotasi penuh (opsional, direkomendasikan setelah revoke) — detail di §9.1
+    O ->> S: POST /family/{id}/rotation { key_version } (data family terkunci tulis, 423)
+    O ->> O: (famPub', famPriv') = keypair kandidat, re-wrap untuk tiap member tersisa
+    O ->> S: GET /family/{id}/rotation/records
+    O ->> O: rekey tiap record ke famPub' untuk revision + 1
+    O ->> S: POST /family/{id}/rotation/records { records: [...] }
+    O ->> S: POST /family/{id}/rotation/commit { public_key, key_version, member_keys: [...] }
+    S ->> S: atomik: data family diganti hasil re-seal, lalu key dan wrap diganti
 Note over M: Eks-member tak bisa lagi fetch kunci baru<br/>(salinan lama di device tetap ada — batasan E2EE inheren)
 ```
 
@@ -698,7 +701,7 @@ atau wallet dengan pemanggil; selain itu `404` (sama seperti user yang tidak ada
 **Aturan server yang lain:**
 
 - Undangan family **sekali pakai**: dihapus setelah join berhasil, id dibandingkan dengan `hash_equals`.
-- `rotate-key` dijalankan dalam satu transaksi DB. `key_version` wajib tersimpan + 1 (`409` dengan
+- Commit rotasi (§9.1) dijalankan dalam satu transaksi DB. `key_version` wajib tersimpan + 1 (`409` dengan
   `data.key_version` kalau tidak), dan `member_keys` wajib mencakup **setiap** member yang memegang kunci; ada yang
   terlewat → seluruh rotasi ditolak, tidak ada yang berubah.
 - Semua `wrapped_private_key` dan `name` family diperiksa bentuknya sebagai envelope v3 dengan `kid` = pemanggil.
@@ -713,7 +716,121 @@ data finansial di §8, jadi helper-nya bisa dipakai ulang. Konteksnya `family_me
 `wrapped_private_key` / id family / `key_version`, ditandatangani admin yang memberi kunci.
 
 **Implementasi:** `FamilyServiceImplement` (`createFamily`, `responseInvitation`, `getPendingMembers`, `grantMemberKey`,
-`getMyMemberKey`, `rotateKey`, `revokeMember`), `FamilyController`, endpoint di `routes/api.php`.
+`getMyMemberKey`, `replaceFamilyKey`, `revokeMember`), `FamilyRotationServiceImplement`, `FamilyController`,
+`FamilyRotationController`, middleware `family.writable` (`EnsureFamilyWritable`), endpoint di `routes/api.php`.
+
+### 9.1 Rotasi: data family disegel ulang ke key baru
+
+Server hanya menyimpan wrap family key versi terbaru. Karena itu rotasi tidak boleh hanya mengganti key: data family
+yang masih tersegel ke public key lama tidak bisa dibuka lagi oleh perangkat baru, oleh web setelah reload, atau oleh
+anggota yang login ulang. Rotasi **menyegel ulang semua data family yang hidup** ke key baru, lalu mengganti key secara
+atomik. Sebelum commit, data asli tidak tersentuh sama sekali. Rotasi yang gagal, di-abort, atau kedaluwarsa tidak
+meninggalkan jejak.
+
+**Yang disegel ulang** (semuanya milik family itu):
+
+| Record | Envelope | Setelah commit |
+|---|---|---|
+| `families` | `name` | `revision + 1`, diganti di tempat |
+| `wallets` dengan `families` = id family | `name`, `amount` | `revision + 1` |
+| `transactions` yang hidup di wallet family itu | `amount`, `note` (kalau ada) | `revision + 1`; `wallet_transactions.amount` diisi envelope `amount` yang sama |
+| `wallet_snapshots` terbaru per wallet family | `balance` | baris **baru** dengan `revision` = terakhir + 1 dan `wallet_transaction` yang sama (snapshot tetap append-only) |
+
+Transaksi yang sudah di-soft-delete dan snapshot yang lebih lama **tidak** disegel ulang. Klien tidak membacanya, dan
+setelah rotasi keduanya memang tidak bisa dibuka lagi.
+
+**Alur** (semua route butuh peran family admin):
+
+1. **Mulai:** `POST /family/{id}/rotation` `{ key_version }` (tersimpan + 1). Membuat baris `family_key_rotations`
+   yang berlaku 15 menit dan diperpanjang setiap kali admin pemulai mengambil manifest atau mengunggah batch.
+   - Masih ada rotasi aktif → `409` dengan `data.expires_at` dan `data.started_by`.
+   - `key_version` bukan tersimpan + 1 → `409` dengan `data.key_version`.
+2. **Manifest:** `GET /family/{id}/rotation/records?page=N&per_page≤200`. Isinya semua envelope dari tabel di atas,
+   masing-masing `{ table, record_id, field, scope, revision, envelope }`. Untuk snapshot, `record_id` dan `scope`
+   adalah id wallet dan `revision` adalah revisi snapshot terbaru (konteks §4.3). Endpoint ini juga yang membuka
+   transaksi anggota lain bagi admin, karena `GET /transaction` hanya mengembalikan milik pemanggil.
+3. **Klien:** `FamilyKeyring.rotate` menghasilkan key kandidat dan wrap anggota. Untuk setiap record, `rekey`
+   memverifikasi tanda tangan penulis dengan pin lokal (atau signing key lama yang disimpan, §7.3), membuka dengan key
+   lama, lalu menyegel ke key kandidat untuk `revision + 1` dengan tanda tangan admin. Satu record saja yang penulisnya
+   tidak bisa diverifikasi menghentikan rotasi: abort, lalu record itu disegel ulang dulu lewat §7.3. Tidak ada data
+   yang dibuang.
+4. **Unggah:** `POST /family/{id}/rotation/records` `{ records: [{ table, record_id, field, revision, envelope }] }`,
+   maksimal 200 per batch. Batch ditolak seluruhnya kalau:
+   - ada record yang bukan data hidup family ini (record family lain, data personal, transaksi terhapus) → `400`;
+   - `revision` bukan tersimpan + 1 → `409` dengan record dan `data.revision` (tersimpan);
+   - envelope bukan v3 dengan `kid` = pemanggil → `400`.
+
+   Record disimpan di `family_key_rotation_records`. Field yang diunggah ulang menggantikan versi sebelumnya.
+5. **Commit:** `POST /family/{id}/rotation/commit` `{ public_key, key_version, member_keys }`. Bentuknya sama dengan
+   `rotate-key` lama, dan dijalankan dalam satu transaksi DB:
+   - Setiap envelope di manifest saat itu wajib punya pasangan di staging untuk revisi tersimpan + 1. Kalau ada yang
+     hilang atau revisinya sudah berubah → `409` dengan `data.missing` (jumlah). Rotasi tetap terbuka supaya klien
+     bisa mengambil manifest lagi dan melengkapinya.
+   - Semua envelope diterapkan secara kondisional pada revisi lama, `wallet_transactions.amount` disalin, dan
+     snapshot baru ditambahkan.
+   - Key family dan wrap anggota diganti dengan aturan §9 (cakupan wrap, `recipient_public_key`, kunci baris).
+   - Rotasi ditutup dan staging dihapus.
+6. **Abort:** `DELETE /family/{id}/rotation` (admin mana pun). Staging dihapus dan kunci tulis lepas. Tidak ada
+   rotasi yang aktif (tidak pernah dimulai, sudah kedaluwarsa, atau commit lebih dulu selesai) → `404`, jadi abort
+   tidak pernah melaporkan berhasil untuk rotasi yang ternyata sudah di-commit. Rotasi yang kedaluwarsa dianggap sudah
+   di-abort: manifest, unggah, dan commit menjawab `404` dan tidak memperpanjangnya lagi. Barisnya dibersihkan saat
+   rotasi berikutnya dimulai atau saat abort.
+
+Hanya admin yang memulai rotasi yang boleh mengambil manifest, mengunggah, dan commit (`403` untuk admin lain, `404`
+kalau tidak ada rotasi yang aktif). `POST /family/{id}/rotate-key` **dihapus**, karena rotasi tanpa menyegel ulang
+membuat data tidak terbaca.
+
+**Kunci tulis.** Selama rotasi aktif, penulisan data family dijawab `423` dengan `data.expires_at`:
+
+- `POST /transaction`, `PUT /transaction/{id}`, `DELETE /transaction/{id}` untuk wallet family;
+- `POST /wallet` dengan `family_id`, `PUT /wallet/{id}`, dan `POST /wallet/{id}/status` untuk wallet family;
+- `PUT /family/{id}`, `POST /family/join`, `POST /family/{id}/invite`, dan `POST /family/{id}/member-key`.
+
+Revoke member dan admin serta `POST /family/{id}/leave` **tidak** ditolak. Ketiganya membatalkan rotasi yang sedang
+berjalan (staging ikut dibuang) dan menerapkan perubahannya dalam satu transaksi yang memegang baris `family_keys`
+`FOR UPDATE`, jadi tidak ada rotasi baru yang bisa menyelip di antaranya. Tanpa ini, admin (termasuk yang hendak
+dicabut) bisa terus memulai rotasi supaya revoke atau leave tidak pernah lolos. Kalau perubahannya ditolak (bukan
+2xx), transaksinya di-rollback dan rotasi tetap berjalan. Admin yang memulai rotasi melihatnya sebagai `404` saat
+commit.
+
+**`key_version` pada penulisan data family.** Semua route di atas yang mengirim envelope yang disegel ke family key
+(transaksi dan wallet family, serta `PUT /family/{id}`) **wajib** menyertakan `key_version`, yaitu versi family key
+yang dipakai klien untuk menyegel. Kalau tidak dikirim → `400`. Kalau bukan versi tersimpan → `409` dengan
+`data.key_version`: klien masih memegang key yang sudah dirotasi, jadi ia membuka `my-key` lagi lalu menyegel ulang.
+Untuk setiap route di atas, pengecekan dan penulisannya berjalan dalam satu transaksi DB yang memegang baris
+`family_keys`: mode share untuk penulisan ber-`key_version`, `FOR UPDATE` untuk yang lain (beberapa di antaranya,
+seperti `member-key`, mengunci baris itu `FOR UPDATE` lagi, dan menaikkan kunci share bisa deadlock). Start dan commit
+rotasi mengunci baris yang sama `FOR UPDATE`, jadi tidak ada penulisan yang bisa menyelip di antara pengecekan dan
+penulisannya: rotasi baru bisa dimulai setelah penulisan yang sudah lolos selesai. Penulisan data personal tidak
+terpengaruh.
+
+**Batasan:**
+
+- **Deploy.** Kunci tulis dan pengecekan `key_version` hanya berlaku di instance API versi ini. Selama rollout, jangan
+  biarkan instance lama (yang masih menerima penulisan family tanpa pengecekan dan masih punya `rotate-key`) berbagi
+  database dengan instance baru yang sudah menerima rotasi: penulisan lewat instance lama setelah commit tersimpan
+  dengan key yang sudah pensiun, dan rotasi yang sudah selesai tidak bisa memperbaikinya. Jalankan migrasi, ganti
+  **semua** instance (dan worker Octane) ke versi ini, baru izinkan klien memulai rotasi. Aturan yang sama berlaku untuk
+  rollback: setelah ada rotasi yang di-commit, versi sebelum ini tidak boleh dijalankan lagi terhadap database yang
+  sama, karena rute penulisan family-nya tidak punya kunci tulis maupun pengecekan `key_version` dan `rotate-key`-nya
+  mengganti key tanpa menyegel ulang. Rollback seperti itu butuh rencana kompatibilitas tersendiri.
+- Admin yang merotasi menandatangani ulang semua data family. Setelah rotasi, `kid` setiap record adalah admin itu,
+  bukan penulis aslinya. Siapa penulis aslinya tidak bisa lagi dibuktikan secara kriptografis.
+- **Satu kandidat per `key_version`.** Klien membuat kandidat sekali untuk satu versi dan menyimpannya sebelum
+  mengunggah apa pun. Kandidat yang sama dipakai untuk setiap percobaan berikutnya pada versi itu, termasuk setelah
+  abort atau kedaluwarsa. Aturan lengkapnya ada di `Uangku-Mobile-Core-Lib/docs/core_crypto.md`.
+- **Mengeluarkan anggota: revoke dulu, baru rotasi** (urutan diagram §9). Revoke tidak perlu menunggu: ia
+  membatalkan rotasi yang sedang berjalan (lihat kunci tulis di atas). Kalau belum ada kandidat yang wrap-nya
+  pernah diunggah, admin langsung merotasi ke versi berikutnya tanpa anggota itu. Kalau sudah ada kandidat versi N
+  yang pernah dikirim, admin meng-commit kandidat N yang tersimpan itu dengan `member_keys` tanpa anggota yang
+  dikeluarkan, lalu langsung merotasi lagi ke N + 1 tanpa mereka (N + 1 menyegel ulang semua data). Kandidat N
+  tidak boleh diganti, karena wrap-nya untuk anggota itu sudah ditandatangani dan pernah dikirim: server yang dibobol
+  bisa saja menyimpannya dan memberikannya. Data yang ditulis di bawah N sampai N + 1 di-commit dianggap bisa dibaca
+  anggota yang dikeluarkan.
+- Klien menyimpan `key_version` tertinggi yang pernah ia buka per family dan menolak `my-key` yang lebih lama
+  (anti-rollback, sama seperti revisi di §4.3). Perangkat yang belum pernah melihat versi yang lebih baru tetap bisa
+  disajikan versi lama oleh server yang dibobol. Menutup celah ini butuh bukti tepercaya tentang key yang berlaku
+  (log transparansi family key atau perbandingan fingerprint-nya antar anggota), dan itu pekerjaan terpisah.
 
 ---
 
@@ -756,14 +873,18 @@ flowchart LR
 | `POST /auth/reset-password`             | `{ email, otp, uuid, new_salt, new_iterations?, new_auth_key, new_public_key, new_wrapped_private_key, new_sign_public_key, new_wrapped_sign_private_key }` (throttle OTP publik) | ok; semua sesi dicabut, family key user dihapus |
 | `GET /user/{id}/keys`                   | — (auth; diri sendiri atau berbagi family/wallet, selain itu `404`)                                                           | `{ id, public_key, sign_public_key }`                                         |
 | `POST /family`                          | `{ id, name (env), public_key, wrapped_private_key (env) }`                                                                    | family + `revision: 1`, `key_version: 1`                                      |
-| `PUT /family/{id}` (admin)              | `{ name (env), revision }`                                                                                                     | `{ id, revision }`; `409` + `data.revision` bila revisi bukan tersimpan + 1   |
+| `PUT /family/{id}` (admin)              | `{ name (env), revision, key_version }`                                                                                                     | `{ id, revision }`; `409` + `data.revision` bila revisi bukan tersimpan + 1   |
 | `POST /family/join`                     | `{ invitation_id, family_id }` (undangan sekali pakai)                                                                         | `{ public_key, wrapped_private_key?, key_status }`                            |
 | `GET /family/{id}/my-key`               | —                                                                                                                              | `{ public_key, wrapped_private_key?, key_version, key_status }`               |
 | `GET /family/{id}/pending-keys` (admin) | —                                                                                                                              | `[{ user_id, public_key, sign_public_key }]`                                  |
 | `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env), key_version, recipient_public_key }` — versi dan public key member yang dipakai saat menyegel | ok; `409` + `data.key_version` bila bukan versi tersimpan; `409` + `data.user_id` bila member sudah mengganti key (reset) |
-| `POST /family/{id}/rotate-key` (admin)  | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}] }` (wajib semua pemegang kunci) | `{ key_version }`; `409` + `data.key_version` bila bukan tersimpan + 1; `409` + `data.user_id` bila ada member yang sudah mengganti key (seluruh rotasi ditolak) |
-| `POST /wallet`                          | `{ id, name (env), amount (env), family_id? }`                                                                                 | wallet + `revision: 1`                                                        |
-| `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
+| `POST /family/{id}/rotation` (admin)    | `{ key_version }` (tersimpan + 1)                                                                                              | `{ id, key_version, expires_at }`; `409` + `data.expires_at` bila sudah ada rotasi; `409` + `data.key_version` |
+| `GET /family/{id}/rotation/records` (admin pemulai) | `?page, per_page ≤ 200`                                                                                             | `{ data: [{ table, record_id, field, scope, revision, envelope }], meta }`     |
+| `POST /family/{id}/rotation/records` (admin pemulai) | `{ records: [{ table, record_id, field, revision, envelope (env) }] }` (≤ 200)                                    | `{ staged }`; `400` bila bukan data hidup family ini; `409` + `data.revision` bila record berubah |
+| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}] }` (wajib semua pemegang kunci) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
+| `DELETE /family/{id}/rotation` (admin)  | —                                                                                                                              | ok; staging dihapus, kunci tulis lepas                                        |
+| `POST /wallet`                          | `{ id, name (env), amount (env), family_id?, key_version? }`                                                                                 | wallet + `revision: 1`                                                        |
+| `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision, key_version? }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
 | `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id, ... }` — `snapshot_id` (snapshot terakhir wallet) boleh dikosongkan hanya bila wallet belum punya snapshot | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
 | `PUT /transaction/{id}`                 | `{ wallet, category, amount (env), description? (env, kosong = hapus), balance (env), snapshot_id, revision, ... }`            | transaksi; `409` + `data.revision`                                            |
 | `DELETE /transaction/{id}`              | `{ wallet, snapshot_id, balance (env) }`                                                                                       | ok                                                                            |
@@ -818,6 +939,9 @@ reset PIN oleh user.
 - Route ber-login (`/auth/change-password` dan `/otp/send/{change-password,pin,forgot-pin}`): 5 request/menit per user,
   kuota terpisah per route.
 - `email` pada `/otp/send/register` dan `/otp/send/forgot-password` wajib string.
+
+**Wallet dan transaksi family** wajib menyertakan `key_version` (versi family key yang dipakai menyegel). Selama rotasi
+family key, semua penulisan data family dijawab `423` dengan `data.expires_at` (§9.1).
 
 Semua field kripto dikirim sebagai string base64, dengan dua pengecualian:
 
@@ -996,6 +1120,13 @@ Greenfield → migrasi diedit langsung (tanpa dual-read/backward-compat shim).
 - [ ] Langkah RSA-OAEP-SHA256 di `ek` belum di-vector-kan lintas PHP↔klien (Set E/F masih memakai `ek` pengisi;
   PHP 8.5 bisa membuatnya lewat `openssl_public_encrypt(..., digest_algo: 'sha256')`); round-trip-nya baru diuji
   di dalam core lib.
+- [x] `FamilyKeyRotationTest` (PHP): rotasi penuh menyegel ulang family, wallet, transaksi (termasuk
+  `wallet_transactions.amount`) dan snapshot terbaru (baris baru); `423` di setiap jalur tulis selama rotasi;
+  `key_version` lama → `409`; cakupan kurang dan revisi yang berubah → `409` dan rotasi tetap terbuka; abort dan
+  kedaluwarsa tidak mengubah data; admin lain → `403`; record family lain, personal, dan transaksi terhapus ditolak;
+  `rotate-key` sudah tidak ada.
+- [x] Core lib `FamilyKeyringTest.rekey_*` dan `UangkuCryptoTest` (JS): `rekey` memindahkan record ke key kandidat di
+  revisi berikutnya, menolak penulis yang tidak terverifikasi tanpa tanda tangan baru, dan hanya ke versi berikutnya.
 - [ ] End-to-end setelah aplikasi terintegrasi: grant family key dengan fingerprint ter-scan berhasil; server yang
   menukar `public_key` member berujung `Changed` dan grant diblokir.
 - [x] Re-seal di core lib (§7.3): `HybridEnvelopeTest` (verifikasi dengan key yang disimpan, menolak isi yang tidak

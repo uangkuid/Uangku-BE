@@ -1,0 +1,156 @@
+/*
+ * Uangku Design System tokens for the staffsus panel.
+ *
+ * Copied from Uangku-FE `src/assets/tokens.css` (synced at a691fc5) with a `--uk-` prefix so they
+ * never clash with Filament's own `--primary-*` / `--gray-*` palette variables. Keep the values in
+ * step with the frontend by hand: the frontend is the source of truth.
+ *
+ * `success`, `warning` and `info` have no dark values in the FE design yet. The dark values below are a
+ * local deviation (the light buttons were only ~2.9:1 against the dark surface); replace them if the FE adds its own.
+ */
+:root {
+    --uk-primary: #276389;
+    --uk-on-primary: #ffffff;
+    --uk-primary-container: #cae6ff;
+    --uk-on-primary-container: #004b6f;
+    --uk-secondary: #50606e;
+    --uk-on-secondary: #ffffff;
+    --uk-secondary-container: #d3e5f5;
+    --uk-on-secondary-container: #384956;
+    --uk-tertiary: #65597b;
+    --uk-on-tertiary: #ffffff;
+    --uk-tertiary-container: #ebddff;
+    --uk-on-tertiary-container: #4c4162;
+    --uk-error: #ba1a1a;
+    --uk-on-error: #ffffff;
+    --uk-error-container: #ffdad6;
+    --uk-on-error-container: #93000a;
+    --uk-surface: #f7f9ff;
+    --uk-surface-dim: #d7dadf;
+    --uk-surface-bright: #f7f9ff;
+    --uk-surface-container-lowest: #ffffff;
+    --uk-surface-container-low: #f1f4f9;
+    --uk-surface-container: #ebeef3;
+    --uk-surface-container-high: #e5e8ed;
+    --uk-surface-container-highest: #e0e3e8;
+    --uk-on-surface: #181c20;
+    --uk-on-surface-variant: #41474d;
+    --uk-outline: #72787e;
+    --uk-outline-variant: #c1c7ce;
+    --uk-inverse-surface: #2d3135;
+    --uk-inverse-on-surface: #eef1f6;
+    --uk-inverse-primary: #96cdf8;
+    --uk-scrim: #000000;
+    --uk-success: #306a42;
+    --uk-on-success: #ffffff;
+    --uk-success-container: #b3f1bf;
+    --uk-on-success-container: #15512c;
+    --uk-warning: #88511e;
+    --uk-on-warning: #ffffff;
+    --uk-warning-container: #ffdcc3;
+    --uk-on-warning-container: #6c3a07;
+    --uk-info: #415e91;
+    --uk-on-info: #ffffff;
+    --uk-info-container: #d7e3ff;
+    --uk-on-info-container: #284777;
+    --uk-logo-blue: #2d9cdb;
+
+    /* Elevation levels 1 to 3. */
+    --uk-elevation-1: 0 1px 3px 1px #00000026, 0 1px 2px 0 #0000004d;
+    --uk-elevation-2: 0 2px 6px 2px #00000026, 0 1px 2px 0 #0000004d;
+    --uk-elevation-3: 0 4px 8px 3px #00000026, 0 1px 3px 0 #0000004d;
+
+    /* State layer opacities, as percentages for `color-mix()`. */
+    --uk-state-hover: 8%;
+    --uk-state-focus: 10%;
+    --uk-state-pressed: 10%;
+
+    /* Shapes (FE theme.css). */
+    --uk-radius-xs: 4px;
+    --uk-radius-sm: 8px;
+    --uk-radius-md: 12px;
+    --uk-radius-lg: 16px;
+    --uk-radius-xl: 28px;
+    --uk-radius-card: 32px;
+    --uk-radius-field: 14px;
+    --uk-radius-list-outer: 24px;
+    /* Data surfaces (cards, tables) in this admin panel: tighter than the consumer app. */
+    --uk-radius-surface: 16px;
+    --uk-radius-full: 9999px;
+
+    /* Type. */
+    --uk-font-sans: 'Poppins', system-ui, sans-serif;
+    --uk-font-display: 'Montserrat', 'Poppins', system-ui, sans-serif;
+
+    /* Expressive motion scheme. */
+    --uk-motion-fast-spatial: 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
+    --uk-motion-default-spatial: 500ms cubic-bezier(0.38, 1.21, 0.22, 1);
+    --uk-motion-fast-effects: 150ms cubic-bezier(0.31, 0.94, 0.34, 1);
+    --uk-motion-default-effects: 200ms cubic-bezier(0.34, 0.8, 0.34, 1);
+}
+
+.dark {
+    --uk-primary: #96cdf8;
+    --uk-on-primary: #00344e;
+    --uk-primary-container: #004b6f;
+    --uk-on-primary-container: #cae6ff;
+    --uk-secondary: #b7c9d9;
+    --uk-on-secondary: #22323f;
+    --uk-secondary-container: #384956;
+    --uk-on-secondary-container: #d3e5f5;
+    --uk-tertiary: #cfc0e8;
+    --uk-on-tertiary: #362b4b;
+    --uk-tertiary-container: #4c4162;
+    --uk-on-tertiary-container: #ebddff;
+    --uk-error: #ffb4ab;
+    --uk-on-error: #690005;
+    --uk-error-container: #93000a;
+    --uk-on-error-container: #ffdad6;
+    --uk-surface: #101417;
+    --uk-surface-dim: #101417;
+    --uk-surface-bright: #363a3e;
+    --uk-surface-container-lowest: #0b0f12;
+    --uk-surface-container-low: #181c20;
+    --uk-surface-container: #1c2024;
+    --uk-surface-container-high: #262a2e;
+    --uk-surface-container-highest: #313539;
+    --uk-on-surface: #e0e3e8;
+    --uk-on-surface-variant: #c1c7ce;
+    --uk-outline: #8b9198;
+    --uk-outline-variant: #41474d;
+    --uk-inverse-surface: #e0e3e8;
+    --uk-inverse-on-surface: #2d3135;
+    --uk-inverse-primary: #276389;
+    --uk-success: #97d5a8;
+    --uk-on-success: #003919;
+    --uk-success-container: #15512c;
+    --uk-on-success-container: #b3f1bf;
+    --uk-warning: #ffb77c;
+    --uk-on-warning: #4c2700;
+    --uk-warning-container: #6c3a07;
+    --uk-on-warning-container: #ffdcc3;
+    --uk-info: #aac7ff;
+    --uk-on-info: #0a305f;
+    --uk-info-container: #284777;
+    --uk-on-info-container: #d7e3ff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --uk-motion-fast-spatial: 0s linear;
+        --uk-motion-default-spatial: 0s linear;
+        --uk-motion-fast-effects: 0s linear;
+        --uk-motion-default-effects: 0s linear;
+    }
+}
+
+/* Filament's own animations are not driven by the tokens above. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}

@@ -29,7 +29,9 @@ class WalletResource extends Resource
 {
     protected static ?string $model = Wallet::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-wallet';
+    protected static string|\BackedEnum|null $navigationIcon = 'fluentui-wallet-24-o';
+
+    protected static string|\BackedEnum|null $activeNavigationIcon = 'fluentui-wallet-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Operations';
 

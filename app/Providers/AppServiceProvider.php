@@ -7,8 +7,13 @@ use App\Exceptions\EncryptionException;
 use App\Helpers\WebAuthCookie;
 use BezhanSalleh\LanguageSwitch\Events\LocaleChanged;
 use BezhanSalleh\LanguageSwitch\LanguageSwitch;
+use Filament\Actions\View\ActionsIconAlias;
 use Filament\Support\Facades\FilamentColor;
+use Filament\Support\Facades\FilamentIcon;
+use Filament\Support\View\SupportIconAlias;
 use Filament\Tables\Table;
+use Filament\Tables\View\TablesIconAlias;
+use Filament\View\PanelsIconAlias;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -20,7 +25,6 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use PHPOpenSourceSaver\JWTAuth\Http\Parser\AuthHeaders;
-use Spatie\Color\Hex;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -68,20 +72,8 @@ class AppServiceProvider extends ServiceProvider
                 ->deferLoading()
                 ->paginationPageOptions([10, 25, 50]);
         });
-        FilamentColor::register([
-            'primary' => [
-                50 => Hex::fromString('#C7E7FA')->toRgb(),
-                100 => Hex::fromString('#A6D9F5')->toRgb(),
-                200 => Hex::fromString('#87CAF0')->toRgb(),
-                300 => Hex::fromString('#68BBEA')->toRgb(),
-                400 => Hex::fromString('#4AACE3')->toRgb(),
-                500 => Hex::fromString('#2D9CDC')->toRgb(),
-                600 => Hex::fromString('#1E81B9')->toRgb(),
-                700 => Hex::fromString('#116594')->toRgb(),
-                800 => Hex::fromString('#08476B')->toRgb(),
-                900 => Hex::fromString('#03293F')->toRgb(),
-            ],
-        ]);
+        $this->registerFilamentColors();
+        $this->registerFilamentIcons();
 
         LanguageSwitch::configureUsing(function (LanguageSwitch $switch): void {
             $switch
@@ -158,5 +150,77 @@ class AppServiceProvider extends ServiceProvider
                 throw new EncryptionException("{$name} must be at least 32 characters long.");
             }
         }
+    }
+
+    /**
+     * Uangku Design System palettes for the admin panel (Material 3 tonal palettes).
+     *
+     * Shade 600 is the light `primary` token (#276389) and the neutral shades are the design's
+     * surface / outline / on-surface tones, so Filament's own shade choices land on tokens. Filled
+     * buttons and badges use the token pairs directly in `resources/css/filament/staffsus`.
+     */
+    private function registerFilamentColors(): void
+    {
+        FilamentColor::register([
+            'primary' => [
+                50 => '#e6f2ff',
+                100 => '#cae6ff',
+                200 => '#96cdf8',
+                300 => '#7bb1da',
+                400 => '#6096be',
+                500 => '#457ca3',
+                600 => '#276389',
+                700 => '#004b6f',
+                800 => '#00344e',
+                900 => '#001e30',
+                950 => '#00131f',
+            ],
+            'gray' => [
+                50 => '#f1f4f9',
+                100 => '#ebeef3',
+                200 => '#e0e3e8',
+                300 => '#c1c7ce',
+                400 => '#8b9198',
+                500 => '#72787e',
+                600 => '#595f65',
+                700 => '#41474d',
+                800 => '#2d3135',
+                900 => '#1c2024',
+                950 => '#101417',
+            ],
+            'danger' => '#ba1a1a',
+            'success' => '#306a42',
+            'warning' => '#88511e',
+            'info' => '#415e91',
+        ]);
+    }
+
+    /**
+     * Fluent UI System Icons (regular) for Filament's own UI, matching the Uangku apps.
+     */
+    private function registerFilamentIcons(): void
+    {
+        FilamentIcon::register([
+            PanelsIconAlias::GLOBAL_SEARCH_FIELD => 'fluentui-search-24-o',
+            PanelsIconAlias::PAGES_DASHBOARD_NAVIGATION_ITEM => 'fluentui-home-24-o',
+            PanelsIconAlias::SIDEBAR_COLLAPSE_BUTTON => 'fluentui-panel-left-contract-24-o',
+            PanelsIconAlias::SIDEBAR_EXPAND_BUTTON => 'fluentui-panel-left-expand-24-o',
+            PanelsIconAlias::TOPBAR_OPEN_SIDEBAR_BUTTON => 'fluentui-navigation-24-o',
+            PanelsIconAlias::TOPBAR_CLOSE_SIDEBAR_BUTTON => 'fluentui-dismiss-24-o',
+            PanelsIconAlias::TOPBAR_OPEN_DATABASE_NOTIFICATIONS_BUTTON => 'fluentui-alert-24-o',
+            PanelsIconAlias::USER_MENU_PROFILE_ITEM => 'fluentui-person-24-o',
+            PanelsIconAlias::USER_MENU_LOGOUT_BUTTON => 'fluentui-sign-out-24-o',
+            PanelsIconAlias::THEME_SWITCHER_LIGHT_BUTTON => 'fluentui-weather-sunny-24-o',
+            PanelsIconAlias::THEME_SWITCHER_DARK_BUTTON => 'fluentui-weather-moon-24-o',
+            PanelsIconAlias::THEME_SWITCHER_SYSTEM_BUTTON => 'fluentui-desktop-24-o',
+            TablesIconAlias::SEARCH_FIELD => 'fluentui-search-24-o',
+            TablesIconAlias::ACTIONS_FILTER => 'fluentui-filter-24-o',
+            TablesIconAlias::ACTIONS_COLUMN_MANAGER => 'fluentui-column-triple-24-o',
+            ActionsIconAlias::ACTION_GROUP => 'fluentui-more-vertical-24-o',
+            ActionsIconAlias::EDIT_ACTION => 'fluentui-edit-24-o',
+            ActionsIconAlias::VIEW_ACTION => 'fluentui-eye-24-o',
+            ActionsIconAlias::DELETE_ACTION => 'fluentui-delete-24-o',
+            SupportIconAlias::MODAL_CLOSE_BUTTON => 'fluentui-dismiss-24-o',
+        ]);
     }
 }

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureAccessToken;
+use App\Http\Middleware\EnsureFamilyWritable;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\EnsureWebOrigin;
 use App\Http\Middleware\FamilyAdminMiddleware;
@@ -44,6 +45,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'token.access' => EnsureAccessToken::class,
             // Wajib di setiap route yang membaca cookie refresh token.
             'web.origin' => EnsureWebOrigin::class,
+            // Kunci tulis data family selama rotasi key (docs/encryption.md §9).
+            'family.writable' => EnsureFamilyWritable::class,
         ]);
 
         $middleware->appendToGroup('family', [

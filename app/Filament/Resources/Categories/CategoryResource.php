@@ -35,7 +35,9 @@ class CategoryResource extends Resource
 {
     protected static ?string $model = Category::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'tabler-category';
+    protected static string|\BackedEnum|null $navigationIcon = 'fluentui-grid-24-o';
+
+    protected static string|\BackedEnum|null $activeNavigationIcon = 'fluentui-grid-24';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Categories';
 
