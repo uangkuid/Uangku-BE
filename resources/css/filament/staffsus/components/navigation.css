@@ -1,6 +1,6 @@
 /*
- * Sidebar as an M3 standard navigation drawer (decision: not the Navigation Rail, which suits a
- * handful of flat destinations, not ~10 grouped ones). Docked to the edge, collapsible to icons.
+ * Drawer items: the mobile drawer and, on desktop, the panel beside the navigation rail
+ * (rail.css, decision 030). Docked to the edge.
  */
 
 .fi-sidebar {
@@ -109,26 +109,6 @@
 
     & .fi-icon {
         color: var(--uk-on-secondary-container);
-    }
-}
-
-/* Collapsed on desktop: icon-only 44px targets, centred. */
-@media (min-width: 64rem) {
-    .fi-body-has-sidebar-collapsible-on-desktop .fi-sidebar:not(.fi-sidebar-open) {
-        & .fi-sidebar-nav-groups {
-            max-width: 44px;
-        }
-
-        & .fi-sidebar-item-btn,
-        & .fi-sidebar-group-dropdown-trigger-btn,
-        & .fi-sidebar-database-notifications-btn {
-            width: 44px;
-            padding-inline: 0;
-        }
-
-        & .fi-sidebar-group + .fi-sidebar-group {
-            padding-top: 8px;
-        }
     }
 }
 

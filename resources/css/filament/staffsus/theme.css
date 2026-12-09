@@ -12,6 +12,7 @@
 @import './components/data.css';
 @import './components/overlays.css';
 @import './components/navigation.css';
+@import './components/rail.css';
 @import './components/auth.css';
 
 @source '../../../../app/Filament/**/*';

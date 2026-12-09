@@ -6,6 +6,7 @@ use App\Filament\Pages\Auth\EditStaffProfile;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Widgets\AccountWidget;
 use App\Filament\Widgets\FilamentInfoWidget;
+use App\Livewire\StaffsusSidebar;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Auth\MultiFactor\Email\EmailAuthentication;
@@ -45,9 +46,11 @@ class StaffsusPanelProvider extends PanelProvider
             ->path('staffsus')
             ->viteTheme('resources/css/filament/staffsus/theme.css')
             ->font('Poppins', url: self::GOOGLE_FONTS_URL, provider: GoogleFontProvider::class)
+            ->sidebarLivewireComponent(StaffsusSidebar::class)
             ->sidebarCollapsibleOnDesktop()
-            ->sidebarWidth('16rem')
-            ->collapsedSidebarWidth('4.5rem')
+            ->sidebarWidth('22rem')
+            ->spa()
+            ->collapsedSidebarWidth('6rem')
             ->renderHook(PanelsRenderHook::TOPBAR_LOGO_AFTER, fn (): View => view('filament.staffsus.staff-tag'))
             ->renderHook(PanelsRenderHook::SIDEBAR_LOGO_AFTER, fn (): View => view('filament.staffsus.staff-tag'))
             ->renderHook(
