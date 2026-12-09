@@ -13,10 +13,11 @@ use App\Models\UserKey;
 use App\Models\Wallet;
 use App\Models\WalletAccess;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Testing\TestResponse;
 
 /**
  * Fixtures for feature tests about families. The using test sets $owner and
- * $family before calling depart().
+ * $family before calling depart(), and uses CryptoFixtures for rotateFamilyKey().
  */
 trait BuildsFamilies
 {
@@ -129,6 +130,49 @@ trait BuildsFamilies
         }
 
         return $wallet;
+    }
+
+    /**
+     * Rotate the family key the way a client does (docs/encryption.md §9.1): start the rotation,
+     * re-seal every record of the manifest for its next revision, then commit. The first refused
+     * step answers for the whole rotation, and a rotation whose commit was refused is aborted
+     * (as a client does), so nothing stays locked.
+     *
+     * @param  list<array{user_id: string, wrapped_private_key: string, recipient_public_key: string}>  $memberKeys
+     */
+    private function rotateFamilyKey(User $admin, Family $family, array $memberKeys, string $publicKey, int $keyVersion = 2): TestResponse
+    {
+        $url = "/api/family/{$family->id}/rotation";
+
+        $start = $this->asUser($admin)->postJson($url, ['key_version' => $keyVersion]);
+
+        if (! $start->isOk()) {
+            return $start;
+        }
+
+        $records = $this->asUser($admin)->getJson("{$url}/records")->assertOk()->json('data.data');
+
+        $this->asUser($admin)->postJson("{$url}/records", [
+            'records' => array_map(fn (array $record) => [
+                'table' => $record['table'],
+                'record_id' => $record['record_id'],
+                'field' => $record['field'],
+                'revision' => $record['revision'] + 1,
+                'envelope' => self::envelope($admin->id, "re-sealed-{$record['table']}-{$record['field']}"),
+            ], $records),
+        ])->assertOk();
+
+        $commit = $this->asUser($admin)->postJson("{$url}/commit", [
+            'public_key' => $publicKey,
+            'key_version' => $keyVersion,
+            'member_keys' => $memberKeys,
+        ]);
+
+        if (! $commit->isOk()) {
+            $this->asUser($admin)->deleteJson($url)->assertOk();
+        }
+
+        return $commit;
     }
 
     private function giveWalletAccess(User $user, Wallet $wallet, RoleWallet $role = RoleWallet::Member): WalletAccess

@@ -3,6 +3,7 @@
 namespace App\Services\Family;
 
 use App\Exceptions\FamilyException;
+use App\Exceptions\RecipientKeyChangedException;
 use App\Exceptions\RevisionConflictException;
 use App\Models\FamilyMember;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -84,17 +85,18 @@ interface FamilyService extends BaseService
     public function getMyMemberKey(string $familyId, string $token): array;
 
     /**
-     * Rotate the family keypair (new public key + freshly wrapped private key
-     * for each remaining member). Use after revoking a member so their old
-     * copy can no longer decrypt newly-encrypted family data.
+     * Replace the family keypair (new public key + freshly wrapped private key for each remaining
+     * member). Called by the rotation commit only, once the family's data is re-sealed to the new
+     * key (FamilyRotationService, docs/encryption.md §9).
      *
      * @param  int  $keyVersion  The stored key_version + 1, which every wrapped key was sealed for.
-     * @param  array<int, array{user_id: string, wrapped_private_key: string}>  $memberKeys
+     * @param  array<int, array{user_id: string, wrapped_private_key: string, recipient_public_key: string}>  $memberKeys
      *
      * @throws FamilyException
+     * @throws RecipientKeyChangedException
      * @throws RevisionConflictException
      */
-    public function rotateKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys, string $token): void;
+    public function replaceFamilyKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys): void;
 
     public function grantAdmin(string $familyId, string $userId, string $token): void;
 

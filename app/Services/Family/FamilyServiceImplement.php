@@ -373,8 +373,10 @@ class FamilyServiceImplement extends Service implements FamilyService
     }
 
     /**
-     * Rotate the family keypair: replace the public key and re-wrap the
-     * private key for each currently-active member. Any member NOT included
+     * Replace the family keypair: the public key and the wrapped private key
+     * of each currently-active member. Only the rotation commit calls this,
+     * after the family's data was re-sealed to the new key (FamilyRotationService,
+     * docs/encryption.md §9). Any member NOT included
      * in $memberKeys (e.g. one just revoked) loses access to newly-encrypted
      * family data going forward — their previously-cached copy of the old
      * key still exists on their device, which is an inherent limitation of
@@ -395,14 +397,8 @@ class FamilyServiceImplement extends Service implements FamilyService
      * @throws FamilyException
      * @throws RevisionConflictException
      */
-    public function rotateKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys, string $token): void
+    public function replaceFamilyKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys): void
     {
-        $admin = JWTAuth::setToken($token)->user();
-
-        if ($admin == null) {
-            throw new FamilyException('Admin not recognized');
-        }
-
         $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
 
         if ($familyKey == null) {
@@ -509,7 +505,7 @@ class FamilyServiceImplement extends Service implements FamilyService
      * Revoke a member's access to the family and its wallets. Their wrapped
      * family key row is deleted so they can no longer fetch it — but full
      * protection against a revoked member reading NEW family data requires the
-     * admin to also call rotateKey() afterwards. The owner cannot be revoked.
+     * admin to also rotate the key afterwards (FamilyRotationService). The owner cannot be revoked.
      *
      * @throws FamilyException
      */
@@ -538,7 +534,10 @@ class FamilyServiceImplement extends Service implements FamilyService
         $this->cancelInvitation($familyId);
 
         DB::transaction(function () use ($userId, $familyId) {
-            $this->familyMemberRepository->revokeMember($userId, $familyId);
+            if (! $this->familyMemberRepository->revokeMember($userId, $familyId)) {
+                throw new FamilyException('User has been revoked or left from this family');
+            }
+
             $this->removeFamilyAccess($userId, $familyId);
         });
     }
@@ -564,7 +563,9 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User is owner of this family');
         }
 
-        $this->familyMemberRepository->revokeAdmin($userId, $familyId);
+        if (! $this->familyMemberRepository->revokeAdmin($userId, $familyId)) {
+            throw new FamilyException('User is not an admin of this family');
+        }
     }
 
     /**
@@ -581,7 +582,10 @@ class FamilyServiceImplement extends Service implements FamilyService
         $this->cancelInvitation($familyId);
 
         DB::transaction(function () use ($user, $familyId) {
-            $this->familyMemberRepository->leaveFamily($user->id, $familyId);
+            if (! $this->familyMemberRepository->leaveFamily($user->id, $familyId)) {
+                throw new FamilyException('You are not an active member of this family');
+            }
+
             $this->removeFamilyAccess($user->id, $familyId);
         });
     }

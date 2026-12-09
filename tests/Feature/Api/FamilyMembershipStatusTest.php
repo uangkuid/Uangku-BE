@@ -51,6 +51,8 @@ class FamilyMembershipStatusTest extends TestCase
                 'name' => self::envelope($this->member->id),
                 'amount' => self::envelope($this->member->id),
                 'family_id' => $this->family->id,
+                // Changed with the contract (docs/encryption.md §9.1): a family wallet names the family key version.
+                'key_version' => 1,
             ])
             ->assertStatus(400)
             ->assertJsonPath('message', "You don't have permission to create a wallet in this family");
@@ -353,15 +355,12 @@ class FamilyMembershipStatusTest extends TestCase
         ]);
         $this->depart($this->member, $departure);
 
-        $this->asUser($this->owner)
-            ->postJson("/api/family/{$this->family->id}/rotate-key", [
-                'public_key' => self::rsaPublicKey('b'),
-                'key_version' => 2,
-                'member_keys' => [
-                    ['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->owner)],
-                    ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->member)],
-                ],
-            ])
+        // Changed with the contract (docs/encryption.md §9.1): rotate-key is gone, the member check runs at the
+        // rotation commit.
+        $this->rotateFamilyKey($this->owner, $this->family, [
+            ['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->owner)],
+            ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->member)],
+        ], self::rsaPublicKey('b'))
             ->assertStatus(400)
             ->assertJsonPath('message', 'User is not a member of this family');
 
