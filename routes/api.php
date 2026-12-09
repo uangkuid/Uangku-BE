@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\FamilyController;
+use App\Http\Controllers\Api\FamilyRotationController;
 use App\Http\Controllers\Api\GeneralController;
 use App\Http\Controllers\Api\OtpController;
 use App\Http\Controllers\Api\PinController;
@@ -120,33 +121,47 @@ Route::controller(TransactionTypeController::class)->group(function () {
 Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:api', 'token.access'])->group(function () {
     Route::post('/', 'store');
 
-    Route::post('join', 'responseInvitation');
+    Route::post('join', 'responseInvitation')->middleware('family.writable:input-family');
 
     Route::middleware(['family'])->group(function () {
-        Route::post('{id}/leave', 'leave');
+        Route::post('{id}/leave', 'leave')->middleware('family.writable:family,supersedes');
         Route::get('{id}', 'show');
         Route::get('{id}/member', 'getFamilyMember');
         Route::get('{id}/my-key', 'myKey');
     });
 
     Route::middleware(['family', 'family-admin'])->group(function () {
-        Route::put('{id}', 'update');
+        Route::put('{id}', 'update')->middleware('family.writable:family,versioned');
         //        Route::delete('family/{id}', 'destroy');
         Route::get('{id}/admin', 'getFamilyAdmin');
         Route::post('{id}/admin', 'grantAdmin');
-        Route::post('{id}/admin/{userId}/revoke', 'revokeAdmin');
-        Route::post('{id}/member/{userId}/revoke', 'revokeMember');
 
-        Route::post('{id}/invite', 'inviteMember');
+        Route::middleware('family.writable:family,supersedes,admin')->group(function () {
+            Route::post('{id}/admin/{userId}/revoke', 'revokeAdmin');
+            Route::post('{id}/member/{userId}/revoke', 'revokeMember');
+        });
+
+        Route::middleware('family.writable:family')->group(function () {
+            Route::post('{id}/invite', 'inviteMember');
+            Route::post('{id}/member-key', 'grantMemberKey');
+        });
+
         Route::get('{id}/pending-keys', 'pendingKeys');
-        Route::post('{id}/member-key', 'grantMemberKey');
-        Route::post('{id}/rotate-key', 'rotateKey');
     });
+});
+
+// Rotasi family key yang menyegel ulang data family ke key baru (docs/encryption.md §9).
+Route::controller(FamilyRotationController::class)->prefix('family')->middleware(['auth:api', 'token.access', 'family', 'family-admin'])->group(function () {
+    Route::post('{id}/rotation', 'start');
+    Route::get('{id}/rotation/records', 'records');
+    Route::post('{id}/rotation/records', 'stage');
+    Route::post('{id}/rotation/commit', 'commit');
+    Route::delete('{id}/rotation', 'abort');
 });
 
 Route::controller(WalletController::class)->middleware(['auth:api', 'token.access'])->group(function () {
     Route::get('wallet', 'index');
-    Route::post('wallet', 'store');
+    Route::post('wallet', 'store')->middleware('family.writable:input-family,versioned');
 
     Route::middleware('wallet')->group(function () {
         Route::get('wallet/{id}/member', 'getMember');
@@ -155,8 +170,8 @@ Route::controller(WalletController::class)->middleware(['auth:api', 'token.acces
     });
 
     Route::middleware('wallet-admin')->group(function () {
-        Route::put('wallet/{id}', 'update');
-        Route::post('wallet/{id}/status', 'updateStatus');
+        Route::put('wallet/{id}', 'update')->middleware('family.writable:wallet,versioned');
+        Route::post('wallet/{id}/status', 'updateStatus')->middleware('family.writable:wallet');
         Route::post('wallet/{id}/member', 'addMember');
         Route::get('wallet/{id}/family', 'getFamilyMember');
         Route::post('wallet/{id}/member/{userId}/revoke', 'revokeMember');
@@ -166,7 +181,7 @@ Route::controller(WalletController::class)->middleware(['auth:api', 'token.acces
 Route::controller(TransactionController::class)->middleware(['auth:api', 'token.access'])->group(function () {
     Route::get('transaction', 'index');
 
-    Route::middleware('transaction')->group(function () {
+    Route::middleware(['transaction', 'family.writable:input-wallet,versioned'])->group(function () {
         Route::post('transaction', 'store');
         Route::put('transaction/{id}', 'update');
         Route::delete('transaction/{id}', 'destroy');

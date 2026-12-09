@@ -322,6 +322,9 @@ class TransactionAuthorizationTest extends TestCase
     private function storePayload(Wallet $wallet, array $extra = []): array
     {
         return [
+            // Changed with the contract (docs/encryption.md §9.1): writes to family data name the family key version they
+            // were sealed to; personal wallets ignore it.
+            'key_version' => 1,
             'wallet' => $wallet->id,
             'category' => $this->category->id,
             'transaction_id' => self::clientId(),
@@ -335,6 +338,9 @@ class TransactionAuthorizationTest extends TestCase
     private function updatePayload(Wallet $wallet, WalletSnapshot $snapshot): array
     {
         return $this->sent = [
+            // Changed with the contract (docs/encryption.md §9.1): writes to family data name the family key version they
+            // were sealed to; personal wallets ignore it.
+            'key_version' => 1,
             'wallet' => $wallet->id,
             'category' => $this->category->id,
             'snapshot_id' => $snapshot->id,
@@ -348,6 +354,9 @@ class TransactionAuthorizationTest extends TestCase
     private function deletePayload(Wallet $wallet, WalletSnapshot $snapshot): array
     {
         return [
+            // Changed with the contract (docs/encryption.md §9.1): writes to family data name the family key version they
+            // were sealed to; personal wallets ignore it.
+            'key_version' => 1,
             'wallet' => $wallet->id,
             'snapshot_id' => $snapshot->id,
             'balance' => self::envelope($this->actor->id, 'new-balance'),
