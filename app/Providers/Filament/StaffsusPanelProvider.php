@@ -49,7 +49,6 @@ class StaffsusPanelProvider extends PanelProvider
             ->sidebarLivewireComponent(StaffsusSidebar::class)
             ->sidebarCollapsibleOnDesktop()
             ->sidebarWidth('22rem')
-            ->spa()
             ->collapsedSidebarWidth('6rem')
             ->renderHook(PanelsRenderHook::TOPBAR_LOGO_AFTER, fn (): View => view('filament.staffsus.staff-tag'))
             ->renderHook(PanelsRenderHook::SIDEBAR_LOGO_AFTER, fn (): View => view('filament.staffsus.staff-tag'))
