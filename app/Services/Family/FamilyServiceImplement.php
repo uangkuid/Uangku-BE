@@ -1193,6 +1193,13 @@ class FamilyServiceImplement extends Service implements FamilyService
     private function membershipIsActive(string $userId, string $familyId): ?bool
     {
         try {
+            // A failed top-level commit runs rollback callbacks before the driver rolls back, and some
+            // drivers (SQLite on SQLITE_BUSY) keep the transaction open: a read now would see the
+            // uncommitted change. The outcome is unknown then, so nothing is restored.
+            if (DB::transactionLevel() === 0 && DB::connection()->getPdo()->inTransaction()) {
+                return null;
+            }
+
             return $this->familyMemberRepository->isHasAccess($userId, $familyId);
         } catch (Throwable) {
             return null;

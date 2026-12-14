@@ -150,6 +150,30 @@ class FamilyInviteTotpTest extends TestCase
             ->assertJsonPath('data.id', $invitationId);
     }
 
+    /**
+     * A failed top-level commit can leave the driver's transaction open while Laravel already counts
+     * level 0 (SQLite, SQLITE_BUSY): the outcome is unknown, so no restore reads the open transaction.
+     */
+    public function test_an_open_driver_transaction_after_a_failed_commit_restores_nothing(): void
+    {
+        $connection = DB::connection();
+        $level = new \ReflectionProperty($connection, 'transactions');
+        $saved = $level->getValue($connection);
+        $this->assertTrue($connection->getPdo()->inTransaction());
+
+        $service = app(FamilyService::class);
+        $membershipIsActive = new \ReflectionMethod($service, 'membershipIsActive');
+
+        try {
+            $level->setValue($connection, 0);
+            $this->assertNull($membershipIsActive->invoke($service, $this->member->id, $this->family->id));
+        } finally {
+            $level->setValue($connection, $saved);
+        }
+
+        $this->assertTrue($membershipIsActive->invoke($service, $this->member->id, $this->family->id));
+    }
+
     /** The publish script fails on its first read: nothing of the attempt, the id included, is taken. */
     public function test_a_publication_failing_inside_the_script_reserves_no_id(): void
     {
