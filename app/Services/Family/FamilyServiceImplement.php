@@ -8,6 +8,8 @@ use App\Exceptions\FamilyConflictException;
 use App\Exceptions\FamilyException;
 use App\Exceptions\RecipientKeyChangedException;
 use App\Exceptions\RevisionConflictException;
+use App\Helpers\InviteTotp;
+use App\Helpers\OtpAttempts;
 use App\Http\Resources\Models\FamilyMemberResource;
 use App\Models\Family;
 use App\Models\FamilyAuditLog;
@@ -206,7 +208,7 @@ class FamilyServiceImplement extends Service implements FamilyService
     /**
      * @throws FamilyException
      */
-    public function inviteMember(string $familyId, string $token): array
+    public function inviteMember(string $familyId, string $token, ?array $timeBased = null): array
     {
         $admin = JWTAuth::setToken($token)->user();
 
@@ -218,11 +220,34 @@ class FamilyServiceImplement extends Service implements FamilyService
         $expired = now()->addSeconds(self::INVITATION_TTL);
 
         $familyInvitation = [
-            'id' => Uuid::uuid4()->toString(),
+            // A time-based invitation brings its own id: the client sealed the preview for it.
+            'id' => $timeBased['id'] ?? Uuid::uuid4()->toString(),
             'family' => $familyId,
             'inviter_id' => $admin->id,
             'expires_at' => $expired->getTimestamp(),
         ];
+
+        // A time-based invitation (docs/encryption.md §9.3): joining needs a current code, and the
+        // joiner is handed unseal_key, which opens the Family Secret Key sealed in the QR.
+        if ($timeBased !== null) {
+            $familyInvitation += [
+                'totp_seed' => $timeBased['totp_seed'],
+                'unseal_key' => $timeBased['unseal_key'],
+                'sealed_preview' => $timeBased['sealed_preview'],
+            ];
+        }
+
+        // The id index is taken first and only if free: a client-chosen id must never point
+        // another family's invitation (and the QR that carries its id) at this family.
+        $indexed = $this->redisRepository->evalRedis(
+            "return redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') and 1 or 0",
+            [RedisKey::FamilyInvitationId->value.":{$familyInvitation['id']}"],
+            [$familyId, self::INVITATION_TTL],
+        );
+
+        if ((int) $indexed !== 1) {
+            throw new FamilyConflictException('This invitation id is already in use', ['reason' => 'invitation_id_taken']);
+        }
 
         $this->redisRepository->storeRedis(
             key: RedisKey::FamilyInvitation->value.":{$familyId}",
@@ -230,15 +255,100 @@ class FamilyServiceImplement extends Service implements FamilyService
             expire: self::INVITATION_TTL
         );
 
-        FamilyAuditLog::record($familyId, FamilyAuditLog::INVITED, $admin->id);
+        if ($timeBased !== null) {
+            $this->indexJoinCodes($familyId, $familyInvitation['id'], base64_decode($timeBased['totp_seed'], true), $expired->getTimestamp());
+        }
+
+        FamilyAuditLog::record($familyId, FamilyAuditLog::INVITED, $admin->id, null, ['time_based' => $timeBased !== null]);
 
         return [
             'id' => $familyInvitation['id'],
             'family' => $familyInvitation['family'],
             'inviter_id' => $familyInvitation['inviter_id'],
+            'time_based' => $timeBased !== null,
             'expired_at_datetime' => $expired->copy()->setTimezone('Asia/Jakarta')->toIso8601String(),
             'expired_at_timestamp' => $expired->getTimestamp(),
         ];
+    }
+
+    /**
+     * Lets a code typed on its own find its invitation: every code the invitation will show, from
+     * now to its expiry (plus the skew either side), maps to it. A code another live invitation
+     * already holds is left to that one (SET NX); this invitation still accepts it with its id.
+     */
+    private function indexJoinCodes(string $familyId, string $invitationId, string $seed, int $expiresAt): void
+    {
+        $keys = [];
+        $last = InviteTotp::step($expiresAt) + InviteTotp::SKEW;
+
+        for ($step = InviteTotp::step(now()->getTimestamp()) - InviteTotp::SKEW; $step <= $last; $step++) {
+            $keys[] = RedisKey::FamilyInviteCode->value.':'.InviteTotp::code($seed, $step);
+        }
+
+        $this->redisRepository->evalRedis(
+            "for i = 1, #KEYS do redis.call('SET', KEYS[i], ARGV[1], 'EX', ARGV[2], 'NX') end return #KEYS",
+            array_values(array_unique($keys)),
+            ["{$familyId}|{$invitationId}", self::INVITATION_TTL],
+        );
+    }
+
+    public function getInvitationPreview(string $invitationId): ?array
+    {
+        $invitation = $this->findInvitation(['invitation_id' => $invitationId]);
+
+        if ($invitation === null || ! isset($invitation['payload']['sealed_preview'])) {
+            return null;
+        }
+
+        $payload = $invitation['payload'];
+        $expiresAt = Carbon::createFromTimestamp((int) $payload['expires_at']);
+
+        return [
+            'id' => $payload['id'],
+            'family' => $payload['family'],
+            'sealed_preview' => $payload['sealed_preview'],
+            'member_count' => $this->familyMemberRepository->countActive($payload['family']),
+            'expires_at' => $this->isoTime($expiresAt),
+        ];
+    }
+
+    /**
+     * The stored invitation a join request points to: by invitation_id and family_id (the first
+     * invitations), by invitation_id alone (the QR), or by a code alone (typed). Null when it
+     * leads nowhere. Only the invitation's id is checked here, not its code.
+     *
+     * @param  array{invitation_id?: mixed, family_id?: mixed, code?: mixed}  $input
+     * @return array{key: string, raw: string, payload: array<string, mixed>}|null
+     */
+    private function findInvitation(array $input): ?array
+    {
+        $invitationId = is_string($input['invitation_id'] ?? null) && $input['invitation_id'] !== '' ? $input['invitation_id'] : null;
+        $familyId = is_string($input['family_id'] ?? null) && $input['family_id'] !== '' ? $input['family_id'] : null;
+
+        if ($invitationId === null && ($code = InviteTotp::normalize($input['code'] ?? null)) !== null) {
+            $target = $this->redisRepository->getRedis(RedisKey::FamilyInviteCode->value.":{$code}");
+            [$familyId, $invitationId] = array_pad(explode('|', (string) $target, 2), 2, null);
+        }
+
+        if ($invitationId === null) {
+            return null;
+        }
+
+        $familyId ??= $this->redisRepository->getRedis(RedisKey::FamilyInvitationId->value.":{$invitationId}");
+
+        if (! is_string($familyId) || $familyId === '') {
+            return null;
+        }
+
+        $key = RedisKey::FamilyInvitation->value.":{$familyId}";
+        $raw = $this->redisRepository->getRedis($key);
+        $payload = json_decode((string) $raw, true);
+
+        if (! is_array($payload) || ! hash_equals((string) ($payload['id'] ?? ''), $invitationId)) {
+            return null;
+        }
+
+        return ['key' => $key, 'raw' => (string) $raw, 'payload' => $payload];
     }
 
     /**
@@ -251,7 +361,7 @@ class FamilyServiceImplement extends Service implements FamilyService
      *
      * @throws FamilyException
      */
-    public function responseInvitation(string $invitationId, string $familyId, string $token): array
+    public function responseInvitation(array $input, string $token): array
     {
         $user = JWTAuth::setToken($token)->user();
 
@@ -259,7 +369,20 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User not found');
         }
 
-        return DB::transaction(function () use ($user, $invitationId, $familyId) {
+        $invitation = $this->findInvitation($input);
+
+        if ($invitation === null) {
+            // Kept from the first invitations: a family with a live invitation and a wrong id.
+            $familyId = $input['family_id'] ?? null;
+            $hasLiveInvitation = is_string($familyId) && $familyId !== ''
+                && $this->redisRepository->getRedis(RedisKey::FamilyInvitation->value.":{$familyId}") !== null;
+
+            throw new FamilyException($hasLiveInvitation ? 'Family invitation not valid' : 'Family invitation not found');
+        }
+
+        $familyId = (string) $invitation['payload']['family'];
+
+        return DB::transaction(function () use ($user, $invitation, $familyId, $input) {
             // Held until the membership is written: see createFamily.
             $this->lockUser($user->id);
 
@@ -271,39 +394,38 @@ class FamilyServiceImplement extends Service implements FamilyService
                 throw new FamilyException('You only can join one family');
             }
 
-            return $this->joinWithInvitation($user->id, $invitationId, $familyId);
+            return $this->joinWithInvitation($user->id, $invitation, $familyId, $input['code'] ?? null);
         });
     }
 
     /**
+     * @param  array{key: string, raw: string, payload: array<string, mixed>}  $invitation
+     *
      * @throws FamilyException
      */
-    private function joinWithInvitation(string $userId, string $invitationId, string $familyId): array
+    private function joinWithInvitation(string $userId, array $invitation, string $familyId, mixed $code): array
     {
-        $invitationKey = RedisKey::FamilyInvitation->value.":{$familyId}";
-        $storedInvitation = $this->redisRepository->getRedis(key: $invitationKey);
-
-        if ($storedInvitation == null) {
-            throw new FamilyException('Family invitation not found');
-        }
-
-        $familyInvitation = json_decode($storedInvitation, true);
-
-        if (! is_array($familyInvitation) || ! hash_equals((string) ($familyInvitation['id'] ?? ''), $invitationId)) {
-            throw new FamilyException('Family invitation not valid');
-        }
+        ['key' => $invitationKey, 'raw' => $storedInvitation, 'payload' => $familyInvitation] = $invitation;
 
         // Redis expires the key at the same moment; this only covers its clock drifting from ours.
         if (isset($familyInvitation['expires_at']) && now()->getTimestamp() >= (int) $familyInvitation['expires_at']) {
             throw new FamilyException('Family invitation not found');
         }
 
+        $timeBased = isset($familyInvitation['totp_seed']);
+
         // An invitation admits one person. Claiming it is an atomic compare-and-delete of
         // the invitation validated above: of two concurrent joins only one wins, and a
         // newer invitation stored in the meantime is left for its own recipient.
-        if (! $this->redisRepository->claimRedis($invitationKey, $storedInvitation)) {
+        $claimed = $timeBased
+            ? $this->claimWithCode($invitationKey, $storedInvitation, (string) $familyInvitation['totp_seed'], $code)
+            : $this->redisRepository->claimRedis($invitationKey, $storedInvitation);
+
+        if (! $claimed) {
             throw new FamilyException('Family invitation not found');
         }
+
+        $this->redisRepository->deleteRedis(RedisKey::FamilyInvitationId->value.":{$familyInvitation['id']}");
 
         if ($this->familyMemberRepository->isHasJoinedBefore($userId, $familyId)) {
             // Memberships ended by older code may still hold these.
@@ -332,21 +454,48 @@ class FamilyServiceImplement extends Service implements FamilyService
             'key_version' => $familyKey?->key_version,
             'key_status' => $memberKey ? 'granted' : 'pending',
             'has_secret_key' => (bool) $familyKey?->hasSecretKey(),
-        ];
+        ] + ($timeBased ? ['unseal_key' => $familyInvitation['unseal_key']] : []);
+    }
+
+    /**
+     * Claims a time-based invitation for a current code. Every guess first takes one of the
+     * invitation's OtpAttempts slots, so at most OtpAttempts::MAX_FAILURES codes are ever checked
+     * against it; a wrong code in the last slot burns the invitation.
+     *
+     * @throws FamilyException
+     */
+    private function claimWithCode(string $invitationKey, string $storedInvitation, string $seed, mixed $code): bool
+    {
+        $code = InviteTotp::normalize($code);
+
+        if ($code === null) {
+            throw new FamilyException('A join code is required for this invitation');
+        }
+
+        $slot = OtpAttempts::reserve($this->redisRepository, $invitationKey, $storedInvitation);
+
+        if ($slot === OtpAttempts::BURNED) {
+            throw new FamilyException('Too many invalid join codes, ask for a new invitation');
+        }
+
+        if ($slot === OtpAttempts::STALE) {
+            return false;
+        }
+
+        if (! InviteTotp::verify((string) base64_decode($seed, true), $code, now()->getTimestamp())) {
+            $burned = OtpAttempts::recordFailure($this->redisRepository, $invitationKey, $storedInvitation, $slot);
+
+            throw new FamilyException($burned ? 'Too many invalid join codes, ask for a new invitation' : 'Join code not valid');
+        }
+
+        return OtpAttempts::consume($this->redisRepository, $invitationKey, $storedInvitation);
     }
 
     public function invitationFamily(array $input): ?string
     {
-        $invitationId = $input['invitation_id'] ?? null;
-        $familyId = $input['family_id'] ?? null;
+        $family = $this->findInvitation($input)['payload']['family'] ?? null;
 
-        if (! is_string($invitationId) || ! is_string($familyId) || $invitationId === '' || $familyId === '') {
-            return null;
-        }
-
-        $stored = json_decode((string) $this->redisRepository->getRedis(RedisKey::FamilyInvitation->value.":{$familyId}"), true);
-
-        return is_array($stored) && hash_equals((string) ($stored['id'] ?? ''), $invitationId) ? $familyId : null;
+        return is_string($family) ? $family : null;
     }
 
     public function getPendingMembers(string $familyId): Collection

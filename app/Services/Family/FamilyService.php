@@ -59,17 +59,32 @@ interface FamilyService extends BaseService
     /**
      * @throws FamilyException
      */
-    public function inviteMember(string $familyId, string $token): array;
+    /**
+     * @param  array{id: string, totp_seed: string, unseal_key: string, sealed_preview: string}|null  $timeBased  Makes it a
+     *                                                                                                            time-based invitation (docs/encryption.md §9.3).
+     *
+     * @throws FamilyException
+     */
+    public function inviteMember(string $familyId, string $token, ?array $timeBased = null): array;
+
+    /**
+     * The sealed preview of a live time-based invitation, or null.
+     *
+     * @return array{id: string, family: string, sealed_preview: string, member_count: int, expires_at: string|null}|null
+     */
+    public function getInvitationPreview(string $invitationId): ?array;
 
     /**
      * Join a family. The membership is created immediately, but the family
      * private key is not available until an admin wraps it for this member
-     * (see getPendingMembers/grantMemberKey) — the client should poll
-     * getMyMemberKey until it's ready.
+     * (see getPendingMembers/grantMemberKey), or the member opens it with the
+     * Family Secret Key and stores their own wrap.
+     *
+     * @param  array{invitation_id?: mixed, family_id?: mixed, code?: mixed}  $input
      *
      * @throws FamilyException
      */
-    public function responseInvitation(string $invitationId, string $familyId, string $token): array;
+    public function responseInvitation(array $input, string $token): array;
 
     /**
      * The family a valid, unexpired invitation in $input leads to, or null. Reads only: it lets the

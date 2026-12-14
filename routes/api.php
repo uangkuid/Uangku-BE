@@ -124,6 +124,7 @@ Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:
 
     // Throttles come before the write lock, so a refused request never holds the family key row.
     Route::post('join', 'responseInvitation')->middleware(['throttle:family-join', 'family.writable:invitation']);
+    Route::get('invite/{invitationId}/preview', 'invitationPreview')->middleware('throttle:family-invite-preview');
 
     Route::middleware(['family'])->group(function () {
         Route::post('{id}/leave', 'leave')->middleware('family.writable:family,supersedes');

@@ -13,6 +13,7 @@ use App\Http\Resources\BaseResponse;
 use App\Http\Resources\PaginationResponse;
 use App\Models\Family;
 use App\Models\FamilyMember;
+use App\Rules\Base64Bytes;
 use App\Rules\EnvelopeV3;
 use App\Rules\RsaPublicKey;
 use App\Rules\SealedBlob;
@@ -27,6 +28,9 @@ use OpenApi\Attributes as OA;
 
 class FamilyController extends Controller
 {
+    /** Upper bound of a sealed invitation preview (two short names and their framing). */
+    private const SEALED_PREVIEW_MAX_BYTES = 2048;
+
     protected FamilyService $familyService;
 
     public function __construct(FamilyService $familyService)
@@ -469,25 +473,54 @@ class FamilyController extends Controller
     #[OA\Post(
         path: '/family/{id}/invite',
         summary: 'Invite a member to the family',
-        description: 'Requires family-admin role.',
+        description: 'Requires family-admin role. Replaces the family\'s previous invitation; it lives 300 seconds and '
+            .'admits one person. With totp_seed, unseal_key and sealed_preview (all three or none) it is a time-based '
+            .'invitation (docs/encryption.md §9.3): joining needs the current code, and only the member who joins is '
+            .'handed unseal_key. The server never sees the invite secret, the preview key or the Family Secret Key.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
+        requestBody: new OA\RequestBody(
+            required: false,
+            content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'id', type: 'string', format: 'uuid', description: 'Client-generated invitation id (lowercase UUID), required with the fields below: it is part of their AAD. 409 if taken'),
+                    new OA\Property(property: 'totp_seed', type: 'string', description: '32 bytes base64: HKDF(invite_secret, "uangku-invite-totp-v1")'),
+                    new OA\Property(property: 'unseal_key', type: 'string', description: '32 bytes base64: the random key that sealed the Family Secret Key in the QR'),
+                    new OA\Property(property: 'sealed_preview', type: 'string', description: 'Sealed blob under HKDF(invite_secret, "uangku-invite-preview-v1"), AAD uangku-invite-v1|preview|<id>'),
+                ]
+            )
+        ),
         responses: [
-            new OA\Response(response: 200, description: 'Success invite family member', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Business error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 200, description: '{ id, family, inviter_id, time_based, expired_at_datetime, expired_at_timestamp }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many requests', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function inviteMember(Request $request, string $id): JsonResponse
     {
+        $validator = Validator::make($request->all(), [
+            'id' => ['nullable', 'required_with:totp_seed', 'string', 'regex:'.EncryptionHelper::UUID_PATTERN],
+            'totp_seed' => ['nullable', 'required_with:id,unseal_key,sealed_preview', new Base64Bytes(32)],
+            'unseal_key' => ['nullable', 'required_with:totp_seed,sealed_preview', new Base64Bytes(32)],
+            'sealed_preview' => ['nullable', 'required_with:totp_seed,unseal_key', new SealedBlob(1, self::SEALED_PREVIEW_MAX_BYTES)],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(new BaseResponse(400, 'Failed to invite family member', $validator->errors()), 400);
+        }
+
         try {
             $familyInvitation = $this->familyService->inviteMember(
                 familyId: $id,
-                token: $request->bearerToken()
+                token: $request->bearerToken(),
+                timeBased: $request->filled('totp_seed') ? $request->only(['id', 'totp_seed', 'unseal_key', 'sealed_preview']) : null,
             );
 
             return response()->json(new BaseResponse(200, 'Success invite family member', $familyInvitation), 200);
+        } catch (FamilyConflictException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage(), $e->data), 409);
         } catch (FamilyException $e) {
             Log::error('Failed to invite family member: '.$e->getMessage());
 
@@ -499,34 +532,68 @@ class FamilyController extends Controller
         }
     }
 
+    #[OA\Get(
+        path: '/family/invite/{invitation_id}/preview',
+        summary: 'Preview a time-based family invitation',
+        description: 'For anyone signed in who holds the invitation id (from the QR). Returns the preview the inviting '
+            .'client sealed (family name, inviter name; opened with the preview key from the QR), the number of active '
+            .'members and when the invitation expires. 404 for an unknown, used or expired invitation, and for one '
+            .'that is not time-based.',
+        security: [['bearerAuth' => []]],
+        tags: ['Family'],
+        parameters: [new OA\Parameter(name: 'invitation_id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
+        responses: [
+            new OA\Response(response: 200, description: '{ id, family, sealed_preview, member_count, expires_at }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 404, description: 'No such invitation', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many requests', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function invitationPreview(string $invitationId): JsonResponse
+    {
+        $preview = $this->familyService->getInvitationPreview($invitationId);
+
+        if ($preview === null) {
+            return response()->json(new BaseResponse(404, 'Family invitation not found'), 404);
+        }
+
+        return response()->json(new BaseResponse(200, 'Success get family invitation preview.', $preview));
+    }
+
     #[OA\Post(
         path: '/family/join',
         summary: 'Respond to a family invitation',
         description: 'Rejected (400) while the user is an active member of a family. Former members of any family '
-            .'may join; returning to a family restores neither the old admin role nor the old wallet access.',
+            .'may join; returning to a family restores neither the old admin role nor the old wallet access. '
+            .'An invitation is found by invitation_id + family_id, by invitation_id alone (QR) or by code alone '
+            .'(typed). A time-based invitation needs code, its current 8-character join code (Crockford base32; '
+            .'I/L/O, spaces and dashes are folded), and admits 5 wrong codes before it is burned; the member who '
+            .'joins it gets unseal_key. Returns { id, family, role, public_key, key_version, key_status, '
+            .'has_secret_key, unseal_key? }.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['invitation_id', 'family_id'],
                 properties: [
                     new OA\Property(property: 'invitation_id', type: 'string'),
                     new OA\Property(property: 'family_id', type: 'string'),
+                    new OA\Property(property: 'code', type: 'string', example: '7K3M-9QXA'),
                 ]
             )
         ),
         responses: [
             new OA\Response(response: 200, description: 'Success response family invitation', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many requests', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function responseInvitation(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'invitation_id' => 'required|string',
-            'family_id' => 'required|string',
+            'invitation_id' => 'required_without:code|string',
+            'family_id' => 'sometimes|string',
+            'code' => 'required_without:invitation_id|string|max:32',
         ]);
 
         if ($validator->fails()) {
@@ -535,8 +602,7 @@ class FamilyController extends Controller
 
         try {
             $responseInvitation = $this->familyService->responseInvitation(
-                invitationId: $request->invitation_id,
-                familyId: $request->family_id,
+                input: $request->only(['invitation_id', 'family_id', 'code']),
                 token: $request->bearerToken(),
             );
 
