@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Exceptions\FamilyConflictException;
 use App\Exceptions\FamilyException;
 use App\Exceptions\FamilyRotationException;
 use App\Helpers\EncryptionHelper;
@@ -12,6 +13,7 @@ use App\Services\Family\FamilyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Tests\Concerns\BuildsFamilies;
@@ -208,6 +210,57 @@ class FamilyInviteTotpTest extends TestCase
 
         $this->assertDatabaseMissing('family_members', ['family' => $this->family->id, 'user' => $joiner->id]);
         $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])->assertOk();
+    }
+
+    /** A departure that lands between the claim and the rollback keeps the invitation cancelled. */
+    public function test_a_rolled_back_join_does_not_bring_back_an_invitation_a_departure_cancelled(): void
+    {
+        $invitationId = $this->invite();
+        $joiner = $this->createUser();
+
+        $this->rolledBack(function () use ($invitationId, $joiner) {
+            app(FamilyService::class)->responseInvitation(['invitation_id' => $invitationId, 'code' => $this->currentCode()], $this->tokenFor($joiner));
+
+            // What a departure committing meanwhile does to the family's cancellation generation.
+            Redis::incr("family-invitation-gen:{$this->family->id}");
+        });
+
+        $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Family invitation not found');
+    }
+
+    public function test_the_invitation_id_stays_reserved_until_the_join_commits(): void
+    {
+        $invitationId = $this->invite();
+        $other = $this->createFamily($otherAdmin = $this->createUser());
+
+        $this->rolledBack(function () use ($invitationId, $other, $otherAdmin) {
+            app(FamilyService::class)->responseInvitation(['invitation_id' => $invitationId, 'code' => $this->currentCode()], $this->tokenFor($this->createUser()));
+
+            try {
+                app(FamilyService::class)->inviteMember($other->id, $this->tokenFor($otherAdmin), $this->inviteBody($invitationId));
+                $this->fail('Another family took the id of an invitation a join had not committed yet.');
+            } catch (FamilyConflictException $e) {
+                $this->assertSame('invitation_id_taken', $e->data['reason']);
+            }
+        });
+
+        $this->asUser($this->createUser())->getJson("/api/family/invite/{$invitationId}/preview")->assertOk();
+    }
+
+    public function test_a_failed_replacement_puts_the_previous_invitation_back(): void
+    {
+        $first = $this->invite();
+        $second = (string) Str::uuid();
+
+        $this->failAuditInserts(function () use ($second) {
+            $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite", $this->inviteBody($second))
+                ->assertStatus(500);
+        });
+
+        $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $first, 'code' => $this->currentCode()])
+            ->assertOk();
     }
 
     public function test_a_departure_rolled_back_keeps_the_invitation(): void
