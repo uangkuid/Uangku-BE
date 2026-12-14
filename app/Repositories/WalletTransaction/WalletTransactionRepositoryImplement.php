@@ -121,6 +121,7 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                 'transaction_types.name as transaction_type_name',
                 'transactions.amount',
                 'transactions.note',
+                'transactions.revision',
                 'transactions.sub_categories',
                 'transactions.created_at',
                 'transactions.updated_at',

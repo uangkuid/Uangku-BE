@@ -29,6 +29,9 @@ use Ramsey\Uuid\Uuid;
 
 class FamilyServiceImplement extends Service implements FamilyService
 {
+    /** Lifetime of a family invitation, in seconds. */
+    public const INVITATION_TTL = 300;
+
     /**
      * don't change $this->mainRepository variable name
      * because used in extends service class
@@ -189,27 +192,27 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('Admin not recognized');
         }
 
+        // One lifetime for everything: what the client is told, the Redis TTL, and the check on join.
+        $expired = now()->addSeconds(self::INVITATION_TTL);
+
         $familyInvitation = [
             'id' => Uuid::uuid4()->toString(),
             'family' => $familyId,
             'inviter_id' => $admin->id,
+            'expires_at' => $expired->getTimestamp(),
         ];
 
-        $redisKey = RedisKey::FamilyInvitation;
-        $expired = now()->addSeconds(5 * 60);
-        $redisExpired = (5 * 60) + 10;
-
         $this->redisRepository->storeRedis(
-            key: "{$redisKey->value}:{$familyId}",
+            key: RedisKey::FamilyInvitation->value.":{$familyId}",
             value: json_encode($familyInvitation),
-            expire: $redisExpired // 5 minutes
+            expire: self::INVITATION_TTL
         );
 
         return [
             'id' => $familyInvitation['id'],
             'family' => $familyInvitation['family'],
             'inviter_id' => $familyInvitation['inviter_id'],
-            'expired_at_datetime' => $expired->toDateTimeString(),
+            'expired_at_datetime' => $expired->copy()->setTimezone('Asia/Jakarta')->toIso8601String(),
             'expired_at_timestamp' => $expired->getTimestamp(),
         ];
     }
@@ -255,6 +258,11 @@ class FamilyServiceImplement extends Service implements FamilyService
 
         if (! is_array($familyInvitation) || ! hash_equals((string) ($familyInvitation['id'] ?? ''), $invitationId)) {
             throw new FamilyException('Family invitation not valid');
+        }
+
+        // Redis expires the key at the same moment; this only covers its clock drifting from ours.
+        if (isset($familyInvitation['expires_at']) && now()->getTimestamp() >= (int) $familyInvitation['expires_at']) {
+            throw new FamilyException('Family invitation not found');
         }
 
         // An invitation admits one person. Claiming it is an atomic compare-and-delete of

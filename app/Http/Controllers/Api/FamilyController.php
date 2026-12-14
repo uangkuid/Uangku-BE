@@ -111,7 +111,7 @@ class FamilyController extends Controller
                 201,
                 'Family created successfully.',
                 $families
-            ));
+            ), 201);
         } catch (FamilyException $e) {
             DB::rollBack();
             Log::error('Failed to create family: '.$e->getMessage());
@@ -256,17 +256,19 @@ class FamilyController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['name', 'revision'],
+                required: ['name', 'revision', 'key_version'],
                 properties: [
                     new OA\Property(property: 'name', type: 'string'),
                     new OA\Property(property: 'revision', type: 'integer', description: 'Stored revision + 1'),
+                    new OA\Property(property: 'key_version', type: 'integer', description: 'The family key version name was sealed for (the stored one)'),
                 ]
             )
         ),
         responses: [
             new OA\Response(response: 200, description: 'Success update family', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'Revision is not stored + 1; data.revision is the stored one', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Revision is not stored + 1 (data.revision is the stored one); or '.self::KEY_VERSION_409_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 423, description: self::ROTATION_423_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]

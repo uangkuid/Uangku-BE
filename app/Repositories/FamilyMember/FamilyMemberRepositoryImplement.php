@@ -234,7 +234,7 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
                     ->where('wallet_accesses.is_active', '=', true);
             })
             ->where('family_members.family', $wallet->families)
-            ->where('family_members.status', 'active')
+            ->where('family_members.status', FamilyMemberStatus::Active)
             ->whereNull('wallet_accesses.users')
             ->with('users:id,name,email,avatar')
             ->paginate($perPage);

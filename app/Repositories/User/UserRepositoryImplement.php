@@ -2,6 +2,7 @@
 
 namespace App\Repositories\User;
 
+use App\Enums\FamilyMemberStatus;
 use App\Helpers\EncryptionHelper;
 use App\Models\User;
 use App\Models\UserKey;
@@ -66,12 +67,16 @@ class UserRepositoryImplement extends Eloquent implements UserRepository
             ->join('family_members as theirs', 'theirs.family', '=', 'mine.family')
             ->where('mine.user', $userId)
             ->where('theirs.user', $otherUserId)
+            ->where('mine.status', FamilyMemberStatus::Active)
+            ->where('theirs.status', FamilyMemberStatus::Active)
             ->exists();
 
         return $sharesFamily || DB::table('wallet_accesses as mine')
             ->join('wallet_accesses as theirs', 'theirs.wallets', '=', 'mine.wallets')
             ->where('mine.users', $userId)
             ->where('theirs.users', $otherUserId)
+            ->where('mine.is_active', true)
+            ->where('theirs.is_active', true)
             ->exists();
     }
 }
