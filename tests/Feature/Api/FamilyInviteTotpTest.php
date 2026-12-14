@@ -7,8 +7,11 @@ use App\Exceptions\FamilyException;
 use App\Exceptions\FamilyRotationException;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\InviteTotp;
+use App\Helpers\OtpAttempts;
 use App\Models\FamilyAuditLog;
+use App\Models\FamilyMember;
 use App\Models\User;
+use App\Repositories\Redis\RedisRepository;
 use App\Services\Family\FamilyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -261,6 +264,48 @@ class FamilyInviteTotpTest extends TestCase
 
         $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $first, 'code' => $this->currentCode()])
             ->assertOk();
+    }
+
+    /**
+     * Requests that read the invitation before its budget ran out (concurrent guesses) still each take
+     * an attempt before their code is compared: past the budget even a right code learns nothing.
+     */
+    public function test_past_the_attempt_budget_a_right_code_learns_nothing_about_a_rotation(): void
+    {
+        $invitationId = $this->invite();
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation", ['key_version' => 2])->assertOk();
+
+        // Five guesses in flight: every slot is taken, none answered yet, the invitation still stored.
+        $key = "family-invitation:{$this->family->id}";
+        $stored = (string) Redis::get($key);
+        for ($i = 0; $i < OtpAttempts::MAX_FAILURES; $i++) {
+            OtpAttempts::reserve(app(RedisRepository::class), $key, $stored);
+        }
+
+        $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Too many invalid join codes, ask for a new invitation');
+    }
+
+    /** A rollback callback runs even when a commit's outcome is unknown: the database decides. */
+    public function test_a_departure_the_database_kept_does_not_get_its_invitation_back(): void
+    {
+        $invitationId = $this->invite();
+
+        $this->rolledBack(function () {
+            // Runs first among the rollback callbacks: the departure turns out to be in the database.
+            // Registered in a nested transaction that commits first: Laravel runs the callbacks of
+            // committed children in order, ahead of the service's own (also in a child).
+            DB::transaction(fn () => DB::afterRollBack(
+                fn () => FamilyMember::where('family', $this->family->id)->where('user', $this->member->id)->update(['status' => 'Revoked'])
+            ));
+
+            app(FamilyService::class)->revokeMember($this->family->id, $this->member->id, $this->tokenFor($this->owner));
+        });
+
+        $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Family invitation not found');
     }
 
     public function test_a_departure_rolled_back_keeps_the_invitation(): void

@@ -525,7 +525,13 @@ class FamilyServiceImplement extends Service implements FamilyService
         // Nothing in the database is kept if the transaction rolls back after this point (here or
         // in the route's): the invitation is then given back for a retry, unless a newer one took
         // its place or a departure cancelled it since.
-        $this->onRollBack(fn () => $this->restoreInvitation($invitationKey, $storedInvitation, $idKey, $familyId, (int) ($familyInvitation['expires_at'] ?? 0), $generation));
+        // Only once the database says the join did not happen: a commit whose outcome is unknown
+        // (a lost connection) also runs rollback callbacks.
+        $this->onRollBack(function () use ($invitationKey, $storedInvitation, $idKey, $familyId, $familyInvitation, $generation, $userId) {
+            if ($this->membershipIsActive($userId, $familyId) === false) {
+                $this->restoreInvitation($invitationKey, $storedInvitation, $idKey, $familyId, (int) ($familyInvitation['expires_at'] ?? 0), $generation);
+            }
+        });
 
         return [
             'id' => $familyInvitation['id'],
@@ -559,15 +565,26 @@ class FamilyServiceImplement extends Service implements FamilyService
                 throw new FamilyException('A join code is required for this invitation');
             }
 
-            // A wrong code is answered as one (claimWithCode takes its attempt slot and throws)
-            // before anything about the family, such as a rotation in progress, is told. It checks the
-            // code at the same $now, so it can only refuse it: it never claims the invitation here.
-            if (! InviteTotp::verify((string) base64_decode((string) $familyInvitation['totp_seed'], true), $normalized, $now)) {
-                $this->claimWithCode($invitationKey, $storedInvitation, (string) $familyInvitation['totp_seed'], $code, $now);
+            // An attempt is taken before the code is compared, whoever asks and however many ask at
+            // once: no answer that depends on the code (a 423 below, a membership refusal) is given
+            // past the invitation's budget. A right code hands its slot back; the claim takes one again.
+            $slot = OtpAttempts::reserve($this->redisRepository, $invitationKey, $storedInvitation);
 
-                // Reached only when the invitation changed meanwhile (claimWithCode found it stale).
+            if ($slot === OtpAttempts::BURNED) {
+                throw new FamilyException('Too many invalid join codes, ask for a new invitation');
+            }
+
+            if ($slot === OtpAttempts::STALE) {
                 throw new FamilyException('Family invitation not found');
             }
+
+            if (! InviteTotp::verify((string) base64_decode((string) $familyInvitation['totp_seed'], true), $normalized, $now)) {
+                $burned = OtpAttempts::recordFailure($this->redisRepository, $invitationKey, $storedInvitation, $slot);
+
+                throw new FamilyException($burned ? 'Too many invalid join codes, ask for a new invitation' : 'Join code not valid');
+            }
+
+            OtpAttempts::release($this->redisRepository, $invitationKey, $storedInvitation);
         }
 
         // The rotation gate, under the family key lock, on every join that can succeed: the route's
@@ -613,16 +630,12 @@ class FamilyServiceImplement extends Service implements FamilyService
     {
         $payload = $this->findInvitation($input)['payload'] ?? null;
 
-        // A time-based invitation names its family (and with it the family's rotation state) only to
-        // a request with a current code. A wrong code is not counted here: the request goes on to the
-        // join itself, which takes an attempt slot for it (claimWithCode), so the limit still holds.
+        // A time-based invitation never names its family here: telling a request anything that
+        // depends on its code (a 423, a deadline) would compare the code without spending one of the
+        // invitation's attempts. The join itself reserves an attempt first, then checks the code, then
+        // the rotation (assertJoinable).
         if (isset($payload['totp_seed'])) {
-            $code = InviteTotp::normalize($input['code'] ?? null);
-            $seed = base64_decode((string) $payload['totp_seed'], true);
-
-            if ($code === null || $seed === false || ! InviteTotp::verify($seed, $code, now()->getTimestamp())) {
-                return null;
-            }
+            return null;
         }
 
         $family = $payload['family'] ?? null;
@@ -1062,7 +1075,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             // Last, once nothing above can fail: a departure that rolls back keeps the invitation.
             // A join cannot use it in between, because it waits on the family key row this request
             // holds (EnsureFamilyWritable, supersedes).
-            $this->cancelInvitation($familyId);
+            $this->cancelInvitation($familyId, $userId);
         });
     }
 
@@ -1125,7 +1138,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             FamilyAuditLog::record($familyId, FamilyAuditLog::LEFT, $user->id, $user->id);
 
             // Last, as in revokeMember.
-            $this->cancelInvitation($familyId);
+            $this->cancelInvitation($familyId, $user->id);
         });
     }
 
@@ -1133,7 +1146,7 @@ class FamilyServiceImplement extends Service implements FamilyService
      * Cancel the family's open invitation, so that someone who is no longer a
      * member can only come back with one issued afterwards.
      */
-    private function cancelInvitation(string $familyId): void
+    private function cancelInvitation(string $familyId, string $departingUserId): void
     {
         $key = RedisKey::FamilyInvitation->value.":{$familyId}";
 
@@ -1165,8 +1178,23 @@ class FamilyServiceImplement extends Service implements FamilyService
 
         // The departure is only final when the surrounding transaction commits (the route's,
         // family.writable): if it rolls back, the invitation comes back as it was, unless another
-        // departure cancelled it since.
-        $this->onRollBack(fn () => $this->restoreInvitation($key, $raw, $idKey, $familyId, (int) ($payload['expires_at'] ?? 0), $generation));
+        // departure cancelled it since. Only once the database says the departure did not happen: a
+        // commit whose outcome is unknown (a lost connection) also runs rollback callbacks.
+        $this->onRollBack(function () use ($key, $raw, $idKey, $familyId, $payload, $generation, $departingUserId) {
+            if ($this->membershipIsActive($departingUserId, $familyId) === true) {
+                $this->restoreInvitation($key, $raw, $idKey, $familyId, (int) ($payload['expires_at'] ?? 0), $generation);
+            }
+        });
+    }
+
+    /** Whether the membership is active, read fresh; null when the database cannot say. */
+    private function membershipIsActive(string $userId, string $familyId): ?bool
+    {
+        try {
+            return $this->familyMemberRepository->isHasAccess($userId, $familyId);
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     private function invitationGenerationKey(string $familyId): string

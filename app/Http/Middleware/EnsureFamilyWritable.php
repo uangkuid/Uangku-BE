@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Exceptions\FamilyRotationException;
+use App\Exceptions\RefusedChange;
 use App\Http\Resources\BaseResponse;
 use App\Models\Wallet;
 use App\Services\Family\FamilyService;
@@ -11,7 +12,6 @@ use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
-use Throwable;
 
 /**
  * Write lock for family data during a key rotation (docs/encryption.md §9): `423` + `data.expires_at`
@@ -98,29 +98,29 @@ class EnsureFamilyWritable
      */
     private function supersede(string $familyId, Request $request, Closure $next, bool $requiresAdmin): Response
     {
-        DB::beginTransaction();
-
+        // DB::transaction, not a hand-written begin/commit: a commit that fails then still runs the
+        // rollback callbacks (an invitation a departure took is given back, FamilyService).
         try {
-            $this->familyRotationService->supersede($familyId);
+            return DB::transaction(function () use ($familyId, $request, $next, $requiresAdmin) {
+                $this->familyRotationService->supersede($familyId);
 
-            // Rechecked under the family key lock every supersede takes: a caller demoted by an
-            // earlier revoke (which held this lock) can no longer demote anyone or drop a rotation.
-            if ($requiresAdmin && ! $this->familyService->isHasAdminAccess($familyId, (string) $request->bearerToken())) {
-                DB::rollBack();
+                // Rechecked under the family key lock every supersede takes: a caller demoted by an
+                // earlier revoke (which held this lock) can no longer demote anyone or drop a rotation.
+                if ($requiresAdmin && ! $this->familyService->isHasAdminAccess($familyId, (string) $request->bearerToken())) {
+                    throw new RefusedChange(response()->json(new BaseResponse(403, 'You not have permission admin access on family!'), 403));
+                }
 
-                return response()->json(new BaseResponse(403, 'You not have permission admin access on family!'), 403);
-            }
+                $response = $next($request);
 
-            $response = $next($request);
-        } catch (Throwable $e) {
-            DB::rollBack();
+                if (! $response->isSuccessful()) {
+                    throw new RefusedChange($response);
+                }
 
-            throw $e;
+                return $response;
+            });
+        } catch (RefusedChange $refused) {
+            return $refused->response;
         }
-
-        $response->isSuccessful() ? DB::commit() : DB::rollBack();
-
-        return $response;
     }
 
     private function familyId(Request $request, string $source): ?string
