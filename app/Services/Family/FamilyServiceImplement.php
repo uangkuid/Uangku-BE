@@ -518,20 +518,21 @@ class FamilyServiceImplement extends Service implements FamilyService
 
         $idKey = RedisKey::FamilyInvitationId->value.":{$familyInvitation['id']}";
 
-        // The id stays reserved for this family until the join commits, so no other family can take
-        // it while a rollback could still bring the invitation back.
-        $this->onCommit(fn () => $this->redisRepository->claimRedis($idKey, $familyId));
-
-        // Nothing in the database is kept if the transaction rolls back after this point (here or
-        // in the route's): the invitation is then given back for a retry, unless a newer one took
-        // its place or a departure cancelled it since.
-        // Only once the database says the join did not happen: a commit whose outcome is unknown
-        // (a lost connection) also runs rollback callbacks.
+        // Registered first, right after the claim, so nothing that follows can fail before it is in
+        // place. Nothing in the database is kept if the transaction rolls back after this point (here
+        // or in the route's): the invitation is then given back for a retry, unless a newer one took
+        // its place or a departure cancelled it since. Only once the database says the join did not
+        // happen: a commit whose outcome is unknown (a lost connection) also runs rollback callbacks.
         $this->onRollBack(function () use ($invitationKey, $storedInvitation, $idKey, $familyId, $familyInvitation, $generation, $userId) {
             if ($this->membershipIsActive($userId, $familyId) === false) {
                 $this->restoreInvitation($invitationKey, $storedInvitation, $idKey, $familyId, (int) ($familyInvitation['expires_at'] ?? 0), $generation);
             }
         });
+
+        // The id stays reserved for this family until the join commits, so no other family can take
+        // it while a rollback could still bring the invitation back. Released after the commit: a
+        // failure there cannot touch the database outcome.
+        $this->onCommit(fn () => $this->redisRepository->claimRedis($idKey, $familyId));
 
         return [
             'id' => $familyInvitation['id'],
