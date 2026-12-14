@@ -267,8 +267,9 @@ class FamilyInviteTotpTest extends TestCase
         $this->rolledBack(function () use ($invitationId, $joiner) {
             app(FamilyService::class)->responseInvitation(['invitation_id' => $invitationId, 'code' => $this->currentCode()], $this->tokenFor($joiner));
 
-            // What a departure committing meanwhile does to the family's cancellation generation.
-            Redis::incr("family-invitation-gen:{$this->family->id}");
+            // A real departure between the claim and the rollback, committed in its own (nested)
+            // transaction: the service's own revoke path, not a hand-made generation bump.
+            app(FamilyService::class)->revokeMember($this->family->id, $this->member->id, $this->tokenFor($this->owner));
         });
 
         $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
