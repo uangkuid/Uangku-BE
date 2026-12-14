@@ -169,6 +169,7 @@ interface FamilyService extends BaseService
         array $memberKeys,
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
+        ?int $secretGeneration = null,
     ): void;
 
     public function grantAdmin(string $familyId, string $userId, string $token): void;

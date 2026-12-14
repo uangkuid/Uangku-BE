@@ -2,12 +2,15 @@
 
 namespace Tests\Feature\Api;
 
+use App\Exceptions\FamilyException;
+use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
 use App\Models\Family;
 use App\Models\FamilyAuditLog;
 use App\Models\FamilyKey;
 use App\Models\FamilyMemberKey;
 use App\Models\User;
+use App\Services\Family\FamilyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\BuildsFamilies;
 use Tests\Concerns\CryptoFixtures;
@@ -86,7 +89,7 @@ class FamilySecretKeyTest extends TestCase
             try {
                 EncryptionHelper::aesGcmDecrypt($wrap, $kek, $aad);
                 $this->fail('The wrap opened under the wrong context.');
-            } catch (\Throwable) {
+            } catch (SecurityException) {
                 $this->addToAssertionCount(1);
             }
         }
@@ -145,6 +148,7 @@ class FamilySecretKeyTest extends TestCase
         $this->rotateFamilyKey($this->owner, $this->family, $ownerKey, self::rsaPublicKey('b'), 2, [
             'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 1, $newPrivateKey),
             'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 1,
         ])->assertOk();
 
         $wrap = $this->asUser($this->owner)->getJson("/api/family/{$this->family->id}/secret-wrap")
@@ -160,6 +164,79 @@ class FamilySecretKeyTest extends TestCase
         ));
     }
 
+    public function test_a_rotation_refuses_a_wrap_made_for_an_older_secret_generation(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+        $ownerKey = [['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->owner)]];
+
+        // The secret changes while a rotation is being prepared with the generation-1 wrap.
+        $this->asUser($this->owner)->putJson("/api/family/{$this->family->id}/secret", [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 1, 2),
+            'secret_kek' => self::envelope($this->owner->id),
+            'key_version' => 1,
+            'secret_generation' => 2,
+        ])->assertOk();
+
+        $this->rotateFamilyKey($this->owner, $this->family, $ownerKey, self::rsaPublicKey('b'), 2, [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 1),
+            'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 1,
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('data.reason', 'secret_generation_changed')
+            ->assertJsonPath('data.secret_generation', 2);
+
+        $this->assertSame(1, (int) FamilyKey::where('family', $this->family->id)->value('key_version'));
+    }
+
+    public function test_only_admins_get_the_sealed_kek_with_the_wrap(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+        $this->joinThroughInvitation($this->member);
+        $kek = FamilyKey::where('family', $this->family->id)->value('secret_kek');
+
+        $this->asUser($this->owner)->getJson("/api/family/{$this->family->id}/secret-wrap")
+            ->assertOk()
+            ->assertJsonPath('data.secret_kek', $kek);
+
+        $this->asUser($this->member)->getJson("/api/family/{$this->family->id}/secret-wrap")
+            ->assertOk()
+            ->assertJsonMissingPath('data.secret_kek');
+    }
+
+    /**
+     * The route checks run before the family key lock; the service checks again under it, so a
+     * departure or demotion that lands in between is seen. Called on the service directly, as if
+     * the route check had already passed.
+     */
+    public function test_membership_and_admin_role_are_checked_again_under_the_lock(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+        $this->joinThroughInvitation($this->member);
+        $admin = $this->createUser();
+        $this->joinThroughInvitation($admin);
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/admin", ['user_id' => $admin->id])->assertOk();
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/admin/{$admin->id}/revoke")->assertOk();
+        $this->depart($this->member, 'revoke');
+
+        $service = app(FamilyService::class);
+        $refused = function (callable $call): void {
+            try {
+                $call();
+                $this->fail('The service acted for a caller who lost access.');
+            } catch (FamilyException $e) {
+                $this->assertSame(403, $e->getCode());
+            }
+        };
+
+        $refused(fn () => $service->getSecretWrap($this->family->id, $this->member->id));
+        $refused(fn () => $service->selfGrantKey($this->family->id, $this->member->id, self::envelope($this->member->id), 1, $this->recipientKey($this->member)));
+        $refused(fn () => $service->changeSecretKey($this->family->id, $admin->id, $this->secretWrap($this->family->id, 1, 2), self::envelope($admin->id), 1, 2));
+
+        $this->assertDatabaseMissing('family_member_keys', ['family' => $this->family->id, 'users' => $this->member->id]);
+        $this->assertSame(1, (int) FamilyKey::where('family', $this->family->id)->value('secret_generation'));
+    }
+
     public function test_a_rotation_cannot_add_a_secret_wrap_to_a_family_without_one(): void
     {
         $this->family = $this->createFamily($this->owner);
@@ -168,6 +245,7 @@ class FamilySecretKeyTest extends TestCase
         $this->rotateFamilyKey($this->owner, $this->family, $ownerKey, self::rsaPublicKey('b'), 2, [
             'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 1),
             'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 1,
         ])
             ->assertStatus(409)
             ->assertJsonPath('data.reason', 'no_secret_key');

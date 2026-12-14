@@ -61,6 +61,7 @@ interface FamilyRotationService extends BaseService
         array $memberKeys,
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
+        ?int $secretGeneration = null,
     ): void;
 
     /**

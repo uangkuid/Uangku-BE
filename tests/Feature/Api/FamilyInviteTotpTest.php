@@ -4,9 +4,11 @@ namespace Tests\Feature\Api;
 
 use App\Helpers\EncryptionHelper;
 use App\Helpers\InviteTotp;
+use App\Models\FamilyAuditLog;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Tests\Concerns\BuildsFamilies;
 use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
@@ -106,6 +108,52 @@ class FamilyInviteTotpTest extends TestCase
         $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $invitationId, 'family_id' => $this->family->id])
             ->assertStatus(400)
             ->assertJsonPath('message', 'A join code is required for this invitation');
+    }
+
+    public function test_without_a_current_code_the_join_learns_nothing_about_a_rotation(): void
+    {
+        $invitationId = $this->invite();
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation", ['key_version' => 2])->assertOk();
+        $joiner = $this->createUser();
+
+        // No 423 and no rotation deadline: the request is answered as a join with a wrong code.
+        $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => 'AAAAAAAA'])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Join code not valid');
+
+        $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+            ->assertStatus(423);
+    }
+
+    public function test_a_failed_publication_leaves_the_invitation_id_free(): void
+    {
+        $invitationId = (string) Str::uuid();
+
+        // The audit insert fails after the invitation was published in Redis.
+        $this->failAuditInserts(function () use ($invitationId) {
+            $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite", $this->inviteBody($invitationId))
+                ->assertStatus(500);
+        });
+
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite", $this->inviteBody($invitationId))
+            ->assertOk()
+            ->assertJsonPath('data.id', $invitationId);
+    }
+
+    public function test_a_join_that_fails_to_record_keeps_the_invitation(): void
+    {
+        $invitationId = $this->invite();
+        $joiner = $this->createUser();
+
+        $this->failAuditInserts(function () use ($joiner, $invitationId) {
+            $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+                ->assertStatus(500);
+        });
+
+        $this->assertDatabaseMissing('family_members', ['family' => $this->family->id, 'user' => $joiner->id]);
+
+        $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+            ->assertOk();
     }
 
     public function test_five_wrong_codes_burn_the_invitation(): void
@@ -221,6 +269,18 @@ class FamilyInviteTotpTest extends TestCase
                 InviteTotp::aad('preview', $invitationId),
             ),
         ];
+    }
+
+    /** Runs $request while every family audit insert throws, as a failing database would. */
+    private function failAuditInserts(callable $request): void
+    {
+        FamilyAuditLog::creating(fn () => throw new RuntimeException('audit insert failed'));
+
+        try {
+            $request();
+        } finally {
+            FamilyAuditLog::flushEventListeners();
+        }
     }
 
     private function totpSeed(): string

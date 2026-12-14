@@ -145,8 +145,9 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         array $memberKeys,
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
+        ?int $secretGeneration = null,
     ): void {
-        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek) {
+        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration) {
             $familyKey = $this->lockFamilyKey($familyId);
             $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
 
@@ -175,7 +176,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
 
             $this->apply($manifest, $staged);
 
-            $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek);
+            $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration);
 
             if (! $this->mainRepository->deleteRotation($rotation)) {
                 throw new FamilyRotationException('No family key rotation in progress', 404);
@@ -189,21 +190,26 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     {
         // Under the family key lock a commit holds: an abort either lands before the commit (which
         // then finds no rotation) or after it, and then reports that nothing was in progress.
-        $aborted = DB::transaction(function () use ($familyId) {
+        $aborted = DB::transaction(function () use ($familyId, $userId) {
             $this->lockFamilyKey($familyId);
 
             $rotation = $this->mainRepository->findActive($familyId, lock: true);
             $this->mainRepository->deleteExpired($familyId);
 
-            return $rotation !== null && $this->mainRepository->deleteRotation($rotation);
+            $aborted = $rotation !== null && $this->mainRepository->deleteRotation($rotation);
+
+            // In the transaction: an abort without its audit row is rolled back with it.
+            if ($aborted) {
+                FamilyAuditLog::record($familyId, FamilyAuditLog::ROTATION_ABORTED, $userId);
+            }
+
+            return $aborted;
         });
 
         // Thrown after the transaction, so the cleanup of an expired rotation is kept.
         if (! $aborted) {
             throw new FamilyRotationException('No family key rotation in progress', 404);
         }
-
-        FamilyAuditLog::record($familyId, FamilyAuditLog::ROTATION_ABORTED, $userId);
     }
 
     public function supersede(string $familyId): void

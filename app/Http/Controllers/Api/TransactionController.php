@@ -82,7 +82,8 @@ class TransactionController extends Controller
             categoryId: request()->get('category_id'),
             transactionTypeId: request()->get('transaction_type_id'),
             walletId: request()->get('wallet_id'),
-            perPage: request()->get('per_page', 10),
+            // The validated value: request()->get() would prefer a query string over the body that was checked.
+            perPage: (int) ($validator->validated()['per_page'] ?? 10),
         );
 
         return response()->json(new PaginationResponse(

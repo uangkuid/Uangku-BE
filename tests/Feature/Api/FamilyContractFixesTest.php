@@ -9,7 +9,10 @@ use App\Models\TransactionType;
 use App\Models\UserKey;
 use App\Models\WalletTransaction;
 use App\Services\Family\FamilyServiceImplement;
+use App\Services\Transaction\TransactionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Tests\Concerns\BuildsFamilies;
 use Tests\Concerns\CryptoFixtures;
@@ -119,6 +122,24 @@ class FamilyContractFixesTest extends TestCase
             ]))
             ->assertStatus(400)
             ->assertJsonStructure(['data' => ['per_page']]);
+    }
+
+    /** The page size used is the one validated: a query value cannot override a checked body value. */
+    public function test_the_transaction_list_uses_the_validated_page_size(): void
+    {
+        $this->mock(TransactionService::class)
+            ->shouldReceive('getTransactionPaging')
+            ->once()
+            ->withArgs(fn (...$args) => ($args[8] ?? null) === 7)
+            ->andReturn(JsonResource::collection(new LengthAwarePaginator([], 0, 7)));
+
+        $this->asUser($this->owner)
+            ->json('GET', '/api/transaction?per_page=10000', [
+                'start_date' => now()->subDay()->toDateString(),
+                'end_date' => now()->addDay()->toDateString(),
+                'per_page' => 7,
+            ])
+            ->assertOk();
     }
 
     /** §5.2 audit: a former member is no longer someone whose keys you need. */

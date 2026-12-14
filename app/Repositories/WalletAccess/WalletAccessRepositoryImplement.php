@@ -5,6 +5,7 @@ namespace App\Repositories\WalletAccess;
 use App\Enums\RoleWallet;
 use App\Models\WalletAccess;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Implementations\Eloquent;
 
 class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRepository
@@ -31,7 +32,10 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
     {
         // A family's wallets, or the personal ones. usable() already requires an active membership
         // for a family wallet, so a family the user is not in lists nothing.
-        return $this->model
+        // One read transaction: InnoDB's consistent snapshot (REPEATABLE READ) makes the wallet rows
+        // and the eager-loaded key_version come from the same commit, so a rotation landing between
+        // the queries can never pair old ciphertext with the new key_version.
+        return DB::transaction(fn () => $this->model
             ->select('id', 'users', 'wallets', 'role', 'is_active', 'created_at', 'updated_at')
             ->usable()
             ->where('users', $userId)
@@ -43,7 +47,7 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
                 'wallet.familyKey:id,family,key_version',
             ])
             ->orderBy('created_at')
-            ->paginate($perPage);
+            ->paginate($perPage));
     }
 
     /**

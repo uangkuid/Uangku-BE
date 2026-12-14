@@ -771,8 +771,10 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
      snapshot baru ditambahkan.
    - Key family dan wrap anggota diganti dengan aturan §9 (cakupan wrap, `recipient_public_key`, kunci baris).
    - Family yang punya Family Secret Key (§9.2) juga wajib mengirim `secret_wrapped_private_key` dan `secret_kek`
-     untuk key baru (`key_version` baru, `secret_generation` tetap). Tanpa keduanya → `409` dengan
-     `data.reason = secret_wrap_required`; mengirimnya untuk family tanpa Secret Key → `409` dengan
+     untuk key baru (`key_version` baru, `secret_generation` tetap), plus `secret_generation` yang dipakai untuk
+     menyegel wrap itu. Tanpa keduanya → `409` dengan `data.reason = secret_wrap_required`; generation yang sudah
+     berganti → `409` dengan `data.reason = secret_generation_changed` dan `data.secret_generation` (segel ulang
+     dengan Secret Key terbaru); mengirimnya untuk family tanpa Secret Key → `409` dengan
      `data.reason = no_secret_key`.
    - `rotation_required_at` dikosongkan.
    - Rotasi ditutup dan staging dihapus.
@@ -862,16 +864,18 @@ secret_kek = envelope v3 (§4.3) berisi KEK, konteks (family_keys, <family id>, 
 ```
 
 `secret_kek` disegel ke family key sehingga admin bisa membuat wrap untuk `key_version` baru saat rotasi tanpa mengetik
-Secret Key. `secret_generation` dimulai dari 1 dan naik setiap kali Secret Key diganti; 0 berarti family belum punya
+Secret Key. Admin mengambilnya lewat `GET /family/{id}/secret-wrap` (field `secret_kek`, hanya untuk admin), dalam
+satu snapshot dengan `key_version` dan `secret_generation`: buka family key lama (lewat `my-key`), buka `secret_kek`
+dengan key itu, lalu segel wrap untuk key baru dengan KEK tersebut dan `secret_generation` yang sama. `secret_generation` dimulai dari 1 dan naik setiap kali Secret Key diganti; 0 berarti family belum punya
 Secret Key. Referensi PHP: `EncryptionHelper::familySecretKek()` dan `familySecretWrapAad()`.
 
 | Endpoint | Siapa | Isi |
 |---|---|---|
 | `POST /family` | pembuat | `secret_wrapped_private_key` + `secret_kek` opsional (keduanya atau tidak sama sekali), untuk `key_version` 1 dan `secret_generation` 1 |
-| `GET /family/{id}/secret-wrap` | anggota `Active` | `{ public_key, key_version, secret_generation, secret_wrapped_private_key }`, selalu versi terbaru; `404` bila tidak ada Secret Key; throttle 5/menit dan 30/jam per user; tercatat di `family_audit_logs` |
+| `GET /family/{id}/secret-wrap` | anggota `Active` | `{ public_key, key_version, secret_generation, secret_wrapped_private_key, secret_kek (hanya admin) }`, selalu versi terbaru; keanggotaan dicek ulang di bawah kunci baris family key (`403` bila sudah keluar); `404` bila tidak ada Secret Key; throttle 5/menit dan 30/jam per user; tercatat di `family_audit_logs` |
 | `POST /family/{id}/my-key` | anggota `Active` tanpa wrap | `{ wrapped_private_key (env, kid = diri sendiri, untuk public key sendiri), key_version, recipient_public_key }`; `409` `already_granted`, `no_secret_key`, `data.key_version`, `data.user_id` |
 | `PUT /family/{id}/secret` | admin | `{ secret_wrapped_private_key, secret_kek, key_version, secret_generation (tersimpan + 1) }`; `409` + `data.secret_generation` |
-| `POST /family/{id}/rotation/commit` | admin pemulai | wajib membawa wrap baru bila family punya Secret Key (§9.1) |
+| `POST /family/{id}/rotation/commit` | admin pemulai | wajib membawa wrap baru dan `secret_generation`-nya bila family punya Secret Key (§9.1) |
 
 Alur anggota baru: join (§9.3), `GET secret-wrap`, turunkan KEK dari Secret Key (dari QR, atau diketik di "Enter
 Family Key"), buka wrap, cocokkan public key hasilnya dengan `public_key`, lalu simpan wrap pribadi lewat
@@ -974,7 +978,7 @@ flowchart LR
 | `POST /family/join`                     | `{ invitation_id, family_id }`, `{ invitation_id, code }` atau `{ code }` (undangan sekali pakai; throttle 10/menit)            | `{ id, family, role, public_key, key_version, key_status, has_secret_key, unseal_key? }` |
 | `POST /family/{id}/leave`               | —                                                                                                                              | ok; `409` + `data.reason = last_admin` bila admin `Active` terakhir dan masih ada anggota lain |
 | `GET /family/{id}/my-key`               | —                                                                                                                              | `{ public_key, wrapped_private_key?, key_version, key_status, rotation_required_at, has_secret_key, secret_generation }` |
-| `GET /family/{id}/secret-wrap`          | — (§9.2)                                                                                                                       | `{ public_key, key_version, secret_generation, secret_wrapped_private_key }`  |
+| `GET /family/{id}/secret-wrap`          | — (§9.2)                                                                                                                       | `{ public_key, key_version, secret_generation, secret_wrapped_private_key, secret_kek (admin) }`  |
 | `POST /family/{id}/my-key`              | `{ wrapped_private_key (env), key_version, recipient_public_key }` (§9.2)                                                      | ok; `409`                                                                      |
 | `PUT /family/{id}/secret` (admin)       | `{ secret_wrapped_private_key, secret_kek (env), key_version, secret_generation }` (§9.2)                                      | `{ secret_generation }`; `409`                                                |
 | `GET /family/{id}/pending-keys` (admin) | —                                                                                                                              | `[{ user_id, public_key, sign_public_key }]`                                  |
@@ -982,7 +986,7 @@ flowchart LR
 | `POST /family/{id}/rotation` (admin)    | `{ key_version }` (tersimpan + 1)                                                                                              | `{ id, key_version, expires_at }`; `409` + `data.expires_at` bila sudah ada rotasi; `409` + `data.key_version` |
 | `GET /family/{id}/rotation/records` (admin pemulai) | `?page, per_page ≤ 200`                                                                                             | `{ data: [{ table, record_id, field, scope, revision, envelope }], meta }`     |
 | `POST /family/{id}/rotation/records` (admin pemulai) | `{ records: [{ table, record_id, field, revision, envelope (env) }] }` (≤ 200)                                    | `{ staged }`; `400` bila bukan data hidup family ini; `409` + `data.revision` bila record berubah |
-| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}], secret_wrapped_private_key?, secret_kek? }` (wajib semua pemegang kunci; wrap Secret Key wajib bila family punya, §9.2) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
+| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}], secret_wrapped_private_key?, secret_kek?, secret_generation? }` (wajib semua pemegang kunci; wrap Secret Key wajib bila family punya, §9.2) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
 | `DELETE /family/{id}/rotation` (admin)  | —                                                                                                                              | ok; staging dihapus, kunci tulis lepas                                        |
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id?, key_version? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `GET /wallet`                           | `?family_id=` (hanya wallet family itu; tanpa = wallet personal)                                                               | item + `family_id`, `key_version` (null untuk personal), `role`; `meta.total_page` = jumlah halaman |

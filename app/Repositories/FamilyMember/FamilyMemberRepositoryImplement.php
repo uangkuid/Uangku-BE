@@ -284,9 +284,12 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
                 'family_members.family',
                 'family_members.role',
                 'family_members.status',
+                'family_members.display_name',
+                'family_members.display_name_revision',
                 'family_members.created_at',
                 'family_members.updated_at',
             ])
+            ->addSelect(['has_key' => $this->memberKeyExists()])
             ->leftJoin('wallet_accesses', function ($join) use ($walletId) {
                 $join->on('wallet_accesses.users', '=', 'family_members.user')
                     ->where('wallet_accesses.wallets', '=', $walletId)

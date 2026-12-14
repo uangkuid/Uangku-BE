@@ -37,7 +37,7 @@ class FamilySecretController extends Controller
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         responses: [
-            new OA\Response(response: 200, description: '{ public_key, key_version, secret_generation, secret_wrapped_private_key }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 200, description: '{ public_key, key_version, secret_generation, secret_wrapped_private_key, secret_kek (admins only) }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 403, description: 'Not an active member', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'The family has no Family Secret Key', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 429, description: 'Too many requests', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -188,8 +188,10 @@ class FamilySecretController extends Controller
             return response()->json(new BaseResponse(409, $e->getMessage(), $e->data), 409);
         } catch (FamilyException $e) {
             Log::error("Failed to {$action}: ".$e->getMessage());
+            // 403: the caller lost the membership (or admin role) the route checked, before the lock.
+            $status = $e->getCode() === 403 ? 403 : 400;
 
-            return response()->json(new BaseResponse(400, $e->getMessage()), 400);
+            return response()->json(new BaseResponse($status, $e->getMessage()), $status);
         } catch (Exception $e) {
             Log::error("Failed to {$action}: ".$e->getMessage());
 

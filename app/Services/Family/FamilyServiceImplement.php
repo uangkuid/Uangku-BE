@@ -33,6 +33,7 @@ use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
 use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
 use Ramsey\Uuid\Uuid;
+use Throwable;
 
 class FamilyServiceImplement extends Service implements FamilyService
 {
@@ -238,29 +239,43 @@ class FamilyServiceImplement extends Service implements FamilyService
             ];
         }
 
-        // The id index is taken first and only if free: a client-chosen id must never point
-        // another family's invitation (and the QR that carries its id) at this family.
-        $indexed = $this->redisRepository->evalRedis(
-            "return redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') and 1 or 0",
-            [RedisKey::FamilyInvitationId->value.":{$familyInvitation['id']}"],
-            [$familyId, self::INVITATION_TTL],
+        $idKey = RedisKey::FamilyInvitationId->value.":{$familyInvitation['id']}";
+        $invitationKey = RedisKey::FamilyInvitation->value.":{$familyId}";
+        $payload = json_encode($familyInvitation);
+
+        // One script, so the id index and the invitation are published together or not at all. The
+        // index is taken only if free: a client-chosen id must never point another family's
+        // invitation (and the QR that carries its id) at this family.
+        $published = $this->redisRepository->evalRedis(
+            <<<'LUA'
+                if not redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') then
+                    return 0
+                end
+                redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+                return 1
+                LUA,
+            [$idKey, $invitationKey],
+            [$familyId, $payload, self::INVITATION_TTL],
         );
 
-        if ((int) $indexed !== 1) {
+        if ((int) $published !== 1) {
             throw new FamilyConflictException('This invitation id is already in use', ['reason' => 'invitation_id_taken']);
         }
 
-        $this->redisRepository->storeRedis(
-            key: RedisKey::FamilyInvitation->value.":{$familyId}",
-            value: json_encode($familyInvitation),
-            expire: self::INVITATION_TTL
-        );
+        try {
+            if ($timeBased !== null) {
+                $this->indexJoinCodes($familyId, $familyInvitation['id'], base64_decode($timeBased['totp_seed'], true), $expired->getTimestamp());
+            }
 
-        if ($timeBased !== null) {
-            $this->indexJoinCodes($familyId, $familyInvitation['id'], base64_decode($timeBased['totp_seed'], true), $expired->getTimestamp());
+            FamilyAuditLog::record($familyId, FamilyAuditLog::INVITED, $admin->id, null, ['time_based' => $timeBased !== null]);
+        } catch (Throwable $e) {
+            // The caller is told it failed, so nothing of this attempt stays live: a retry with the
+            // same id must not hit invitation_id_taken. Compare-and-delete leaves a newer one alone.
+            $this->redisRepository->claimRedis($invitationKey, $payload);
+            $this->redisRepository->claimRedis($idKey, $familyId);
+
+            throw $e;
         }
-
-        FamilyAuditLog::record($familyId, FamilyAuditLog::INVITED, $admin->id, null, ['time_based' => $timeBased !== null]);
 
         return [
             'id' => $familyInvitation['id'],
@@ -415,18 +430,9 @@ class FamilyServiceImplement extends Service implements FamilyService
 
         $timeBased = isset($familyInvitation['totp_seed']);
 
-        // An invitation admits one person. Claiming it is an atomic compare-and-delete of
-        // the invitation validated above: of two concurrent joins only one wins, and a
-        // newer invitation stored in the meantime is left for its own recipient.
-        $claimed = $timeBased
-            ? $this->claimWithCode($invitationKey, $storedInvitation, (string) $familyInvitation['totp_seed'], $code)
-            : $this->redisRepository->claimRedis($invitationKey, $storedInvitation);
-
-        if (! $claimed) {
-            throw new FamilyException('Family invitation not found');
+        if ($timeBased && InviteTotp::normalize($code) === null) {
+            throw new FamilyException('A join code is required for this invitation');
         }
-
-        $this->redisRepository->deleteRedis(RedisKey::FamilyInvitationId->value.":{$familyInvitation['id']}");
 
         if ($this->familyMemberRepository->isHasJoinedBefore($userId, $familyId)) {
             // Memberships ended by older code may still hold these.
@@ -446,6 +452,21 @@ class FamilyServiceImplement extends Service implements FamilyService
         FamilyAuditLog::record($familyId, FamilyAuditLog::JOINED, $userId, $userId, [
             'invited_by' => $familyInvitation['inviter_id'] ?? null,
         ]);
+
+        // Claimed last, once every write above has succeeded in this (still open) transaction: a
+        // failure before here rolls the membership back and leaves the invitation for a retry. An
+        // invitation admits one person: the claim is an atomic compare-and-delete of the invitation
+        // validated above, so of two concurrent joins only one wins (the other throws and rolls
+        // back), and a newer invitation stored in the meantime is left for its own recipient.
+        $claimed = $timeBased
+            ? $this->claimWithCode($invitationKey, $storedInvitation, (string) $familyInvitation['totp_seed'], $code)
+            : $this->redisRepository->claimRedis($invitationKey, $storedInvitation);
+
+        if (! $claimed) {
+            throw new FamilyException('Family invitation not found');
+        }
+
+        $this->redisRepository->deleteRedis(RedisKey::FamilyInvitationId->value.":{$familyInvitation['id']}");
 
         return [
             'id' => $familyInvitation['id'],
@@ -494,7 +515,21 @@ class FamilyServiceImplement extends Service implements FamilyService
 
     public function invitationFamily(array $input): ?string
     {
-        $family = $this->findInvitation($input)['payload']['family'] ?? null;
+        $payload = $this->findInvitation($input)['payload'] ?? null;
+
+        // A time-based invitation names its family (and with it the family's rotation state) only to
+        // a request with a current code. A wrong code is not counted here: the request goes on to the
+        // join itself, which takes an attempt slot for it (claimWithCode), so the limit still holds.
+        if (isset($payload['totp_seed'])) {
+            $code = InviteTotp::normalize($input['code'] ?? null);
+            $seed = base64_decode((string) $payload['totp_seed'], true);
+
+            if ($code === null || $seed === false || ! InviteTotp::verify($seed, $code, now()->getTimestamp())) {
+                return null;
+            }
+        }
+
+        $family = $payload['family'] ?? null;
 
         return is_string($family) ? $family : null;
     }
@@ -529,7 +564,7 @@ class FamilyServiceImplement extends Service implements FamilyService
         // replaces that row, then drops the member's wraps, in one transaction holding the same
         // lock) therefore runs wholly before, and the stale wrap is refused, or wholly after, and
         // drops it: a wrap for a key the member no longer holds never marks them as granted.
-        DB::transaction(function () use ($familyId, $userId, $wrappedPrivateKey, $keyVersion, $recipientPublicKey) {
+        DB::transaction(function () use ($familyId, $userId, $wrappedPrivateKey, $keyVersion, $recipientPublicKey, $admin) {
             $current = FamilyKey::where('family', $familyId)->lockForUpdate()->value('key_version');
 
             if ($current === null) {
@@ -550,9 +585,10 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
 
             $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
-        });
 
-        FamilyAuditLog::record($familyId, FamilyAuditLog::KEY_GRANTED, $admin->id, $userId, ['key_version' => $keyVersion]);
+            // In the same transaction: a grant without its audit row is never stored.
+            FamilyAuditLog::record($familyId, FamilyAuditLog::KEY_GRANTED, $admin->id, $userId, ['key_version' => $keyVersion]);
+        });
     }
 
     /**
@@ -592,25 +628,38 @@ class FamilyServiceImplement extends Service implements FamilyService
 
     public function getSecretWrap(string $familyId, string $userId): ?array
     {
-        // Same snapshot rule as getMyMemberKey: the wrap, its key_version and generation and the
-        // public key it must match are read together, never across a rotation or a secret change.
-        $familyKey = DB::transaction(fn () => FamilyKey::where('family', $familyId)->sharedLock()->first());
+        return DB::transaction(function () use ($familyId, $userId) {
+            // Same snapshot rule as getMyMemberKey: the wrap, its key_version and generation and the
+            // public key it must match are read together, never across a rotation or a secret change.
+            $familyKey = FamilyKey::where('family', $familyId)->sharedLock()->first();
 
-        if ($familyKey === null || ! $familyKey->hasSecretKey()) {
-            return null;
-        }
+            // Membership is checked again under that lock. Revoke and leave hold the same row for
+            // update, so one that committed after the route check is seen here: a member removed
+            // in the meantime never gets the wrap of a key rotated after them.
+            if (! $this->familyMemberRepository->isHasAccess($userId, $familyId)) {
+                throw new FamilyException('You not have permission access on family!', 403);
+            }
 
-        FamilyAuditLog::record($familyId, FamilyAuditLog::SECRET_WRAP_READ, $userId, null, [
-            'key_version' => (int) $familyKey->key_version,
-            'secret_generation' => (int) $familyKey->secret_generation,
-        ]);
+            if ($familyKey === null || ! $familyKey->hasSecretKey()) {
+                return null;
+            }
 
-        return [
-            'public_key' => $familyKey->public_key,
-            'key_version' => (int) $familyKey->key_version,
-            'secret_generation' => (int) $familyKey->secret_generation,
-            'secret_wrapped_private_key' => $familyKey->secret_wrapped_private_key,
-        ];
+            FamilyAuditLog::record($familyId, FamilyAuditLog::SECRET_WRAP_READ, $userId, null, [
+                'key_version' => (int) $familyKey->key_version,
+                'secret_generation' => (int) $familyKey->secret_generation,
+            ]);
+
+            return [
+                'public_key' => $familyKey->public_key,
+                'key_version' => (int) $familyKey->key_version,
+                'secret_generation' => (int) $familyKey->secret_generation,
+                'secret_wrapped_private_key' => $familyKey->secret_wrapped_private_key,
+            ] + ($this->familyMemberRepository->isHasAdmin($userId, $familyId)
+                // For admins: the KEK sealed to the family key, so a rotation can re-wrap the secret
+                // for the new key without anyone typing the Family Secret Key (§9.2).
+                ? ['secret_kek' => $familyKey->secret_kek]
+                : []);
+        });
     }
 
     /**
@@ -633,6 +682,12 @@ class FamilyServiceImplement extends Service implements FamilyService
                 throw new FamilyConflictException('This family has no Family Secret Key: an admin grants the key', ['reason' => 'no_secret_key']);
             }
 
+            // Under the lock revoke and leave also take: a membership ended after the route check is
+            // seen here, and no wrap is stored for someone who is no longer a member.
+            if (! $this->familyMemberRepository->isHasAccess($userId, $familyId)) {
+                throw new FamilyException('You not have permission access on family!', 403);
+            }
+
             if ((int) $familyKey->key_version !== $keyVersion) {
                 throw new RevisionConflictException((int) $familyKey->key_version);
             }
@@ -644,9 +699,9 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
 
             $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
-        });
 
-        FamilyAuditLog::record($familyId, FamilyAuditLog::KEY_SELF_GRANTED, $userId, $userId, ['key_version' => $keyVersion]);
+            FamilyAuditLog::record($familyId, FamilyAuditLog::KEY_SELF_GRANTED, $userId, $userId, ['key_version' => $keyVersion]);
+        });
     }
 
     /**
@@ -658,11 +713,17 @@ class FamilyServiceImplement extends Service implements FamilyService
      */
     public function changeSecretKey(string $familyId, string $userId, string $secretWrappedPrivateKey, string $secretKek, int $keyVersion, int $secretGeneration): void
     {
-        DB::transaction(function () use ($familyId, $secretWrappedPrivateKey, $secretKek, $keyVersion, $secretGeneration) {
+        DB::transaction(function () use ($familyId, $userId, $secretWrappedPrivateKey, $secretKek, $keyVersion, $secretGeneration) {
             $familyKey = FamilyKey::where('family', $familyId)->lockForUpdate()->first();
 
             if ($familyKey === null) {
                 throw new FamilyException('Family Key not found');
+            }
+
+            // Revoking an admin (and revoke, leave) take this row for update too, so an admin
+            // demoted after the route check is seen here and cannot replace the secret.
+            if (! $this->familyMemberRepository->isHasAdmin($userId, $familyId)) {
+                throw new FamilyException('You not have permission access on family!', 403);
             }
 
             if ((int) $familyKey->key_version !== $keyVersion) {
@@ -680,12 +741,12 @@ class FamilyServiceImplement extends Service implements FamilyService
                 'secret_kek' => $secretKek,
                 'secret_generation' => $secretGeneration,
             ]);
-        });
 
-        FamilyAuditLog::record($familyId, FamilyAuditLog::SECRET_CHANGED, $userId, null, [
-            'key_version' => $keyVersion,
-            'secret_generation' => $secretGeneration,
-        ]);
+            FamilyAuditLog::record($familyId, FamilyAuditLog::SECRET_CHANGED, $userId, null, [
+                'key_version' => $keyVersion,
+                'secret_generation' => $secretGeneration,
+            ]);
+        });
     }
 
     /**
@@ -720,6 +781,7 @@ class FamilyServiceImplement extends Service implements FamilyService
         array $memberKeys,
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
+        ?int $secretGeneration = null,
     ): void {
         $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
 
@@ -733,7 +795,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
         }
 
-        DB::transaction(function () use ($familyKey, $familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek) {
+        DB::transaction(function () use ($familyKey, $familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration) {
             // Same row lock as grantMemberKey, taken before the coverage check and held until
             // the wraps are replaced: a grant that committed first makes its member required
             // here, and one that comes later waits and then gets a 409.
@@ -752,6 +814,16 @@ class FamilyServiceImplement extends Service implements FamilyService
 
             if (! $locked->hasSecretKey() && ($secretWrappedPrivateKey !== null || $secretKek !== null)) {
                 throw new FamilyConflictException('This family has no Family Secret Key to re-wrap', ['reason' => 'no_secret_key']);
+            }
+
+            // The wrap is bound to the generation it was sealed for (its AAD). One prepared before the
+            // secret changed would sit under metadata it does not open with: refuse it, so the client
+            // re-wraps with the current secret.
+            if ($sendsSecret && $secretGeneration !== (int) $locked->secret_generation) {
+                throw new FamilyConflictException('The Family Secret Key changed since the wrap was made', [
+                    'reason' => 'secret_generation_changed',
+                    'secret_generation' => (int) $locked->secret_generation,
+                ]);
             }
 
             $missing = array_diff(
@@ -846,8 +918,11 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User already has admin access');
         }
 
-        $this->familyMemberRepository->grantAdmin($userId, $familyId);
-        FamilyAuditLog::record($familyId, FamilyAuditLog::ADMIN_GRANTED, $user->id, $userId);
+        // One transaction: a promotion without its audit row is rolled back.
+        DB::transaction(function () use ($familyId, $userId, $user) {
+            $this->familyMemberRepository->grantAdmin($userId, $familyId);
+            FamilyAuditLog::record($familyId, FamilyAuditLog::ADMIN_GRANTED, $user->id, $userId);
+        });
     }
 
     /**
@@ -880,8 +955,6 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User is owner of this family');
         }
 
-        $this->cancelInvitation($familyId);
-
         DB::transaction(function () use ($user, $userId, $familyId) {
             if (! $this->familyMemberRepository->revokeMember($userId, $familyId)) {
                 throw new FamilyException('User has been revoked or left from this family');
@@ -889,6 +962,11 @@ class FamilyServiceImplement extends Service implements FamilyService
 
             $this->endFamilyAccess($userId, $familyId);
             FamilyAuditLog::record($familyId, FamilyAuditLog::REVOKED, $user->id, $userId);
+
+            // Last, once nothing above can fail: a departure that rolls back keeps the invitation.
+            // A join cannot use it in between, because it waits on the family key row this request
+            // holds (EnsureFamilyWritable, supersedes).
+            $this->cancelInvitation($familyId);
         });
     }
 
@@ -913,11 +991,13 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User is owner of this family');
         }
 
-        if (! $this->familyMemberRepository->revokeAdmin($userId, $familyId)) {
-            throw new FamilyException('User is not an admin of this family');
-        }
+        DB::transaction(function () use ($familyId, $userId, $user) {
+            if (! $this->familyMemberRepository->revokeAdmin($userId, $familyId)) {
+                throw new FamilyException('User is not an admin of this family');
+            }
 
-        FamilyAuditLog::record($familyId, FamilyAuditLog::ADMIN_REVOKED, $user->id, $userId);
+            FamilyAuditLog::record($familyId, FamilyAuditLog::ADMIN_REVOKED, $user->id, $userId);
+        });
     }
 
     /**
@@ -940,8 +1020,6 @@ class FamilyServiceImplement extends Service implements FamilyService
             );
         }
 
-        $this->cancelInvitation($familyId);
-
         DB::transaction(function () use ($user, $familyId) {
             if (! $this->familyMemberRepository->leaveFamily($user->id, $familyId)) {
                 throw new FamilyException('You are not an active member of this family');
@@ -949,6 +1027,9 @@ class FamilyServiceImplement extends Service implements FamilyService
 
             $this->endFamilyAccess($user->id, $familyId);
             FamilyAuditLog::record($familyId, FamilyAuditLog::LEFT, $user->id, $user->id);
+
+            // Last, as in revokeMember.
+            $this->cancelInvitation($familyId);
         });
     }
 
@@ -1023,14 +1104,23 @@ class FamilyServiceImplement extends Service implements FamilyService
      */
     public function getFamilySummary(string $familyId): array
     {
-        $family = $this->mainRepository->getFamilyDetail($familyId);
+        // One snapshot under the shared family key lock (as getMyMemberKey): the name envelope, the
+        // member names and the key they are sealed to always come from the same rotation. Avatars
+        // are resolved afterwards, outside the lock.
+        [$family, $member, $familyKey, $memberCount] = DB::transaction(function () use ($familyId) {
+            $familyKey = FamilyKey::where('family', $familyId)->sharedLock()->first();
+
+            return [
+                $this->mainRepository->getFamilyDetail($familyId),
+                $this->familyMemberRepository->getFamilyMemberSummary($familyId),
+                $familyKey,
+                $this->familyMemberRepository->countActive($familyId),
+            ];
+        });
 
         if ($family == null) {
             throw new FamilyException('Family not found');
         }
-
-        $member = $this->familyMemberRepository->getFamilyMemberSummary($familyId);
-        $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
 
         return [
             'id' => $family->id,
@@ -1042,7 +1132,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             'rotation_required_at' => $this->isoTime($familyKey?->rotation_required_at),
             'has_secret_key' => (bool) $familyKey?->hasSecretKey(),
             'secret_generation' => (int) $familyKey?->secret_generation,
-            'member_count' => $this->familyMemberRepository->countActive($familyId),
+            'member_count' => $memberCount,
             'member' => $member->map(fn (FamilyMember $member) => (new FamilyMemberResource($member))->resolve()),
         ];
     }
