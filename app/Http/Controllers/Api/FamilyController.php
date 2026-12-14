@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Enums\FamilyMemberStatus;
 use App\Exceptions\FamilyConflictException;
 use App\Exceptions\FamilyException;
+use App\Exceptions\FamilyRotationException;
 use App\Exceptions\RecipientKeyChangedException;
 use App\Exceptions\RevisionConflictException;
 use App\Helpers\EncryptionHelper;
@@ -577,8 +578,10 @@ class FamilyController extends Controller
             return response()->json(new BaseResponse(409, $e->getMessage(), $e->data), 409);
         } catch (FamilyException $e) {
             Log::error('Failed to invite family member: '.$e->getMessage());
+            // 403: the caller stopped being an admin after the route check.
+            $status = $e->getCode() === 403 ? 403 : 400;
 
-            return response()->json(new BaseResponse(400, $e->getMessage()), 400);
+            return response()->json(new BaseResponse($status, $e->getMessage()), $status);
         } catch (Exception $e) {
             Log::error('Failed to invite family member: '.$e->getMessage());
 
@@ -665,6 +668,8 @@ class FamilyController extends Controller
                 'Success response family invitation.',
                 $responseInvitation
             ));
+        } catch (FamilyRotationException $e) {
+            return response()->json(new BaseResponse($e->status, $e->getMessage(), $e->data), $e->status);
         } catch (FamilyException $e) {
             Log::error('Failed to response family invitation: '.$e->getMessage());
 

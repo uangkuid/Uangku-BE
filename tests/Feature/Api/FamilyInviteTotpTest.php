@@ -2,11 +2,16 @@
 
 namespace Tests\Feature\Api;
 
+use App\Exceptions\FamilyException;
+use App\Exceptions\FamilyRotationException;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\InviteTotp;
 use App\Models\FamilyAuditLog;
 use App\Models\User;
+use App\Services\Family\FamilyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Tests\Concerns\BuildsFamilies;
@@ -156,6 +161,88 @@ class FamilyInviteTotpTest extends TestCase
             ->assertOk();
     }
 
+    /** Whoever asks, a wrong code is answered first and spends an attempt: no status tells guesses apart for free. */
+    public function test_wrong_codes_from_a_current_member_still_spend_the_attempts(): void
+    {
+        $invitationId = $this->invite();
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation", ['key_version' => 2])->assertOk();
+
+        for ($attempt = 1; $attempt <= 5; $attempt++) {
+            $this->asUser($this->member)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => 'AAAAAAAA'])
+                ->assertStatus(400)
+                ->assertJsonPath('message', $attempt < 5 ? 'Join code not valid' : 'Too many invalid join codes, ask for a new invitation');
+        }
+
+        $this->asUser($this->owner)->deleteJson("/api/family/{$this->family->id}/rotation")->assertOk();
+        $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+            ->assertStatus(400);
+    }
+
+    /** Without the route's lock (the code turned valid after the route looked): the service still gates. */
+    public function test_a_join_with_a_valid_code_is_refused_during_a_rotation_by_the_service_itself(): void
+    {
+        $invitationId = $this->invite();
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation", ['key_version' => 2])->assertOk();
+        $joiner = $this->createUser();
+
+        try {
+            app(FamilyService::class)->responseInvitation(['invitation_id' => $invitationId, 'code' => $this->currentCode()], $this->tokenFor($joiner));
+            $this->fail('A join went through during a rotation.');
+        } catch (FamilyRotationException $e) {
+            $this->assertSame(423, $e->status);
+        }
+
+        $this->asUser($this->owner)->deleteJson("/api/family/{$this->family->id}/rotation")->assertOk();
+        $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])->assertOk();
+    }
+
+    public function test_a_join_rolled_back_after_the_claim_gives_the_invitation_back(): void
+    {
+        $invitationId = $this->invite();
+        $joiner = $this->createUser();
+
+        $this->rolledBack(fn () => app(FamilyService::class)->responseInvitation(
+            ['invitation_id' => $invitationId, 'code' => $this->currentCode()],
+            $this->tokenFor($joiner),
+        ));
+
+        $this->assertDatabaseMissing('family_members', ['family' => $this->family->id, 'user' => $joiner->id]);
+        $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])->assertOk();
+    }
+
+    public function test_a_departure_rolled_back_keeps_the_invitation(): void
+    {
+        $invitationId = $this->invite();
+
+        $this->rolledBack(fn () => app(FamilyService::class)->revokeMember($this->family->id, $this->member->id, $this->tokenFor($this->owner)));
+
+        $this->assertDatabaseHas('family_members', ['family' => $this->family->id, 'user' => $this->member->id, 'status' => 'Active']);
+        $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])->assertOk();
+    }
+
+    public function test_an_invitation_rolled_back_is_withdrawn_and_its_id_freed(): void
+    {
+        $invitationId = (string) Str::uuid();
+
+        $this->rolledBack(fn () => app(FamilyService::class)->inviteMember($this->family->id, $this->tokenFor($this->owner), $this->inviteBody($invitationId)));
+
+        $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Family invitation not found');
+
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite", $this->inviteBody($invitationId))->assertOk();
+    }
+
+    public function test_an_admin_demoted_after_the_route_check_cannot_invite(): void
+    {
+        try {
+            app(FamilyService::class)->inviteMember($this->family->id, $this->tokenFor($this->member), $this->inviteBody((string) Str::uuid()));
+            $this->fail('A non-admin published an invitation.');
+        } catch (FamilyException $e) {
+            $this->assertSame(403, $e->getCode());
+        }
+    }
+
     public function test_five_wrong_codes_burn_the_invitation(): void
     {
         $invitationId = $this->invite();
@@ -281,6 +368,37 @@ class FamilyInviteTotpTest extends TestCase
         } finally {
             FamilyAuditLog::flushEventListeners();
         }
+    }
+
+    /** Runs $work in a transaction that then rolls back, as a failing write after it would. */
+    private function rolledBack(callable $work): void
+    {
+        try {
+            DB::transaction(function () use ($work) {
+                $work();
+
+                throw new RuntimeException('rolled back');
+            });
+        } catch (RuntimeException $e) {
+            $this->assertSame('rolled back', $e->getMessage());
+        }
+    }
+
+    /**
+     * Signs $user in, as asUser() does, and returns the token: JWTAuth::user() in the service reads the
+     * guard's user, so the guard must hold $user for a direct service call.
+     */
+    private function tokenFor(User $user): string
+    {
+        $this->app['auth']->forgetGuards();
+
+        foreach (['auth.driver', 'tymon.jwt', 'tymon.jwt.auth', 'tymon.jwt.provider.auth'] as $binding) {
+            $this->app->forgetInstance($binding);
+        }
+
+        Facade::clearResolvedInstances();
+
+        return auth('api')->login($user);
     }
 
     private function totpSeed(): string
