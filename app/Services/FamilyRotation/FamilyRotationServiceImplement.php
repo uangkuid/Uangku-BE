@@ -9,6 +9,7 @@ use App\Models\Family;
 use App\Models\FamilyAuditLog;
 use App\Models\FamilyKey;
 use App\Models\FamilyKeyRotation;
+use App\Models\FamilyMember;
 use App\Models\Wallet;
 use App\Models\WalletSnapshot;
 use App\Repositories\FamilyKeyRotation\FamilyKeyRotationRepository;
@@ -257,6 +258,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         foreach ($manifest as $item) {
             $records["{$item['table']}|{$item['record_id']}"]['table'] = $item['table'];
             $records["{$item['table']}|{$item['record_id']}"]['record_id'] = $item['record_id'];
+            $records["{$item['table']}|{$item['record_id']}"]['scope'] = $item['scope'];
             $records["{$item['table']}|{$item['record_id']}"]['revision'] = $item['revision'] + 1;
             $records["{$item['table']}|{$item['record_id']}"]['fields'][$item['field']] =
                 $staged[$this->key($item['table'], $item['record_id'], $item['field'])]['envelope'];
@@ -267,6 +269,11 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
                 'families' => Family::whereKey($record['record_id'])
                     ->where('revision', $record['revision'] - 1)
                     ->update($record['fields'] + ['revision' => $record['revision']]) === 1,
+                // A member's name: record_id is the member's user id, scope the family.
+                'family_members' => FamilyMember::where('user', $record['record_id'])
+                    ->where('family', $record['scope'])
+                    ->where('display_name_revision', $record['revision'] - 1)
+                    ->update(['display_name' => $record['fields']['display_name'], 'display_name_revision' => $record['revision']]) === 1,
                 'wallets' => Wallet::whereKey($record['record_id'])
                     ->where('revision', $record['revision'] - 1)
                     ->update($record['fields'] + ['revision' => $record['revision']]) === 1,

@@ -2,6 +2,7 @@
 
 namespace App\Services\Family;
 
+use App\Enums\FamilyMemberStatus;
 use App\Enums\RedisKey;
 use App\Enums\RoleFamily;
 use App\Exceptions\FamilyConflictException;
@@ -968,6 +969,24 @@ class FamilyServiceImplement extends Service implements FamilyService
     {
         $this->familyMemberKeyRepository->deleteMemberKey($familyId, $userId);
         $this->walletAccessRepository->revokeFamilyAccess($userId, $familyId);
+
+        // The name goes with the membership; its revision stays, so it is never reused.
+        FamilyMember::where('user', $userId)->where('family', $familyId)->update(['display_name' => null]);
+    }
+
+    public function updateDisplayName(string $familyId, string $userId, string $displayName, int $revision): void
+    {
+        $affected = FamilyMember::where('user', $userId)
+            ->where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active)
+            ->where('display_name_revision', $revision - 1)
+            ->update(['display_name' => $displayName, 'display_name_revision' => $revision]);
+
+        if ($affected === 0) {
+            throw new RevisionConflictException((int) FamilyMember::where('user', $userId)
+                ->where('family', $familyId)
+                ->value('display_name_revision'));
+        }
     }
 
     /**

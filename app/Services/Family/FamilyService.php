@@ -49,6 +49,13 @@ interface FamilyService extends BaseService
     public function isHasAdminAccess(string $id, string $token): bool;
 
     /**
+     * Set the caller's sealed name in the family; $revision must be the stored one + 1.
+     *
+     * @throws RevisionConflictException
+     */
+    public function updateDisplayName(string $familyId, string $userId, string $displayName, int $revision): void;
+
+    /**
      * Replace the name envelope; $revision must be the stored revision + 1.
      *
      * @throws FamilyException

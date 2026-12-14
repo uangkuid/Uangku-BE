@@ -54,7 +54,7 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     public function getFamilyMemberPaging(string $familyId, int $perPage = 10): LengthAwarePaginator
     {
         return $this->model
-            ->select('id', 'user', 'family', 'role', 'status', 'created_at', 'updated_at')
+            ->select('id', 'user', 'family', 'role', 'status', 'display_name', 'display_name_revision', 'created_at', 'updated_at')
             ->addSelect(['has_key' => $this->memberKeyExists()])
             ->where('family', $familyId)
             ->with('users:id,email,avatar')
@@ -109,7 +109,7 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     public function getFamilyAdminPaging(string $familyId, int $perPage = 10): LengthAwarePaginator
     {
         return $this->model
-            ->select('id', 'user', 'family', 'role', 'status', 'created_at', 'updated_at')
+            ->select('id', 'user', 'family', 'role', 'status', 'display_name', 'display_name_revision', 'created_at', 'updated_at')
             ->addSelect(['has_key' => $this->memberKeyExists()])
             ->where('family', $familyId)
             ->where('status', FamilyMemberStatus::Active)
@@ -233,7 +233,7 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     public function getFamilyMemberSummary(string $familyId): Collection
     {
         return $this->model
-            ->select('id', 'user', 'family', 'role', 'status', 'created_at', 'updated_at')
+            ->select('id', 'user', 'family', 'role', 'status', 'display_name', 'display_name_revision', 'created_at', 'updated_at')
             ->addSelect(['has_key' => $this->memberKeyExists()])
             ->where('family', $familyId)
             ->where('status', FamilyMemberStatus::Active)

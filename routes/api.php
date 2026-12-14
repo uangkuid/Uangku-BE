@@ -131,6 +131,7 @@ Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:
         Route::get('{id}', 'show');
         Route::get('{id}/member', 'getFamilyMember');
         Route::get('{id}/my-key', 'myKey');
+        Route::put('{id}/profile', 'updateProfile')->middleware('family.writable:family,versioned');
     });
 
     Route::middleware(['family', 'family-admin'])->group(function () {

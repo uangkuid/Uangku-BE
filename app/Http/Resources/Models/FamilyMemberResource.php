@@ -31,6 +31,9 @@ class FamilyMemberResource extends JsonResource
             'role' => $this->enumValue($this->role),
             'status' => $this->enumValue($this->status),
             'key_status' => $this->has_key ? 'granted' : 'pending',
+            // Envelope v3 sealed to the family key (docs/encryption.md §9.4); null until the member sets one.
+            'display_name' => $this->display_name,
+            'display_name_revision' => (int) $this->display_name_revision,
             'created_at' => optional($this->created_at)->timezone('Asia/Jakarta')->toIso8601String(),
             'updated_at' => optional($this->updated_at)->timezone('Asia/Jakarta')->toIso8601String(),
         ];

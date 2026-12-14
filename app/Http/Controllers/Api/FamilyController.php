@@ -318,6 +318,60 @@ class FamilyController extends Controller
         }
     }
 
+    #[OA\Put(
+        path: '/family/{id}/profile',
+        summary: 'Set my name in the family',
+        description: 'Active members. display_name is an envelope v3 written by the caller and sealed to the family key, '
+            .'context (family_members, caller id, display_name, family id, revision); revision must be the stored '
+            .'display_name_revision + 1 (409 with data.revision otherwise). Member lists return it as display_name. '
+            .'It is cleared when the member leaves or is revoked, and re-sealed by key rotations.',
+        security: [['bearerAuth' => []]],
+        tags: ['Family'],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['display_name', 'revision', 'key_version'],
+                properties: [
+                    new OA\Property(property: 'display_name', type: 'string', description: 'Envelope v3'),
+                    new OA\Property(property: 'revision', type: 'integer', description: 'Stored display_name_revision + 1'),
+                    new OA\Property(property: 'key_version', type: 'integer', description: self::KEY_VERSION_DOC),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: '{ revision }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 400, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Revision is not stored + 1 (data.revision); or '.self::KEY_VERSION_409_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 423, description: self::ROTATION_423_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function updateProfile(Request $request, string $id): JsonResponse
+    {
+        $caller = (string) auth('api')->id();
+
+        $validator = Validator::make($request->all(), [
+            'display_name' => ['required', new EnvelopeV3($caller)],
+            'revision' => 'required|integer|min:1',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(new BaseResponse(400, 'Failed to update family profile', $validator->errors()), 400);
+        }
+
+        try {
+            $this->familyService->updateDisplayName($id, $caller, $request->display_name, $request->integer('revision'));
+
+            return response()->json(new BaseResponse(200, 'Success update family profile', ['revision' => $request->integer('revision')]));
+        } catch (RevisionConflictException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage(), ['revision' => $e->currentRevision]), 409);
+        } catch (Exception $e) {
+            Log::error('Failed to update family profile: '.$e->getMessage());
+
+            return response()->json(new BaseResponse(500, 'Failed to update family profile', $e->getMessage()), 500);
+        }
+    }
+
     /**
      * Remove the specified resource from storage.
      */

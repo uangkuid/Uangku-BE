@@ -15,6 +15,8 @@ class FamilyMember extends BaseModel
         'family',
         'role',
         'status',
+        'display_name',
+        'display_name_revision',
     ];
 
     public function family(): BelongsTo

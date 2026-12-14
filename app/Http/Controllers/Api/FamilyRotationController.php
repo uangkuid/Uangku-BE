@@ -37,6 +37,7 @@ class FamilyRotationController extends Controller
     /** Fields that hold envelopes sealed to the family key, per table. */
     private const FIELDS = [
         'families' => ['name'],
+        'family_members' => ['display_name'],
         'wallets' => ['name', 'amount'],
         'transactions' => ['amount', 'note'],
         'wallet_snapshots' => ['balance'],
