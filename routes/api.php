@@ -121,7 +121,8 @@ Route::controller(TransactionTypeController::class)->group(function () {
 Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:api', 'token.access'])->group(function () {
     Route::post('/', 'store');
 
-    Route::post('join', 'responseInvitation')->middleware('family.writable:invitation');
+    // Throttles come before the write lock, so a refused request never holds the family key row.
+    Route::post('join', 'responseInvitation')->middleware(['throttle:family-join', 'family.writable:invitation']);
 
     Route::middleware(['family'])->group(function () {
         Route::post('{id}/leave', 'leave')->middleware('family.writable:family,supersedes');
@@ -141,10 +142,8 @@ Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:
             Route::post('{id}/member/{userId}/revoke', 'revokeMember');
         });
 
-        Route::middleware('family.writable:family')->group(function () {
-            Route::post('{id}/invite', 'inviteMember');
-            Route::post('{id}/member-key', 'grantMemberKey');
-        });
+        Route::post('{id}/invite', 'inviteMember')->middleware(['throttle:family-invite', 'family.writable:family']);
+        Route::post('{id}/member-key', 'grantMemberKey')->middleware(['throttle:family-member-key', 'family.writable:family']);
 
         Route::get('{id}/pending-keys', 'pendingKeys');
     });

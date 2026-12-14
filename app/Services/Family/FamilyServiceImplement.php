@@ -10,6 +10,7 @@ use App\Exceptions\RecipientKeyChangedException;
 use App\Exceptions\RevisionConflictException;
 use App\Http\Resources\Models\FamilyMemberResource;
 use App\Models\Family;
+use App\Models\FamilyAuditLog;
 use App\Models\FamilyKey;
 use App\Models\FamilyMember;
 use App\Models\UserKey;
@@ -21,7 +22,9 @@ use App\Repositories\Redis\RedisRepository;
 use App\Repositories\S3\S3Repository;
 use App\Repositories\User\UserRepository;
 use App\Repositories\WalletAccess\WalletAccessRepository;
+use Carbon\CarbonInterface;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
@@ -213,6 +216,8 @@ class FamilyServiceImplement extends Service implements FamilyService
             expire: self::INVITATION_TTL
         );
 
+        FamilyAuditLog::record($familyId, FamilyAuditLog::INVITED, $admin->id);
+
         return [
             'id' => $familyInvitation['id'],
             'family' => $familyInvitation['family'],
@@ -301,6 +306,10 @@ class FamilyServiceImplement extends Service implements FamilyService
         $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
         $memberKey = $this->familyMemberKeyRepository->getMemberKey($familyId, $userId);
 
+        FamilyAuditLog::record($familyId, FamilyAuditLog::JOINED, $userId, $userId, [
+            'invited_by' => $familyInvitation['inviter_id'] ?? null,
+        ]);
+
         return [
             'id' => $familyInvitation['id'],
             'family' => $familyInvitation['family'],
@@ -377,6 +386,8 @@ class FamilyServiceImplement extends Service implements FamilyService
 
             $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
         });
+
+        FamilyAuditLog::record($familyId, FamilyAuditLog::KEY_GRANTED, $admin->id, $userId, ['key_version' => $keyVersion]);
     }
 
     /**
@@ -408,6 +419,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             'key_version' => $familyKey->key_version,
             'wrapped_private_key' => $memberKey?->wrapped_private_key,
             'key_status' => $memberKey ? 'granted' : 'pending',
+            'rotation_required_at' => $this->isoTime($familyKey->rotation_required_at),
         ];
     }
 
@@ -476,9 +488,10 @@ class FamilyServiceImplement extends Service implements FamilyService
                 $this->assertRecipientKey($memberKey['user_id'], $memberKey['recipient_public_key']);
             }
 
+            // Every member who could hold the old key and is gone now lacks the new one.
             $affected = FamilyKey::whereKey($familyKey->getKey())
                 ->where('key_version', $keyVersion - 1)
-                ->update(['public_key' => $publicKey, 'key_version' => $keyVersion]);
+                ->update(['public_key' => $publicKey, 'key_version' => $keyVersion, 'rotation_required_at' => null]);
 
             if ($affected === 0) {
                 throw new RevisionConflictException((int) FamilyKey::whereKey($familyKey->getKey())->value('key_version'));
@@ -547,6 +560,7 @@ class FamilyServiceImplement extends Service implements FamilyService
         }
 
         $this->familyMemberRepository->grantAdmin($userId, $familyId);
+        FamilyAuditLog::record($familyId, FamilyAuditLog::ADMIN_GRANTED, $user->id, $userId);
     }
 
     /**
@@ -581,12 +595,13 @@ class FamilyServiceImplement extends Service implements FamilyService
 
         $this->cancelInvitation($familyId);
 
-        DB::transaction(function () use ($userId, $familyId) {
+        DB::transaction(function () use ($user, $userId, $familyId) {
             if (! $this->familyMemberRepository->revokeMember($userId, $familyId)) {
                 throw new FamilyException('User has been revoked or left from this family');
             }
 
-            $this->removeFamilyAccess($userId, $familyId);
+            $this->endFamilyAccess($userId, $familyId);
+            FamilyAuditLog::record($familyId, FamilyAuditLog::REVOKED, $user->id, $userId);
         });
     }
 
@@ -614,6 +629,8 @@ class FamilyServiceImplement extends Service implements FamilyService
         if (! $this->familyMemberRepository->revokeAdmin($userId, $familyId)) {
             throw new FamilyException('User is not an admin of this family');
         }
+
+        FamilyAuditLog::record($familyId, FamilyAuditLog::ADMIN_REVOKED, $user->id, $userId);
     }
 
     /**
@@ -643,7 +660,8 @@ class FamilyServiceImplement extends Service implements FamilyService
                 throw new FamilyException('You are not an active member of this family');
             }
 
-            $this->removeFamilyAccess($user->id, $familyId);
+            $this->endFamilyAccess($user->id, $familyId);
+            FamilyAuditLog::record($familyId, FamilyAuditLog::LEFT, $user->id, $user->id);
         });
     }
 
@@ -666,6 +684,26 @@ class FamilyServiceImplement extends Service implements FamilyService
         $this->walletAccessRepository->revokeFamilyAccess($userId, $familyId);
     }
 
+    /**
+     * End a departing member's access (revoke, leave). If they could have opened the family key, a
+     * copy may stay on their devices: the family is flagged as needing a rotation until the next
+     * commit (FamilyKeyRepository::markRotationRequired).
+     */
+    private function endFamilyAccess(string $userId, string $familyId): void
+    {
+        if ($this->couldOpenFamilyKey($userId, $familyId)) {
+            $this->familyKeyRepository->markRotationRequired($familyId);
+        }
+
+        $this->removeFamilyAccess($userId, $familyId);
+    }
+
+    /** Whether the member held a wrap of the family key. */
+    private function couldOpenFamilyKey(string $userId, string $familyId): bool
+    {
+        return $this->familyMemberKeyRepository->getMemberKey($familyId, $userId) !== null;
+    }
+
     public function getFamilyUserInfo(string $userId): ?FamilyMember
     {
         return $this->familyMemberRepository->getDetailFromUser($userId);
@@ -683,26 +721,23 @@ class FamilyServiceImplement extends Service implements FamilyService
         }
 
         $member = $this->familyMemberRepository->getFamilyMemberSummary($familyId);
+        $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
 
         return [
             'id' => $family->id,
             'name' => $family->name,
             'revision' => $family->revision,
             'created_by' => $family->created_by,
-            'member' => $member->map(function ($member) {
-                $avatar = null;
-
-                if (! empty($member->users->avatar)) {
-                    $avatar = $this->s3Repository->getData('avatar/'.$member->users->id, $member->users->avatar);
-                }
-
-                return [
-                    'id' => $member->users->id,
-                    'email' => $member->users->email ?? null,
-                    'avatar' => $avatar,
-                    'role' => $member->role,
-                ];
-            }),
+            'public_key' => $familyKey?->public_key,
+            'key_version' => $familyKey?->key_version,
+            'rotation_required_at' => $this->isoTime($familyKey?->rotation_required_at),
+            'member_count' => $this->familyMemberRepository->countActive($familyId),
+            'member' => $member->map(fn (FamilyMember $member) => (new FamilyMemberResource($member))->resolve()),
         ];
+    }
+
+    private function isoTime(?CarbonInterface $time): ?string
+    {
+        return $time === null ? null : Carbon::instance($time)->setTimezone('Asia/Jakarta')->toIso8601String();
     }
 }

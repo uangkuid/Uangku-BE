@@ -20,16 +20,22 @@ class FamilyKeyRepositoryImplement extends Eloquent implements FamilyKeyReposito
         $this->model = $model;
     }
 
-    // Write something awesome :)
-
     /**
      * Get a family key by family ID
      */
     public function getFamilyKey(string $familyId): ?FamilyKey
     {
         return $this->model
-            ->select('id', 'public_key', 'key_version', 'family')
             ->where('family', $familyId)
             ->first();
+    }
+
+    public function markRotationRequired(string $familyId): void
+    {
+        // The first departure since the last rotation sets the time; later ones keep it.
+        $this->model
+            ->where('family', $familyId)
+            ->whereNull('rotation_required_at')
+            ->update(['rotation_required_at' => now()]);
     }
 }

@@ -284,7 +284,7 @@ class FamilyRotationController extends Controller
     public function abort(string $id): JsonResponse
     {
         return $this->respond('abort family key rotation', function () use ($id) {
-            $this->familyRotationService->abort($id);
+            $this->familyRotationService->abort($id, (string) auth('api')->id());
 
             return response()->json(new BaseResponse(200, 'Family key rotation aborted.'));
         });

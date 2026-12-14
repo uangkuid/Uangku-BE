@@ -96,4 +96,9 @@ interface FamilyMemberRepository extends Repository
      * Whether the user is the last active admin (owner included) while other active members remain.
      */
     public function isLastAdminWithMembers(string $userId, string $familyId): bool;
+
+    /**
+     * Number of active members of the family.
+     */
+    public function countActive(string $familyId): int;
 }

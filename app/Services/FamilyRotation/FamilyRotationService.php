@@ -61,7 +61,7 @@ interface FamilyRotationService extends BaseService
      *
      * @throws FamilyRotationException
      */
-    public function abort(string $familyId): void;
+    public function abort(string $familyId, ?string $userId = null): void;
 
     /**
      * Drop the family's rotation, if any, for a membership change (revoke, leave) that must never wait

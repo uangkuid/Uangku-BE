@@ -6,6 +6,7 @@ use App\Exceptions\FamilyException;
 use App\Exceptions\FamilyRotationException;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Family;
+use App\Models\FamilyAuditLog;
 use App\Models\FamilyKey;
 use App\Models\FamilyKeyRotation;
 use App\Models\Wallet;
@@ -171,10 +172,12 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
             if (! $this->mainRepository->deleteRotation($rotation)) {
                 throw new FamilyRotationException('No family key rotation in progress', 404);
             }
+
+            FamilyAuditLog::record($familyId, FamilyAuditLog::ROTATION_COMMITTED, $userId, null, ['key_version' => $keyVersion]);
         });
     }
 
-    public function abort(string $familyId): void
+    public function abort(string $familyId, ?string $userId = null): void
     {
         // Under the family key lock a commit holds: an abort either lands before the commit (which
         // then finds no rotation) or after it, and then reports that nothing was in progress.
@@ -191,6 +194,8 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         if (! $aborted) {
             throw new FamilyRotationException('No family key rotation in progress', 404);
         }
+
+        FamilyAuditLog::record($familyId, FamilyAuditLog::ROTATION_ABORTED, $userId);
     }
 
     public function supersede(string $familyId): void

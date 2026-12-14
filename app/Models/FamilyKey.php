@@ -14,5 +14,13 @@ class FamilyKey extends Model
         'public_key',
         'key_version',
         'family',
+        'rotation_required_at',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'rotation_required_at' => 'datetime',
+        ];
+    }
 }
