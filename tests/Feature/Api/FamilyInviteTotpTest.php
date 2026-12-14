@@ -11,6 +11,7 @@ use App\Helpers\OtpAttempts;
 use App\Models\FamilyAuditLog;
 use App\Models\FamilyMember;
 use App\Models\User;
+use App\Repositories\FamilyMember\FamilyMemberRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Services\Family\FamilyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -381,6 +382,69 @@ class FamilyInviteTotpTest extends TestCase
         } catch (FamilyException $e) {
             $this->assertSame(403, $e->getCode());
         }
+    }
+
+    public function test_an_admin_demoted_after_the_route_check_cannot_promote(): void
+    {
+        try {
+            app(FamilyService::class)->grantAdmin($this->family->id, $this->member->id, $this->tokenFor($this->member));
+            $this->fail('A non-admin granted admin access.');
+        } catch (FamilyException $e) {
+            $this->assertSame(403, $e->getCode());
+        }
+
+        $this->assertFalse(app(FamilyMemberRepository::class)->isHasAdmin($this->member->id, $this->family->id));
+    }
+
+    /** Wrong guesses made before a right code that was rolled back still count toward the budget. */
+    public function test_a_restored_invitation_keeps_its_earlier_wrong_guesses(): void
+    {
+        $invitationId = $this->invite();
+        $guesser = $this->createUser();
+        $wrong = $this->currentCode() === 'AAAAAAAA' ? 'BBBBBBBB' : 'AAAAAAAA';
+
+        for ($i = 0; $i < 2; $i++) {
+            $this->asUser($guesser)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $wrong])->assertStatus(400);
+        }
+
+        $this->rolledBack(fn () => app(FamilyService::class)->responseInvitation(
+            ['invitation_id' => $invitationId, 'code' => $this->currentCode()],
+            $this->tokenFor($this->createUser()),
+        ));
+
+        for ($i = 0; $i < 2; $i++) {
+            $this->asUser($guesser)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $wrong])
+                ->assertJsonPath('message', 'Join code not valid');
+        }
+
+        $this->asUser($guesser)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $wrong])
+            ->assertJsonPath('message', 'Too many invalid join codes, ask for a new invitation');
+    }
+
+    /** An invitation issued (and used up) after a join took the old one keeps the old one from coming back. */
+    public function test_a_rolled_back_join_does_not_bring_back_an_invitation_a_newer_one_replaced(): void
+    {
+        $invitationId = $this->invite();
+
+        $this->rolledBack(function () use ($invitationId) {
+            app(FamilyService::class)->responseInvitation(['invitation_id' => $invitationId, 'code' => $this->currentCode()], $this->tokenFor($this->createUser()));
+
+            app(FamilyService::class)->inviteMember($this->family->id, $this->tokenFor($this->owner), $this->inviteBody((string) Str::uuid()));
+            // The newer invitation is used up before the rollback: the family slot is empty again.
+            Redis::del("family-invitation:{$this->family->id}");
+        });
+
+        $this->asUser($this->createUser())->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Family invitation not found');
+    }
+
+    public function test_the_invitation_generation_never_expires(): void
+    {
+        $this->invite();
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/member/{$this->member->id}/revoke")->assertOk();
+
+        $this->assertSame(-1, (int) Redis::ttl("family-invitation-gen:{$this->family->id}"));
     }
 
     public function test_five_wrong_codes_burn_the_invitation(): void

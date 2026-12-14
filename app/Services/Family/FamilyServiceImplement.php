@@ -267,9 +267,11 @@ class FamilyServiceImplement extends Service implements FamilyService
                     redis.call('DEL', KEYS[1])
                     return redis.error_reply(stored.err)
                 end
+                -- A new issuance supersedes every invitation taken before it: none is put back.
+                redis.call('INCR', KEYS[3])
                 return {1, previous or '', previousTtl}
                 LUA,
-            [$idKey, $invitationKey],
+            [$idKey, $invitationKey, $this->invitationGenerationKey($familyId)],
             [$familyId, $payload, self::INVITATION_TTL],
         );
 
@@ -513,7 +515,10 @@ class FamilyServiceImplement extends Service implements FamilyService
             ? $this->claimWithCode($invitationKey, $storedInvitation, (string) $familyInvitation['totp_seed'], $code, $now)
             : $this->redisRepository->claimRedis($invitationKey, $storedInvitation);
 
-        if (! $claimed) {
+        // Wrong guesses made before this claim: a restored invitation keeps counting from there.
+        $failures = is_int($claimed) ? $claimed : 0;
+
+        if ($claimed === false) {
             throw new FamilyException('Family invitation not found');
         }
 
@@ -524,16 +529,24 @@ class FamilyServiceImplement extends Service implements FamilyService
         // or in the route's): the invitation is then given back for a retry, unless a newer one took
         // its place or a departure cancelled it since. Only once the database says the join did not
         // happen: a commit whose outcome is unknown (a lost connection) also runs rollback callbacks.
-        $this->onRollBack(function () use ($invitationKey, $storedInvitation, $idKey, $familyId, $familyInvitation, $generation, $userId) {
+        $this->onRollBack(function () use ($invitationKey, $storedInvitation, $idKey, $familyId, $familyInvitation, $generation, $userId, $failures) {
             if ($this->membershipIsActive($userId, $familyId) === false) {
-                $this->restoreInvitation($invitationKey, $storedInvitation, $idKey, $familyId, (int) ($familyInvitation['expires_at'] ?? 0), $generation);
+                $this->restoreInvitation($invitationKey, $storedInvitation, $idKey, $familyId, (int) ($familyInvitation['expires_at'] ?? 0), $generation, $failures);
             }
         });
 
         // The id stays reserved for this family until the join commits, so no other family can take
         // it while a rollback could still bring the invitation back. Released after the commit: a
         // failure there cannot touch the database outcome.
-        $this->onCommit(fn () => $this->redisRepository->claimRedis($idKey, $familyId));
+        // Never fails the committed join (its response carries the unseal key): a release that fails
+        // is reported, and the reservation then simply expires with its TTL.
+        $this->onCommit(function () use ($idKey, $familyId) {
+            try {
+                $this->redisRepository->claimRedis($idKey, $familyId);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        });
 
         return [
             'id' => $familyInvitation['id'],
@@ -601,7 +614,11 @@ class FamilyServiceImplement extends Service implements FamilyService
      *
      * @throws FamilyException
      */
-    private function claimWithCode(string $invitationKey, string $storedInvitation, string $seed, mixed $code, int $now): bool
+    /**
+     * Claim a time-based invitation with a code checked at $now. Returns the number of wrong guesses
+     * counted before this right one (0..MAX_FAILURES-1), or false when the invitation changed meanwhile.
+     */
+    private function claimWithCode(string $invitationKey, string $storedInvitation, string $seed, mixed $code, int $now): int|false
     {
         $code = InviteTotp::normalize($code);
 
@@ -625,7 +642,8 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException($burned ? 'Too many invalid join codes, ask for a new invitation' : 'Join code not valid');
         }
 
-        return OtpAttempts::consume($this->redisRepository, $invitationKey, $storedInvitation);
+        // The slot just taken is this right guess; the ones before it were wrong.
+        return OtpAttempts::consume($this->redisRepository, $invitationKey, $storedInvitation) ? $slot - 1 : false;
     }
 
     public function invitationFamily(array $input): ?string
@@ -1031,6 +1049,14 @@ class FamilyServiceImplement extends Service implements FamilyService
 
         // One transaction: a promotion without its audit row is rolled back.
         DB::transaction(function () use ($familyId, $userId, $user) {
+            // Revoking an admin (and revoke, leave) take this row for update too: an actor demoted
+            // after the route check is seen here and cannot promote anyone.
+            FamilyKey::where('family', $familyId)->lockForUpdate()->value('id');
+
+            if (! $this->familyMemberRepository->isHasAdmin($user->id, $familyId)) {
+                throw new FamilyException('You not have permission admin access on family!', 403);
+            }
+
             $this->familyMemberRepository->grantAdmin($userId, $familyId);
             FamilyAuditLog::record($familyId, FamilyAuditLog::ADMIN_GRANTED, $user->id, $userId);
         });
@@ -1161,11 +1187,10 @@ class FamilyServiceImplement extends Service implements FamilyService
                     redis.call('DEL', KEYS[1])
                 end
                 local generation = redis.call('INCR', KEYS[2])
-                redis.call('EXPIRE', KEYS[2], ARGV[1])
                 return {raw or '', generation}
                 LUA,
             [$key, $this->invitationGenerationKey($familyId)],
-            [self::INVITATION_TTL * 2],
+            [],
         );
 
         $raw = (string) ($result[0] ?? '');
@@ -1224,7 +1249,7 @@ class FamilyServiceImplement extends Service implements FamilyService
      * - its id is still reserved for this family, so an id lookup and a family lookup always agree;
      * - SET NX: an invitation issued in the meantime is never overwritten.
      */
-    private function restoreInvitation(string $key, string $raw, string $idKey, string $familyId, int $expiresAt, string $generation): void
+    private function restoreInvitation(string $key, string $raw, string $idKey, string $familyId, int $expiresAt, string $generation, int $failures = 0): void
     {
         $ttl = $expiresAt - now()->getTimestamp();
 
@@ -1240,11 +1265,14 @@ class FamilyServiceImplement extends Service implements FamilyService
                 if redis.call('GET', KEYS[2]) ~= ARGV[2] then
                     return 0
                 end
-                redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX')
+                if redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') and tonumber(ARGV[5]) > 0 then
+                    -- The wrong guesses counted before the claim still count.
+                    redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[6])
+                end
                 return 1
                 LUA,
-            [$key, $idKey, $this->invitationGenerationKey($familyId)],
-            [$raw, $familyId, $ttl, $generation],
+            [$key, $idKey, $this->invitationGenerationKey($familyId), OtpAttempts::key($key, $raw)],
+            [$raw, $familyId, $ttl, $generation, $failures, OtpAttempts::TTL],
         );
     }
 

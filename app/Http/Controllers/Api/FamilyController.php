@@ -724,8 +724,9 @@ class FamilyController extends Controller
             ));
         } catch (FamilyException $e) {
             Log::error('Failed to grant admin family: '.$e->getMessage());
+            $status = $e->getCode() === 403 ? 403 : 400;
 
-            return response()->json(new BaseResponse(400, $e->getMessage()), 400);
+            return response()->json(new BaseResponse($status, $e->getMessage()), $status);
         } catch (Exception $e) {
             Log::error('Failed to grant admin family: '.$e->getMessage());
 

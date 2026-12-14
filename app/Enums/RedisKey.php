@@ -14,9 +14,10 @@ enum RedisKey: string
     case FamilyInviteCode = 'family-invite-code';
 
     /**
-     * family id → a counter bumped whenever a departure cancels the family's invitation. An
-     * invitation taken by a transaction that later rolls back is only put back if no cancellation
-     * happened since (FamilyServiceImplement::restoreInvitation).
+     * family id → a counter bumped whenever an invitation is issued or a departure cancels the
+     * family's invitation. It never expires, so it never repeats a value. An invitation taken by a
+     * transaction that later rolls back is only put back if neither happened since
+     * (FamilyServiceImplement::restoreInvitation).
      */
     case FamilyInvitationGeneration = 'family-invitation-gen';
 }
