@@ -4,6 +4,7 @@ namespace App\Services\Family;
 
 use App\Enums\RedisKey;
 use App\Enums\RoleFamily;
+use App\Exceptions\FamilyConflictException;
 use App\Exceptions\FamilyException;
 use App\Exceptions\RecipientKeyChangedException;
 use App\Exceptions\RevisionConflictException;
@@ -85,6 +86,10 @@ class FamilyServiceImplement extends Service implements FamilyService
         if ($user == null) {
             throw new FamilyException('User not found');
         }
+
+        // The caller runs this in a transaction; holding the user row until it commits makes two
+        // concurrent creates (or a create and a join) check "one active family" one after the other.
+        $this->lockUser($user->id);
 
         $isExist = $this->familyMemberRepository->isAlreadyFamily($user->id);
         if ($isExist) {
@@ -235,18 +240,27 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User not found');
         }
 
-        $isAlreadyAccess = $this->familyMemberRepository->isHasAccess($user->id, $familyId);
+        return DB::transaction(function () use ($user, $invitationId, $familyId) {
+            // Held until the membership is written: see createFamily.
+            $this->lockUser($user->id);
 
-        if ($isAlreadyAccess) {
-            throw new FamilyException('You already join this family');
-        }
+            if ($this->familyMemberRepository->isHasAccess($user->id, $familyId)) {
+                throw new FamilyException('You already join this family');
+            }
 
-        $isAlreadyFamily = $this->familyMemberRepository->isAlreadyFamily($user->id);
+            if ($this->familyMemberRepository->isAlreadyFamily($user->id)) {
+                throw new FamilyException('You only can join one family');
+            }
 
-        if ($isAlreadyFamily) {
-            throw new FamilyException('You only can join one family');
-        }
+            return $this->joinWithInvitation($user->id, $invitationId, $familyId);
+        });
+    }
 
+    /**
+     * @throws FamilyException
+     */
+    private function joinWithInvitation(string $userId, string $invitationId, string $familyId): array
+    {
         $invitationKey = RedisKey::FamilyInvitation->value.":{$familyId}";
         $storedInvitation = $this->redisRepository->getRedis(key: $invitationKey);
 
@@ -272,33 +286,43 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('Family invitation not found');
         }
 
-        $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
-
-        $isHasJoinedBefore = $this->familyMemberRepository->isHasJoinedBefore($user->id, $familyId);
-
-        if ($isHasJoinedBefore) {
-            DB::transaction(function () use ($user, $familyId) {
-                // Memberships ended by older code may still hold these.
-                $this->removeFamilyAccess($user->id, $familyId);
-                $this->familyMemberRepository->grantAccess($user->id, $familyId);
-            });
+        if ($this->familyMemberRepository->isHasJoinedBefore($userId, $familyId)) {
+            // Memberships ended by older code may still hold these.
+            $this->removeFamilyAccess($userId, $familyId);
+            $this->familyMemberRepository->grantAccess($userId, $familyId);
         } else {
             $this->familyMemberRepository->create([
-                'user' => $user->id,
+                'user' => $userId,
                 'family' => $familyId,
                 'role' => RoleFamily::Member,
             ]);
         }
 
-        $memberKey = $this->familyMemberKeyRepository->getMemberKey($familyId, $user->id);
+        $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
+        $memberKey = $this->familyMemberKeyRepository->getMemberKey($familyId, $userId);
 
         return [
             'id' => $familyInvitation['id'],
             'family' => $familyInvitation['family'],
+            'role' => $this->familyMemberRepository->getRole($userId, $familyId),
             'public_key' => $familyKey?->public_key,
-            'wrapped_private_key' => $memberKey?->wrapped_private_key,
+            'key_version' => $familyKey?->key_version,
             'key_status' => $memberKey ? 'granted' : 'pending',
         ];
+    }
+
+    public function invitationFamily(array $input): ?string
+    {
+        $invitationId = $input['invitation_id'] ?? null;
+        $familyId = $input['family_id'] ?? null;
+
+        if (! is_string($invitationId) || ! is_string($familyId) || $invitationId === '' || $familyId === '') {
+            return null;
+        }
+
+        $stored = json_decode((string) $this->redisRepository->getRedis(RedisKey::FamilyInvitation->value.":{$familyId}"), true);
+
+        return is_array($stored) && hash_equals((string) ($stored['id'] ?? ''), $invitationId) ? $familyId : null;
     }
 
     public function getPendingMembers(string $familyId): Collection
@@ -343,6 +367,13 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
 
             $this->assertRecipientKey($userId, $recipientPublicKey);
+
+            // A grant is for a pending member only. Replacing a wrap someone already holds is what
+            // a rotation does, for everyone at once; here it would let one admin swap in a key of
+            // their choosing for another member (or the owner).
+            if ($this->familyMemberKeyRepository->getMemberKey($familyId, $userId) !== null) {
+                throw new FamilyConflictException('This member already holds the family key', ['user_id' => $userId]);
+            }
 
             $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
         });
@@ -471,6 +502,15 @@ class FamilyServiceImplement extends Service implements FamilyService
      *
      * @throws RecipientKeyChangedException
      */
+    /**
+     * Lock the user's row until the caller's transaction ends. Everything that makes a user an
+     * active member of a family (create, join) takes it before checking "one active family".
+     */
+    private function lockUser(string $userId): void
+    {
+        DB::table('users')->where('id', $userId)->lockForUpdate()->value('id');
+    }
+
     private function assertRecipientKey(string $userId, string $recipientPublicKey): void
     {
         // Lock order family_keys -> users -> user_keys -> family_member_keys, the order credential
@@ -585,6 +625,15 @@ class FamilyServiceImplement extends Service implements FamilyService
 
         if ($user == null) {
             throw new FamilyException('User not found');
+        }
+
+        // Runs under the family key lock every supersede takes (EnsureFamilyWritable), so two admins
+        // leaving at once are counted one after the other and cannot both get out.
+        if ($this->familyMemberRepository->isLastAdminWithMembers($user->id, $familyId)) {
+            throw new FamilyConflictException(
+                'You are the last admin of this family: make another member an admin before leaving',
+                ['reason' => 'last_admin']
+            );
         }
 
         $this->cancelInvitation($familyId);

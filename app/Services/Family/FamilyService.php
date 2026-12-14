@@ -62,6 +62,14 @@ interface FamilyService extends BaseService
     public function responseInvitation(string $invitationId, string $familyId, string $token): array;
 
     /**
+     * The family a valid, unexpired invitation in $input leads to, or null. Reads only: it lets the
+     * write lock answer for the family without telling a caller with no invitation anything.
+     *
+     * @param  array{invitation_id?: mixed, family_id?: mixed, code?: mixed}  $input
+     */
+    public function invitationFamily(array $input): ?string;
+
+    /**
      * Family members awaiting a wrapped copy of the family private key, with
      * their public key so the admin's client can wrap it for them.
      */

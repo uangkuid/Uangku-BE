@@ -19,8 +19,12 @@ use Throwable;
  *
  * Usage: `family.writable:{source}` or `family.writable:{source},versioned`, where the source names
  * where the family comes from: `family` (route `{id}` is the family), `wallet` (route `{id}` is a
- * wallet), `input-family` (`family_id` input) or `input-wallet` (`wallet` input). Requests about
- * personal data pass untouched.
+ * wallet), `input-family` (`family_id` input), `input-wallet` (`wallet` input) or `invitation` (the
+ * family of a valid invitation in the input; an invalid one passes untouched and the join refuses
+ * it). Requests about personal data pass untouched.
+ *
+ * A third parameter `member` refuses (`403`) a caller who is not an active member of the family
+ * before anything else is checked: routes whose family comes from the input use it.
  *
  * `versioned` routes write envelopes sealed to the family key. They must send `key_version`, the
  * family key version they sealed to, which must be the stored one (`409` + `data.key_version`
@@ -48,6 +52,12 @@ class EnsureFamilyWritable
 
         if ($familyId === null) {
             return $next($request);
+        }
+
+        // Checked before anything about the family is answered (key_version, 423, 409), so a caller
+        // outside the family learns nothing about its key or a rotation in progress.
+        if ($requirement === 'member' && ! $this->familyService->isHasAccess($familyId, (string) $request->bearerToken())) {
+            return response()->json(new BaseResponse(403, 'You not have permission access on family!'), 403);
         }
 
         $keyVersion = null;
@@ -120,6 +130,8 @@ class EnsureFamilyWritable
             'input-family' => $request->input('family_id'),
             'wallet' => $this->walletFamily($request->route('id')),
             'input-wallet' => $this->walletFamily($request->input('wallet')),
+            // Only a request holding a valid invitation is told about the family it leads to.
+            'invitation' => $this->familyService->invitationFamily($request->only(['invitation_id', 'family_id', 'code'])),
         };
 
         return is_string($value) && $value !== '' ? $value : null;

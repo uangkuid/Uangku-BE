@@ -54,8 +54,9 @@ class FamilyMembershipStatusTest extends TestCase
                 // Changed with the contract (docs/encryption.md §9.1): a family wallet names the family key version.
                 'key_version' => 1,
             ])
-            ->assertStatus(400)
-            ->assertJsonPath('message', "You don't have permission to create a wallet in this family");
+            // Changed with the handover (docs/handover-reply.md §5.1): a non-member is refused before the
+            // write lock, so it learns nothing about the family key or a rotation.
+            ->assertStatus(403);
 
         $this->assertDatabaseCount('wallets', 0);
     }

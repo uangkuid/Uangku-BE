@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Enums\FamilyMemberStatus;
+use App\Exceptions\FamilyConflictException;
 use App\Exceptions\FamilyException;
 use App\Exceptions\RecipientKeyChangedException;
 use App\Exceptions\RevisionConflictException;
@@ -167,13 +168,16 @@ class FamilyController extends Controller
         path: '/family/{id}/leave',
         summary: 'Leave family',
         description: 'Also removes the wrapped family key, deactivates access to the family wallets and cancels '
-            .'the open invitation. An admin role is not kept.',
+            .'the open invitation. An admin role is not kept. The last active admin (the owner counts as one) cannot '
+            .'leave while other active members remain: 409 with data.reason = last_admin; promote someone first. '
+            .'Leaving drops a rotation in progress, and flags the family as needing one (rotation_required_at).',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         responses: [
             new OA\Response(response: 200, description: 'Success leave family', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Business error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The caller is the last admin while other members remain (data.reason = last_admin)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -183,6 +187,8 @@ class FamilyController extends Controller
             $this->familyService->leave($id, $request->bearerToken());
 
             return response()->json(new BaseResponse(200, 'Success leave family'));
+        } catch (FamilyConflictException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage(), $e->data), 409);
         } catch (FamilyException $e) {
             Log::error('Failed to leave family: '.$e->getMessage());
 
@@ -407,7 +413,7 @@ class FamilyController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Success grant family key', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'key_version is not the stored one (data.key_version is the stored one), or recipient_public_key is no longer the member key', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'key_version is not the stored one (data.key_version is the stored one), recipient_public_key is no longer the member key (data.user_id), or the member already holds the key (data.reason = already_granted; only a rotation replaces a wrap)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -439,6 +445,8 @@ class FamilyController extends Controller
             return response()->json(new BaseResponse(409, $e->getMessage(), ['key_version' => $e->currentRevision]), 409);
         } catch (RecipientKeyChangedException $e) {
             return response()->json(new BaseResponse(409, $e->getMessage(), ['user_id' => $e->userId]), 409);
+        } catch (FamilyConflictException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage(), $e->data + ['reason' => 'already_granted']), 409);
         } catch (FamilyException $e) {
             Log::error('Failed to grant family key: '.$e->getMessage());
 

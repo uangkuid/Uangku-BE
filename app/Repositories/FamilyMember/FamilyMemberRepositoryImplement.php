@@ -178,6 +178,38 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     }
 
     /**
+     * The role of an active member, or null when the user is not one.
+     */
+    public function getRole(string $userId, string $familyId): ?string
+    {
+        $role = $this->model
+            ->where('user', $userId)
+            ->where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active)
+            ->value('role');
+
+        return $role instanceof RoleFamily ? $role->value : $role;
+    }
+
+    /**
+     * Whether the user is an active admin (or the owner) with no other active admin left, while
+     * other active members remain: leaving would leave them with nobody to invite, grant keys or
+     * rotate. A member alone in the family may still leave.
+     */
+    public function isLastAdminWithMembers(string $userId, string $familyId): bool
+    {
+        $admins = [RoleFamily::Admin->value, RoleFamily::Owner->value];
+        $others = fn () => $this->model
+            ->where('family', $familyId)
+            ->where('user', '!=', $userId)
+            ->where('status', FamilyMemberStatus::Active);
+
+        return $this->isHasAdmin($userId, $familyId)
+            && ! $others()->whereIn('role', $admins)->exists()
+            && $others()->exists();
+    }
+
+    /**
      * Get the active family membership of a user
      */
     public function getDetailFromUser(string $userId): ?FamilyMember

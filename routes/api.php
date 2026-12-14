@@ -121,7 +121,7 @@ Route::controller(TransactionTypeController::class)->group(function () {
 Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:api', 'token.access'])->group(function () {
     Route::post('/', 'store');
 
-    Route::post('join', 'responseInvitation')->middleware('family.writable:input-family');
+    Route::post('join', 'responseInvitation')->middleware('family.writable:invitation');
 
     Route::middleware(['family'])->group(function () {
         Route::post('{id}/leave', 'leave')->middleware('family.writable:family,supersedes');
@@ -161,7 +161,7 @@ Route::controller(FamilyRotationController::class)->prefix('family')->middleware
 
 Route::controller(WalletController::class)->middleware(['auth:api', 'token.access'])->group(function () {
     Route::get('wallet', 'index');
-    Route::post('wallet', 'store')->middleware('family.writable:input-family,versioned');
+    Route::post('wallet', 'store')->middleware('family.writable:input-family,versioned,member');
 
     Route::middleware('wallet')->group(function () {
         Route::get('wallet/{id}/member', 'getMember');
