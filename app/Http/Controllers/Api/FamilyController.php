@@ -15,6 +15,7 @@ use App\Models\Family;
 use App\Models\FamilyMember;
 use App\Rules\EnvelopeV3;
 use App\Rules\RsaPublicKey;
+use App\Rules\SealedBlob;
 use App\Services\Family\FamilyService;
 use Exception;
 use Illuminate\Http\JsonResponse;
@@ -51,7 +52,8 @@ class FamilyController extends Controller
             .'one family; ended memberships do not count. '
             .'public_key/wrapped_private_key are the family\'s own keypair, generated client-side. name and '
             .'wrapped_private_key are envelopes v3 signed by the caller (docs/encryption.md §4.3); the client picks '
-            .'the family id up front because it is part of their context.',
+            .'the family id up front because it is part of their context. secret_wrapped_private_key and secret_kek '
+            .'(both or neither) set the Family Secret Key (docs/encryption.md §9.2).',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         requestBody: new OA\RequestBody(
@@ -63,6 +65,8 @@ class FamilyController extends Controller
                     new OA\Property(property: 'name', type: 'string', description: 'Envelope v3, context (families, id, name, id, 1)'),
                     new OA\Property(property: 'public_key', type: 'string'),
                     new OA\Property(property: 'wrapped_private_key', type: 'string', description: 'Envelope v3, context (family_member_keys, caller id, wrapped_private_key, id, 1)'),
+                    new OA\Property(property: 'secret_wrapped_private_key', type: 'string', description: 'Sealed blob: the private key under the Family Secret Key KEK, AAD uangku-fsk-v1|id|1|1'),
+                    new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 of the KEK, context (family_keys, id, secret_kek, id, 1)'),
                 ]
             )
         ),
@@ -81,6 +85,8 @@ class FamilyController extends Controller
             'name' => ['required', new EnvelopeV3($current_user->id)],
             'public_key' => ['required', 'string', new RsaPublicKey],
             'wrapped_private_key' => ['required', new EnvelopeV3($current_user->id)],
+            'secret_wrapped_private_key' => ['nullable', 'required_with:secret_kek', new SealedBlob(FamilyRotationController::SECRET_WRAP_MIN_PLAINTEXT)],
+            'secret_kek' => ['nullable', 'required_with:secret_wrapped_private_key', new EnvelopeV3($current_user->id)],
         ]);
 
         // if validation fails
@@ -104,6 +110,8 @@ class FamilyController extends Controller
                 name: $request->name,
                 publicKey: $request->public_key,
                 wrappedPrivateKey: $request->wrapped_private_key,
+                secretWrappedPrivateKey: $request->input('secret_wrapped_private_key'),
+                secretKek: $request->input('secret_kek'),
             );
 
             DB::commit();

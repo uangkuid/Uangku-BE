@@ -140,7 +140,7 @@ trait BuildsFamilies
      *
      * @param  list<array{user_id: string, wrapped_private_key: string, recipient_public_key: string}>  $memberKeys
      */
-    private function rotateFamilyKey(User $admin, Family $family, array $memberKeys, string $publicKey, int $keyVersion = 2): TestResponse
+    private function rotateFamilyKey(User $admin, Family $family, array $memberKeys, string $publicKey, int $keyVersion = 2, array $commitExtra = []): TestResponse
     {
         $url = "/api/family/{$family->id}/rotation";
 
@@ -166,7 +166,7 @@ trait BuildsFamilies
             'public_key' => $publicKey,
             'key_version' => $keyVersion,
             'member_keys' => $memberKeys,
-        ]);
+        ] + $commitExtra);
 
         if (! $commit->isOk()) {
             $this->asUser($admin)->deleteJson($url)->assertOk();

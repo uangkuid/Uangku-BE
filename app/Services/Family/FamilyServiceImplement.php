@@ -82,8 +82,15 @@ class FamilyServiceImplement extends Service implements FamilyService
      *
      * @throws FamilyException
      */
-    public function createFamily(string $token, string $id, string $name, string $publicKey, string $wrappedPrivateKey): array
-    {
+    public function createFamily(
+        string $token,
+        string $id,
+        string $name,
+        string $publicKey,
+        string $wrappedPrivateKey,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+    ): array {
         $user = JWTAuth::setToken($token)->user();
 
         if ($user == null) {
@@ -111,9 +118,14 @@ class FamilyServiceImplement extends Service implements FamilyService
             'role' => RoleFamily::Owner,
         ]);
 
+        $hasSecret = $secretWrappedPrivateKey !== null && $secretKek !== null;
+
         $familyKey = $this->familyKeyRepository->create([
             'family' => $families->id,
             'public_key' => $publicKey,
+            'secret_wrapped_private_key' => $hasSecret ? $secretWrappedPrivateKey : null,
+            'secret_kek' => $hasSecret ? $secretKek : null,
+            'secret_generation' => $hasSecret ? 1 : 0,
         ]);
 
         $this->familyMemberKeyRepository->upsertMemberKey($families->id, $user->id, $wrappedPrivateKey);
@@ -126,6 +138,8 @@ class FamilyServiceImplement extends Service implements FamilyService
             'public_key' => $familyKey->public_key,
             'key_version' => 1,
             'wrapped_private_key' => $wrappedPrivateKey,
+            'has_secret_key' => $hasSecret,
+            'secret_generation' => $hasSecret ? 1 : 0,
         ];
     }
 
@@ -317,6 +331,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             'public_key' => $familyKey?->public_key,
             'key_version' => $familyKey?->key_version,
             'key_status' => $memberKey ? 'granted' : 'pending',
+            'has_secret_key' => (bool) $familyKey?->hasSecretKey(),
         ];
     }
 
@@ -420,7 +435,107 @@ class FamilyServiceImplement extends Service implements FamilyService
             'wrapped_private_key' => $memberKey?->wrapped_private_key,
             'key_status' => $memberKey ? 'granted' : 'pending',
             'rotation_required_at' => $this->isoTime($familyKey->rotation_required_at),
+            'has_secret_key' => $familyKey->hasSecretKey(),
+            'secret_generation' => (int) $familyKey->secret_generation,
         ];
+    }
+
+    public function getSecretWrap(string $familyId, string $userId): ?array
+    {
+        // Same snapshot rule as getMyMemberKey: the wrap, its key_version and generation and the
+        // public key it must match are read together, never across a rotation or a secret change.
+        $familyKey = DB::transaction(fn () => FamilyKey::where('family', $familyId)->sharedLock()->first());
+
+        if ($familyKey === null || ! $familyKey->hasSecretKey()) {
+            return null;
+        }
+
+        FamilyAuditLog::record($familyId, FamilyAuditLog::SECRET_WRAP_READ, $userId, null, [
+            'key_version' => (int) $familyKey->key_version,
+            'secret_generation' => (int) $familyKey->secret_generation,
+        ]);
+
+        return [
+            'public_key' => $familyKey->public_key,
+            'key_version' => (int) $familyKey->key_version,
+            'secret_generation' => (int) $familyKey->secret_generation,
+            'secret_wrapped_private_key' => $familyKey->secret_wrapped_private_key,
+        ];
+    }
+
+    /**
+     * A pending member who opened the family key with the Family Secret Key stores a wrap of it to
+     * their own public key, so their next device needs neither the secret nor an admin.
+     *
+     * @throws FamilyException
+     */
+    public function selfGrantKey(string $familyId, string $userId, string $wrappedPrivateKey, int $keyVersion, string $recipientPublicKey): void
+    {
+        DB::transaction(function () use ($familyId, $userId, $wrappedPrivateKey, $keyVersion, $recipientPublicKey) {
+            // The same locks, in the same order, as grantMemberKey: see there.
+            $familyKey = FamilyKey::where('family', $familyId)->lockForUpdate()->first();
+
+            if ($familyKey === null) {
+                throw new FamilyException('Family Key not found');
+            }
+
+            if (! $familyKey->hasSecretKey()) {
+                throw new FamilyConflictException('This family has no Family Secret Key: an admin grants the key', ['reason' => 'no_secret_key']);
+            }
+
+            if ((int) $familyKey->key_version !== $keyVersion) {
+                throw new RevisionConflictException((int) $familyKey->key_version);
+            }
+
+            $this->assertRecipientKey($userId, $recipientPublicKey);
+
+            if ($this->familyMemberKeyRepository->getMemberKey($familyId, $userId) !== null) {
+                throw new FamilyConflictException('You already hold the family key', ['user_id' => $userId, 'reason' => 'already_granted']);
+            }
+
+            $this->familyMemberKeyRepository->upsertMemberKey($familyId, $userId, $wrappedPrivateKey);
+        });
+
+        FamilyAuditLog::record($familyId, FamilyAuditLog::KEY_SELF_GRANTED, $userId, $userId, ['key_version' => $keyVersion]);
+    }
+
+    /**
+     * Set or replace the Family Secret Key: the wrap of the current family private key under the
+     * new secret, and the new KEK sealed to the family key. The old secret opens nothing from here
+     * on. $secretGeneration must be the stored one + 1 (409 otherwise).
+     *
+     * @throws FamilyException
+     */
+    public function changeSecretKey(string $familyId, string $userId, string $secretWrappedPrivateKey, string $secretKek, int $keyVersion, int $secretGeneration): void
+    {
+        DB::transaction(function () use ($familyId, $secretWrappedPrivateKey, $secretKek, $keyVersion, $secretGeneration) {
+            $familyKey = FamilyKey::where('family', $familyId)->lockForUpdate()->first();
+
+            if ($familyKey === null) {
+                throw new FamilyException('Family Key not found');
+            }
+
+            if ((int) $familyKey->key_version !== $keyVersion) {
+                throw new RevisionConflictException((int) $familyKey->key_version);
+            }
+
+            if ((int) $familyKey->secret_generation + 1 !== $secretGeneration) {
+                throw new FamilyConflictException('The Family Secret Key changed since it was read', [
+                    'secret_generation' => (int) $familyKey->secret_generation,
+                ]);
+            }
+
+            $familyKey->update([
+                'secret_wrapped_private_key' => $secretWrappedPrivateKey,
+                'secret_kek' => $secretKek,
+                'secret_generation' => $secretGeneration,
+            ]);
+        });
+
+        FamilyAuditLog::record($familyId, FamilyAuditLog::SECRET_CHANGED, $userId, null, [
+            'key_version' => $keyVersion,
+            'secret_generation' => $secretGeneration,
+        ]);
     }
 
     /**
@@ -448,8 +563,14 @@ class FamilyServiceImplement extends Service implements FamilyService
      * @throws FamilyException
      * @throws RevisionConflictException
      */
-    public function replaceFamilyKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys): void
-    {
+    public function replaceFamilyKey(
+        string $familyId,
+        string $publicKey,
+        int $keyVersion,
+        array $memberKeys,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+    ): void {
         $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
 
         if ($familyKey == null) {
@@ -462,11 +583,26 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
         }
 
-        DB::transaction(function () use ($familyKey, $familyId, $publicKey, $keyVersion, $memberKeys) {
+        DB::transaction(function () use ($familyKey, $familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek) {
             // Same row lock as grantMemberKey, taken before the coverage check and held until
             // the wraps are replaced: a grant that committed first makes its member required
             // here, and one that comes later waits and then gets a 409.
-            FamilyKey::whereKey($familyKey->getKey())->lockForUpdate()->first();
+            $locked = FamilyKey::whereKey($familyKey->getKey())->lockForUpdate()->first();
+
+            // The Family Secret Key outlives the rotation (it is not rotated with the key), so its
+            // wrap must be redone for the new key: without it, the secret would open nothing.
+            $sendsSecret = $secretWrappedPrivateKey !== null && $secretKek !== null;
+
+            if ($locked->hasSecretKey() && ! $sendsSecret) {
+                throw new FamilyConflictException('The family has a Family Secret Key: send its wrap of the new key', [
+                    'reason' => 'secret_wrap_required',
+                    'secret_generation' => (int) $locked->secret_generation,
+                ]);
+            }
+
+            if (! $locked->hasSecretKey() && ($secretWrappedPrivateKey !== null || $secretKek !== null)) {
+                throw new FamilyConflictException('This family has no Family Secret Key to re-wrap', ['reason' => 'no_secret_key']);
+            }
 
             $missing = array_diff(
                 $this->familyMemberKeyRepository->getKeyedActiveUserIds($familyId),
@@ -491,7 +627,8 @@ class FamilyServiceImplement extends Service implements FamilyService
             // Every member who could hold the old key and is gone now lacks the new one.
             $affected = FamilyKey::whereKey($familyKey->getKey())
                 ->where('key_version', $keyVersion - 1)
-                ->update(['public_key' => $publicKey, 'key_version' => $keyVersion, 'rotation_required_at' => null]);
+                ->update(['public_key' => $publicKey, 'key_version' => $keyVersion, 'rotation_required_at' => null]
+                    + ($sendsSecret ? ['secret_wrapped_private_key' => $secretWrappedPrivateKey, 'secret_kek' => $secretKek] : []));
 
             if ($affected === 0) {
                 throw new RevisionConflictException((int) FamilyKey::whereKey($familyKey->getKey())->value('key_version'));
@@ -698,10 +835,14 @@ class FamilyServiceImplement extends Service implements FamilyService
         $this->removeFamilyAccess($userId, $familyId);
     }
 
-    /** Whether the member held a wrap of the family key. */
+    /**
+     * Whether the member held a wrap of the family key, or could have opened it themselves: with a
+     * Family Secret Key every member could, wrap or not.
+     */
     private function couldOpenFamilyKey(string $userId, string $familyId): bool
     {
-        return $this->familyMemberKeyRepository->getMemberKey($familyId, $userId) !== null;
+        return $this->familyMemberKeyRepository->getMemberKey($familyId, $userId) !== null
+            || (bool) $this->familyKeyRepository->getFamilyKey($familyId)?->hasSecretKey();
     }
 
     public function getFamilyUserInfo(string $userId): ?FamilyMember
@@ -731,6 +872,8 @@ class FamilyServiceImplement extends Service implements FamilyService
             'public_key' => $familyKey?->public_key,
             'key_version' => $familyKey?->key_version,
             'rotation_required_at' => $this->isoTime($familyKey?->rotation_required_at),
+            'has_secret_key' => (bool) $familyKey?->hasSecretKey(),
+            'secret_generation' => (int) $familyKey?->secret_generation,
             'member_count' => $this->familyMemberRepository->countActive($familyId),
             'member' => $member->map(fn (FamilyMember $member) => (new FamilyMemberResource($member))->resolve()),
         ];

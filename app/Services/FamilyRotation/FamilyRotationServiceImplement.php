@@ -136,9 +136,16 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         return count($records);
     }
 
-    public function commit(string $familyId, string $userId, string $publicKey, int $keyVersion, array $memberKeys): void
-    {
-        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys) {
+    public function commit(
+        string $familyId,
+        string $userId,
+        string $publicKey,
+        int $keyVersion,
+        array $memberKeys,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+    ): void {
+        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek) {
             $familyKey = $this->lockFamilyKey($familyId);
             $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
 
@@ -167,7 +174,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
 
             $this->apply($manifest, $staged);
 
-            $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys);
+            $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek);
 
             if (! $this->mainRepository->deleteRotation($rotation)) {
                 throw new FamilyRotationException('No family key rotation in progress', 404);

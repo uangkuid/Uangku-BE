@@ -25,10 +25,20 @@ interface FamilyService extends BaseService
      * @param  string  $publicKey  Base64 public key (plaintext by definition).
      * @param  string  $wrappedPrivateKey  Envelope v3 of the family private key to the owner's own public
      *                                     key, context (family_member_keys, owner id, wrapped_private_key, id, 1).
+     * @param  string|null  $secretWrappedPrivateKey  Family Secret Key wrap of the private key (docs/encryption.md §9.2),
+     *                                                with $secretKek; both or neither.
      *
      * @throws FamilyException
      */
-    public function createFamily(string $token, string $id, string $name, string $publicKey, string $wrappedPrivateKey): array;
+    public function createFamily(
+        string $token,
+        string $id,
+        string $name,
+        string $publicKey,
+        string $wrappedPrivateKey,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+    ): array;
 
     public function getMember(string $id, int $perPage = 10): AnonymousResourceCollection;
 
@@ -93,6 +103,32 @@ interface FamilyService extends BaseService
     public function getMyMemberKey(string $familyId, string $token): array;
 
     /**
+     * The Family Secret Key wrap of the current family private key, or null when the family has no
+     * Family Secret Key. Audited.
+     *
+     * @return array{public_key: string, key_version: int, secret_generation: int, secret_wrapped_private_key: string}|null
+     */
+    public function getSecretWrap(string $familyId, string $userId): ?array;
+
+    /**
+     * A pending member stores a wrap of the family key (opened with the Family Secret Key) to their
+     * own public key.
+     *
+     * @throws FamilyException
+     * @throws RecipientKeyChangedException
+     * @throws RevisionConflictException
+     */
+    public function selfGrantKey(string $familyId, string $userId, string $wrappedPrivateKey, int $keyVersion, string $recipientPublicKey): void;
+
+    /**
+     * Set or replace the Family Secret Key.
+     *
+     * @throws FamilyException
+     * @throws RevisionConflictException
+     */
+    public function changeSecretKey(string $familyId, string $userId, string $secretWrappedPrivateKey, string $secretKek, int $keyVersion, int $secretGeneration): void;
+
+    /**
      * Replace the family keypair (new public key + freshly wrapped private key for each remaining
      * member). Called by the rotation commit only, once the family's data is re-sealed to the new
      * key (FamilyRotationService, docs/encryption.md §9).
@@ -104,7 +140,14 @@ interface FamilyService extends BaseService
      * @throws RecipientKeyChangedException
      * @throws RevisionConflictException
      */
-    public function replaceFamilyKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys): void;
+    public function replaceFamilyKey(
+        string $familyId,
+        string $publicKey,
+        int $keyVersion,
+        array $memberKeys,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+    ): void;
 
     public function grantAdmin(string $familyId, string $userId, string $token): void;
 

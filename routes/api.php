@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\FamilyController;
 use App\Http\Controllers\Api\FamilyRotationController;
+use App\Http\Controllers\Api\FamilySecretController;
 use App\Http\Controllers\Api\GeneralController;
 use App\Http\Controllers\Api\OtpController;
 use App\Http\Controllers\Api\PinController;
@@ -147,6 +148,13 @@ Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:
 
         Route::get('{id}/pending-keys', 'pendingKeys');
     });
+});
+
+// Family Secret Key: anggota membuka family key sendiri tanpa admin (docs/encryption.md §9.2).
+Route::controller(FamilySecretController::class)->prefix('family')->middleware(['auth:api', 'token.access', 'family'])->group(function () {
+    Route::get('{id}/secret-wrap', 'show')->middleware('throttle:family-secret-wrap');
+    Route::post('{id}/my-key', 'selfGrant')->middleware(['throttle:family-member-key', 'family.writable:family']);
+    Route::put('{id}/secret', 'update')->middleware(['family-admin', 'throttle:family-member-key', 'family.writable:family']);
 });
 
 // Rotasi family key yang menyegel ulang data family ke key baru (docs/encryption.md §9).
