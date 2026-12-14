@@ -256,11 +256,12 @@ class FamilyServiceImplement extends Service implements FamilyService
         // how long that one had left, come back so a failed publication can put it back.
         $published = $this->redisRepository->evalRedis(
             <<<'LUA'
+                -- Read before anything is written: if these fail, the script stops with nothing taken.
+                local previous = redis.call('GET', KEYS[2])
+                local previousTtl = redis.call('PTTL', KEYS[2])
                 if not redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') then
                     return {0}
                 end
-                local previous = redis.call('GET', KEYS[2])
-                local previousTtl = redis.call('PTTL', KEYS[2])
                 local stored = redis.pcall('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
                 if type(stored) == 'table' and stored.err then
                     redis.call('DEL', KEYS[1])

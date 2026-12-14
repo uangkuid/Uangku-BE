@@ -150,6 +150,24 @@ class FamilyInviteTotpTest extends TestCase
             ->assertJsonPath('data.id', $invitationId);
     }
 
+    /** The publish script fails on its first read: nothing of the attempt, the id included, is taken. */
+    public function test_a_publication_failing_inside_the_script_reserves_no_id(): void
+    {
+        $invitationId = (string) Str::uuid();
+        $invitationKey = "family-invitation:{$this->family->id}";
+        Redis::rpush($invitationKey, 'not a string');
+
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite", $this->inviteBody($invitationId))
+            ->assertStatus(500);
+
+        $this->assertSame(0, (int) Redis::exists("family-invitation-id:{$invitationId}"));
+
+        Redis::del($invitationKey);
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite", $this->inviteBody($invitationId))
+            ->assertOk()
+            ->assertJsonPath('data.id', $invitationId);
+    }
+
     public function test_a_join_that_fails_to_record_keeps_the_invitation(): void
     {
         $invitationId = $this->invite();
