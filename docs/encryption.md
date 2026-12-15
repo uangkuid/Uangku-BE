@@ -778,6 +778,10 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
      berganti → `409` dengan `data.reason = secret_generation_changed` dan `data.secret_generation` (segel ulang
      dengan Secret Key terbaru); mengirimnya untuk family tanpa Secret Key → `409` dengan
      `data.reason = no_secret_key`.
+   - `secret_change: true` (opsional) mengganti Family Secret Key dalam commit yang sama: ketiga field di atas dibuat
+     dari Secret Key **baru** dengan `secret_generation` = tersimpan + 1 (boleh juga Secret Key pertama). Generasi lain →
+     `409` `secret_generation_changed`. Niatnya harus eksplisit: kalau admin lain mengganti Secret Key di tengah jalan,
+     angka generasinya saja tidak bisa membedakan "generasi sekarang" dari "generasi berikutnya".
    - `rotation_required_at` dikosongkan.
    - Rotasi ditutup dan staging dihapus.
 6. **Abort:** `DELETE /family/{id}/rotation` (admin mana pun). Staging dihapus dan kunci tulis lepas. Tidak ada
@@ -877,7 +881,8 @@ lama dan baru bisa disegel ke family key yang sama; dengan generasi di konteks, 
 menyajikan KEK Secret Key lama sebagai yang sekarang (pembukaan gagal di AAD). `key_version` tetap terikat karena
 envelope disegel ke public key versi itu dan hanya terbuka dengan private key-nya. Klien tetap menyimpan
 `secret_generation` tertinggi yang pernah dilihat per family dan menolak yang lebih rendah. Rotasi menyegel
-`secret_kek` baru ke key versi baru dengan generasi yang sama; `PUT /family/{id}/secret` memakai generasi + 1.
+`secret_kek` baru ke key versi baru dengan generasi yang sama, atau generasi + 1 bila commit membawa
+`secret_change` (§9.1); `PUT /family/{id}/secret` memakai generasi + 1.
 
 | Endpoint | Siapa | Isi |
 |---|---|---|
@@ -885,7 +890,7 @@ envelope disegel ke public key versi itu dan hanya terbuka dengan private key-ny
 | `GET /family/{id}/secret-wrap` | anggota `Active` | `{ public_key, key_version, secret_generation, secret_wrapped_private_key, secret_kek (hanya admin) }`, selalu versi terbaru; keanggotaan dicek ulang di bawah kunci baris family key (`403` bila sudah keluar); `404` bila tidak ada Secret Key; throttle 5/menit dan 30/jam per user; tercatat di `family_audit_logs` |
 | `POST /family/{id}/my-key` | anggota `Active` tanpa wrap | `{ wrapped_private_key (env, kid = diri sendiri, untuk public key sendiri), key_version, recipient_public_key }`; `409` `already_granted`, `no_secret_key`, `data.key_version`, `data.user_id` |
 | `PUT /family/{id}/secret` | admin | `{ secret_wrapped_private_key, secret_kek, key_version, secret_generation (tersimpan + 1) }`; `409` + `data.secret_generation` |
-| `POST /family/{id}/rotation/commit` | admin pemulai | wajib membawa wrap baru dan `secret_generation`-nya bila family punya Secret Key (§9.1) |
+| `POST /family/{id}/rotation/commit` | admin pemulai | wajib membawa wrap baru dan `secret_generation`-nya bila family punya Secret Key; `secret_change: true` sekaligus mengganti Secret Key (§9.1) |
 
 Alur anggota baru: join (§9.3), `GET secret-wrap`, turunkan KEK dari Secret Key (dari QR, atau diketik di "Enter
 Family Key"), buka wrap, cocokkan public key hasilnya dengan `public_key`, lalu simpan wrap pribadi lewat
@@ -894,12 +899,29 @@ Family Key"), buka wrap, cocokkan public key hasilnya dengan `public_key`, lalu 
 **Model ancaman.** Siapa pun yang memegang Secret Key dan berstatus anggota `Active` bisa membuka family key, jadi
 safety number bukan lagi gerbang masuk. Yang masih dijaga safety number adalah **penulis data**: library tetap menolak
 membuka record dari signing key yang belum `verified`, jadi anggota yang masuk lewat Secret Key bisa membaca nama
-family, tapi data yang ditulis anggota lain baru terbuka setelah verifikasi. Secret Key **tidak ikut dirotasi**
-(keputusan produk), sehingga anggota yang dicabut tetap memegangnya: satu-satunya penghalang ke key versi baru adalah
-server yang hanya menyajikan wrap ke anggota `Active`. Mitigasi: hanya `Active`, hanya versi terbaru, audit, rate
-limit, flag rotasi, dan **Ganti Secret Key** (`PUT secret`) yang disarankan FE setelah revoke bersama rotasi. Server
-yang dibobol tetap bisa menyerahkan wrap ke orang yang dicabut kecuali Secret Key sudah diganti. Secret Key hilang
-dan tidak ada admin → tidak ada pemulihan.
+family, tapi data yang ditulis anggota lain baru terbuka setelah verifikasi. Secret Key hilang dan tidak ada
+admin → tidak ada pemulihan.
+
+**Anggota yang dicabut** masih memegang Secret Key dan mungkin family key lama. Yang menahannya adalah **guard server**:
+`secret-wrap` dan data family hanya disajikan ke anggota `Active`, keanggotaan dicek ulang di bawah kunci baris, hanya
+versi terbaru, dengan audit dan rate limit. Rotasi setelah revoke **opsional** (keputusan produk); tanpa rotasi, risiko
+berikut diterima: kalau database, backup, atau server bocor ke mantan anggota itu, ia bisa membaca data family,
+termasuk yang ditulis setelah ia dicabut. Orang luar tanpa kunci tetap tidak bisa membaca apa pun.
+
+Untuk menahannya secara kriptografis, keluarkan anggota itu lalu **rotasi dengan `secret_change: true`**. Dua langkah
+terpisah tidak cukup, urutan mana pun:
+
+- `PUT secret` lalu rotasi: KEK baru sempat disegel ke family key lama (`secret_kek`), yang mungkin ia simpan.
+- Rotasi lalu `PUT secret`: family key baru sempat disegel dengan Secret Key lama, yang ia pegang.
+
+Dalam satu commit, family key baru tidak pernah disegel dengan Secret Key lama dan KEK baru tidak pernah disegel ke
+family key lama. Kandidat yang wrap-nya pernah dikirim dengan Secret Key lama (mis. commit-nya ditolak `409`) dianggap
+sudah bisa dibukanya: commit kandidat itu, lalu langsung rotasi lagi dengan `secret_change: true`, sama seperti aturan
+kandidat di §9.1. `PUT secret` tetap dipakai untuk Secret Key pertama atau mengganti Secret Key yang bocor ke orang yang
+tidak pernah memegang family key. Data yang sudah pernah bisa ia baca tidak bisa ditarik kembali.
+
+Anggota lain yang sudah punya wrap pribadi tidak butuh Secret Key baru untuk membuka data, tapi Family Kit lama tidak
+berlaku lagi. Anggota yang belum punya wrap memakai Secret Key baru atau menunggu admin (`member-key`).
 
 ### 9.3 Undangan berbasis waktu (QR dinamis + kode 8 karakter)
 
@@ -922,7 +944,7 @@ tidak pernah dikirim utuh ke server. Kode manual adalah `code` yang sama.
 **Frame QR** — isi QR adalah objek JSON UTF-8 (tanpa spasi, urutan kunci bebas):
 
 ```json
-{ "type": "uangku-invite-v1", "id": "<uuid>", "code": "<8 karakter>", "preview_key": "<base64>", "sealed_secret": "<base64>" }
+{ "type": "uangku-invite-v1", "id": "<uuid>", "code": "<8 karakter>", "preview_key": "<base64>", "sealed_secret": "<base64>", "family_key": "<base64>" }
 ```
 
 | Kunci | Isi |
@@ -932,12 +954,18 @@ tidak pernah dikirim utuh ke server. Kode manual adalah `code` yang sama.
 | `code` | `code(step)` saat frame dibuat; pembaca menormalisasi seperti kode yang diketik |
 | `preview_key` | `K_p`, base64 standar dari 32 byte |
 | `sealed_secret` | SealedData base64 berisi Secret Key persis seperti diformat; **tidak ada** bila family tanpa Secret Key |
+| `family_key` | sidik jari family key: base64 standar dari SHA-256 atas `public_key` family sebagai SPKI DER (bukan PEM, supaya baris baru tidak mengubah hasil); wajib ada bila `sealed_secret` ada |
 
 `totp_seed`, `invite_secret`, dan `K_q` tidak pernah masuk QR. Pembaca menolak frame yang bukan objek JSON, `type`
-yang lain, `id` yang bukan UUID, `code` yang tidak valid, `preview_key` yang bukan 32 byte, atau `sealed_secret`
-yang bukan string. Alur penjoin: baca frame → `GET /family/invite/{id}/preview`, buka `sealed_preview` dengan
-`preview_key` → `POST /family/join { invitation_id: id, code }` → buka `sealed_secret` dengan `unseal_key` dari respons
-join → turunkan KEK (§9.2) dan `POST my-key`. Referensi klien: `FamilyInvites.qrFrame` / `parseQrFrame` di
+yang lain, `id` yang bukan UUID, `code` yang tidak valid, `preview_key` yang bukan 32 byte, `sealed_secret`
+yang strukturnya bukan satu Secret Key tersegel, atau `sealed_secret` tanpa `family_key` 32 byte.
+
+Alur penjoin: baca frame → `GET /family/invite/{id}/preview`, buka `sealed_preview` dengan `preview_key` → `POST /family/join { invitation_id: id, code }` → buka `sealed_secret` dengan `unseal_key` dari respons
+join → turunkan KEK (§9.2), buka `secret-wrap`, **cocokkan `public_key`-nya dengan `family_key`**, lalu `POST my-key`.
+Kalau tidak cocok, key itu tidak dipakai dan tidak disimpan: bisa jadi family baru dirotasi (minta QR baru), bisa jadi
+server menyajikan key buatan orang yang memegang Secret Key. Server tidak pernah melihat isi QR, jadi ia tidak bisa
+mengganti sidik jarinya. Penjoin lewat kode 8 karakter tidak punya sidik jari ini; risikonya diterima, karena penyerang
+butuh Secret Key **dan** kendali atas server. Referensi klien: `FamilyInvites.qrFrame` / `parseQrFrame` di
 Uangku-Mobile-Core-Lib.
 
 - `GET /family/invite/{id}/preview` → `{ id, family, sealed_preview, member_count, expires_at }`, dibuka dengan `K_p`.
@@ -958,6 +986,11 @@ SHA-256 RFC 6238).
 `PUT /family/{id}/profile` `{ display_name, revision (tersimpan + 1), key_version }`, tampil di daftar anggota, dihapus
 saat anggota keluar atau dicabut (revisinya tetap, jadi envelope lama tidak pernah cocok lagi), dan disegel ulang oleh
 rotasi (setelahnya `kid` adalah admin yang merotasi). Anggota yang belum memegang family key belum bisa menamai dirinya.
+
+Pembaca dan admin yang merotasi hanya menerima nama yang `kid`-nya anggota itu sendiri atau admin family; tanda tangan
+anggota lain ditolak walaupun key-nya sudah terverifikasi. Server menegakkan hal yang sama saat menulis (`kid` =
+pemanggil, baris miliknya sendiri). Daftar admin berasal dari server, jadi cek di klien mempersempit celah server yang
+dibobol, bukan menutupnya.
 
 ---
 
@@ -1017,7 +1050,7 @@ flowchart LR
 | `POST /family/{id}/rotation` (admin)    | `{ key_version }` (tersimpan + 1)                                                                                              | `{ id, key_version, expires_at }`; `409` + `data.expires_at` bila sudah ada rotasi; `409` + `data.key_version` |
 | `GET /family/{id}/rotation/records` (admin pemulai) | `?page, per_page ≤ 200`                                                                                             | `{ data: [{ table, record_id, field, scope, revision, envelope }], meta }`     |
 | `POST /family/{id}/rotation/records` (admin pemulai) | `{ records: [{ table, record_id, field, revision, envelope (env) }] }` (≤ 200)                                    | `{ staged }`; `400` bila bukan data hidup family ini; `409` + `data.revision` bila record berubah |
-| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}], secret_wrapped_private_key?, secret_kek?, secret_generation? }` (wajib semua pemegang kunci; wrap Secret Key wajib bila family punya, §9.2) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
+| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}], secret_wrapped_private_key?, secret_kek?, secret_generation?, secret_change? }` (wajib semua pemegang kunci; wrap Secret Key wajib bila family punya, §9.2) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
 | `DELETE /family/{id}/rotation` (admin)  | —                                                                                                                              | ok; staging dihapus, kunci tulis lepas                                        |
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id?, key_version? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `GET /wallet`                           | `?family_id=` (hanya wallet family itu; tanpa = wallet personal)                                                               | item + `family_id`, `key_version` (null untuk personal), `role`; `meta.total_page` = jumlah halaman |

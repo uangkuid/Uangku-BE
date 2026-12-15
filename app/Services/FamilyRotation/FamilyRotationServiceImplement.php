@@ -146,8 +146,9 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
         ?int $secretGeneration = null,
+        bool $changesSecret = false,
     ): void {
-        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration) {
+        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration, $changesSecret) {
             $familyKey = $this->lockFamilyKey($familyId);
             $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
 
@@ -176,13 +177,20 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
 
             $this->apply($manifest, $staged);
 
-            $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration);
+            $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration, $changesSecret);
 
             if (! $this->mainRepository->deleteRotation($rotation)) {
                 throw new FamilyRotationException('No family key rotation in progress', 404);
             }
 
             FamilyAuditLog::record($familyId, FamilyAuditLog::ROTATION_COMMITTED, $userId, null, ['key_version' => $keyVersion]);
+
+            if ($changesSecret) {
+                FamilyAuditLog::record($familyId, FamilyAuditLog::SECRET_CHANGED, $userId, null, [
+                    'key_version' => $keyVersion,
+                    'secret_generation' => $secretGeneration,
+                ]);
+            }
         });
     }
 

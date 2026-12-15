@@ -963,6 +963,7 @@ class FamilyServiceImplement extends Service implements FamilyService
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
         ?int $secretGeneration = null,
+        bool $changesSecret = false,
     ): void {
         $familyKey = $this->familyKeyRepository->getFamilyKey($familyId);
 
@@ -976,13 +977,13 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
         }
 
-        DB::transaction(function () use ($familyKey, $familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration) {
+        DB::transaction(function () use ($familyKey, $familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration, $changesSecret) {
             // Same row lock as grantMemberKey, taken before the coverage check and held until
             // the wraps are replaced: a grant that committed first makes its member required
             // here, and one that comes later waits and then gets a 409.
             $locked = FamilyKey::whereKey($familyKey->getKey())->lockForUpdate()->first();
 
-            // The Family Secret Key outlives the rotation (it is not rotated with the key), so its
+            // The Family Secret Key outlives the rotation unless the admin replaces it here, so its
             // wrap must be redone for the new key: without it, the secret would open nothing.
             $sendsSecret = $secretWrappedPrivateKey !== null && $secretKek !== null;
 
@@ -993,14 +994,18 @@ class FamilyServiceImplement extends Service implements FamilyService
                 ]);
             }
 
-            if (! $locked->hasSecretKey() && ($secretWrappedPrivateKey !== null || $secretKek !== null)) {
+            if (! $locked->hasSecretKey() && ! $changesSecret && ($secretWrappedPrivateKey !== null || $secretKek !== null)) {
                 throw new FamilyConflictException('This family has no Family Secret Key to re-wrap', ['reason' => 'no_secret_key']);
             }
 
             // The wrap is bound to the generation it was sealed for (its AAD). One prepared before the
             // secret changed would sit under metadata it does not open with: refuse it, so the client
-            // re-wraps with the current secret.
-            if ($sendsSecret && $secretGeneration !== (int) $locked->secret_generation) {
+            // re-wraps with the current secret. A new secret takes the next generation, and only when the
+            // client says so: if another admin changed the secret meanwhile, the number alone could pass
+            // for the current generation and silently replace theirs.
+            $expectedGeneration = (int) $locked->secret_generation + ($changesSecret ? 1 : 0);
+
+            if ($sendsSecret && $secretGeneration !== $expectedGeneration) {
                 throw new FamilyConflictException('The Family Secret Key changed since the wrap was made', [
                     'reason' => 'secret_generation_changed',
                     'secret_generation' => (int) $locked->secret_generation,
@@ -1031,7 +1036,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             $affected = FamilyKey::whereKey($familyKey->getKey())
                 ->where('key_version', $keyVersion - 1)
                 ->update(['public_key' => $publicKey, 'key_version' => $keyVersion, 'rotation_required_at' => null]
-                    + ($sendsSecret ? ['secret_wrapped_private_key' => $secretWrappedPrivateKey, 'secret_kek' => $secretKek] : []));
+                    + ($sendsSecret ? ['secret_wrapped_private_key' => $secretWrappedPrivateKey, 'secret_kek' => $secretKek, 'secret_generation' => $secretGeneration] : []));
 
             if ($affected === 0) {
                 throw new RevisionConflictException((int) FamilyKey::whereKey($familyKey->getKey())->value('key_version'));

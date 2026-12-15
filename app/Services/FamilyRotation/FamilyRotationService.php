@@ -47,6 +47,8 @@ interface FamilyRotationService extends BaseService
      * Apply every staged envelope and replace the family key, all at once.
      *
      * @param  array<int, array{user_id: string, wrapped_private_key: string, recipient_public_key: string}>  $memberKeys
+     * @param  bool  $changesSecret  The secret wrap and KEK are a new Family Secret Key's, for the stored
+     *                               secret_generation + 1. False carries the current secret over.
      *
      * @throws FamilyException
      * @throws FamilyRotationException
@@ -62,6 +64,7 @@ interface FamilyRotationService extends BaseService
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
         ?int $secretGeneration = null,
+        bool $changesSecret = false,
     ): void;
 
     /**

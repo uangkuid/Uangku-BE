@@ -47,9 +47,9 @@ disegel ke family key) agar rotasi tidak perlu mengetik Secret Key. Endpoint: `G
    dan tercatat di `family_audit_logs`. (b) Server hanya menyimpan dan menyajikan wrap untuk `key_version` terbaru,
    jadi tidak ada versi lama yang bisa diminta. (c) Penilaian risiko: karena Secret Key tidak dirotasi, anggota yang
    dicabut menyimpan rahasia yang membuka wrap versi baru; yang menghalanginya hanya server. Server yang dibobol bisa
-   menyerahkan wrap baru ke mereka. Alternatif tanpa mengubah keputusan produk: tombol **Ganti Secret Key**
-   (`PUT /family/{id}/secret`, `secret_generation` + 1). FE sebaiknya menawarkannya setelah revoke, bersama rotasi.
-   Setelah diganti, Secret Key lama tidak membuka apa pun. Variasi "Secret Key per `key_version` di sisi turunan"
+   menyerahkan wrap baru ke mereka. Risiko ini diterima selama rotasi opsional. Penutupnya: rotasi dengan
+   `secret_change: true`, yang mengganti family key dan Secret Key dalam satu commit. `PUT /family/{id}/secret` saja,
+   atau terpisah dari rotasi, tidak cukup (`encryption.md` §9.2). Variasi "Secret Key per `key_version` di sisi turunan"
    tidak membantu, karena rahasia dasarnya tetap sama di tangan anggota yang dicabut.
 3. **Brute force.** Secret Key ~135 bit; menebak secara offline tidak realistis. Unduhan dibatasi throttle dan
    hanya untuk anggota `Active`.
