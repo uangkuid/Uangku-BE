@@ -430,6 +430,30 @@ class FamilyInviteTotpTest extends TestCase
             ->assertJsonPath('message', 'Too many invalid join codes, ask for a new invitation');
     }
 
+    /** A guess still in flight (it may well be right) is not restored as a wrong one. */
+    public function test_a_restored_invitation_does_not_count_guesses_in_flight_as_wrong(): void
+    {
+        $invitationId = $this->invite();
+        $guesser = $this->createUser();
+        $wrong = $this->currentCode() === 'AAAAAAAA' ? 'BBBBBBBB' : 'AAAAAAAA';
+
+        $key = "family-invitation:{$this->family->id}";
+        OtpAttempts::reserve(app(RedisRepository::class), $key, (string) Redis::get($key));
+
+        $this->rolledBack(fn () => app(FamilyService::class)->responseInvitation(
+            ['invitation_id' => $invitationId, 'code' => $this->currentCode()],
+            $this->tokenFor($this->createUser()),
+        ));
+
+        for ($i = 1; $i < OtpAttempts::MAX_FAILURES; $i++) {
+            $this->asUser($guesser)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $wrong])
+                ->assertJsonPath('message', 'Join code not valid');
+        }
+
+        $this->asUser($guesser)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $wrong])
+            ->assertJsonPath('message', 'Too many invalid join codes, ask for a new invitation');
+    }
+
     /** An invitation issued (and used up) after a join took the old one keeps the old one from coming back. */
     public function test_a_rolled_back_join_does_not_bring_back_an_invitation_a_newer_one_replaced(): void
     {

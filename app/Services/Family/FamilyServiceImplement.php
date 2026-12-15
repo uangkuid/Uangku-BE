@@ -594,7 +594,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
 
             if (! InviteTotp::verify((string) base64_decode((string) $familyInvitation['totp_seed'], true), $normalized, $now)) {
-                $burned = OtpAttempts::recordFailure($this->redisRepository, $invitationKey, $storedInvitation, $slot);
+                $burned = $this->recordWrongCode($invitationKey, $storedInvitation, $slot);
 
                 throw new FamilyException($burned ? 'Too many invalid join codes, ask for a new invitation' : 'Join code not valid');
             }
@@ -637,13 +637,60 @@ class FamilyServiceImplement extends Service implements FamilyService
         }
 
         if (! InviteTotp::verify((string) base64_decode($seed, true), $code, $now)) {
-            $burned = OtpAttempts::recordFailure($this->redisRepository, $invitationKey, $storedInvitation, $slot);
+            $burned = $this->recordWrongCode($invitationKey, $storedInvitation, $slot);
 
             throw new FamilyException($burned ? 'Too many invalid join codes, ask for a new invitation' : 'Join code not valid');
         }
 
-        // The slot just taken is this right guess; the ones before it were wrong.
-        return OtpAttempts::consume($this->redisRepository, $invitationKey, $storedInvitation) ? $slot - 1 : false;
+        // Read in the same script that consumes the invitation: the attempt counter also holds slots
+        // of guesses still in flight (some of them right), so only completed wrong guesses are kept.
+        $consumed = $this->redisRepository->evalRedis(
+            <<<'LUA'
+                if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end
+                local failures = tonumber(redis.call('GET', KEYS[4]) or '0')
+                redis.call('DEL', KEYS[1], KEYS[2], KEYS[3], KEYS[4])
+                return failures
+                LUA,
+            [
+                $invitationKey,
+                OtpAttempts::key($invitationKey, $storedInvitation, OtpAttempts::KIND_OTP),
+                OtpAttempts::key($invitationKey, $storedInvitation, OtpAttempts::KIND_PIN),
+                $this->wrongCodesKey($invitationKey, $storedInvitation),
+            ],
+            [$storedInvitation],
+        );
+
+        return (int) $consumed >= 0 ? (int) $consumed : false;
+    }
+
+    /**
+     * A reserved guess turned out wrong: it keeps its attempt slot (OtpAttempts) and is counted as a
+     * completed wrong guess, which a rolled-back join's restore puts back. True when it burned the
+     * invitation.
+     */
+    private function recordWrongCode(string $invitationKey, string $storedInvitation, int $slot): bool
+    {
+        $burned = OtpAttempts::recordFailure($this->redisRepository, $invitationKey, $storedInvitation, $slot);
+
+        if (! $burned) {
+            $this->redisRepository->evalRedis(
+                <<<'LUA'
+                    if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+                    redis.call('INCR', KEYS[2])
+                    redis.call('EXPIRE', KEYS[2], ARGV[2])
+                    return 1
+                    LUA,
+                [$invitationKey, $this->wrongCodesKey($invitationKey, $storedInvitation)],
+                [$storedInvitation, OtpAttempts::TTL],
+            );
+        }
+
+        return $burned;
+    }
+
+    private function wrongCodesKey(string $invitationKey, string $storedInvitation): string
+    {
+        return OtpAttempts::key($invitationKey, $storedInvitation, 'wrong');
     }
 
     public function invitationFamily(array $input): ?string
@@ -1035,26 +1082,22 @@ class FamilyServiceImplement extends Service implements FamilyService
             throw new FamilyException('User not found');
         }
 
-        $isMember = $this->familyMemberRepository->isHasAccess($userId, $familyId);
-
-        if (! $isMember) {
-            throw new FamilyException('User is not a member of this family');
-        }
-
-        $isAlreadyAccess = $this->familyMemberRepository->isHasAdmin($userId, $familyId);
-
-        if ($isAlreadyAccess) {
-            throw new FamilyException('User already has admin access');
-        }
-
         // One transaction: a promotion without its audit row is rolled back.
         DB::transaction(function () use ($familyId, $userId, $user) {
-            // Revoking an admin (and revoke, leave) take this row for update too: an actor demoted
-            // after the route check is seen here and cannot promote anyone.
+            // Revoking an admin (and revoke, leave, join) take this row for update too: an actor demoted,
+            // or a target that left or rejoined, after the route check is seen here.
             FamilyKey::where('family', $familyId)->lockForUpdate()->value('id');
 
             if (! $this->familyMemberRepository->isHasAdmin($user->id, $familyId)) {
                 throw new FamilyException('You not have permission admin access on family!', 403);
+            }
+
+            if (! $this->familyMemberRepository->isHasAccess($userId, $familyId)) {
+                throw new FamilyException('User is not a member of this family');
+            }
+
+            if ($this->familyMemberRepository->isHasAdmin($userId, $familyId)) {
+                throw new FamilyException('User already has admin access');
             }
 
             $this->familyMemberRepository->grantAdmin($userId, $familyId);
@@ -1266,12 +1309,13 @@ class FamilyServiceImplement extends Service implements FamilyService
                     return 0
                 end
                 if redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') and tonumber(ARGV[5]) > 0 then
-                    -- The wrong guesses counted before the claim still count.
+                    -- The wrong guesses completed before the claim still count.
                     redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[6])
+                    redis.call('SET', KEYS[5], ARGV[5], 'EX', ARGV[6])
                 end
                 return 1
                 LUA,
-            [$key, $idKey, $this->invitationGenerationKey($familyId), OtpAttempts::key($key, $raw)],
+            [$key, $idKey, $this->invitationGenerationKey($familyId), OtpAttempts::key($key, $raw), $this->wrongCodesKey($key, $raw)],
             [$raw, $familyId, $ttl, $generation, $failures, OtpAttempts::TTL],
         );
     }
