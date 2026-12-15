@@ -129,7 +129,7 @@ class FamilySecretController extends Controller
                 required: ['secret_wrapped_private_key', 'secret_kek', 'key_version', 'secret_generation'],
                 properties: [
                     new OA\Property(property: 'secret_wrapped_private_key', type: 'string', description: 'Sealed blob, AAD uangku-fsk-v1|family|key_version|secret_generation'),
-                    new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3, context (family_keys, family id, secret_kek, family id, key_version)'),
+                    new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 sealed to the family key of key_version, context (family_keys, family id, secret_kek, family id, secret_generation)'),
                     new OA\Property(property: 'key_version', type: 'integer'),
                     new OA\Property(property: 'secret_generation', type: 'integer', description: 'Stored secret_generation + 1'),
                 ]

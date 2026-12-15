@@ -481,6 +481,18 @@ class EncryptionHelper
     }
 
     /**
+     * Envelope v3 context of `family_keys.secret_kek`: `(family_keys, family id, secret_kek, family id,
+     * secret_generation)`. The revision is the secret generation, so the KEK of a replaced Secret Key never
+     * opens as the current one; the key version is bound by the family key the envelope is sealed to.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function familySecretKekAad(string $familyId, int $secretGeneration): string
+    {
+        return self::envelopeAad('family_keys', $familyId, 'secret_kek', $familyId, $secretGeneration);
+    }
+
+    /**
      * Shape check of a client-sealed AES-GCM blob (`0x02‖iv12‖ct‖tag16`, base64): what the server can
      * check without the key. $minPlaintext is the smallest plaintext the blob may hold.
      */

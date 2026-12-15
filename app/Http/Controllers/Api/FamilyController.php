@@ -71,7 +71,7 @@ class FamilyController extends Controller
                     new OA\Property(property: 'public_key', type: 'string'),
                     new OA\Property(property: 'wrapped_private_key', type: 'string', description: 'Envelope v3, context (family_member_keys, caller id, wrapped_private_key, id, 1)'),
                     new OA\Property(property: 'secret_wrapped_private_key', type: 'string', description: 'Sealed blob: the private key under the Family Secret Key KEK, AAD uangku-fsk-v1|id|1|1'),
-                    new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 of the KEK, context (family_keys, id, secret_kek, id, 1)'),
+                    new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 of the KEK, sealed to the new family key, context (family_keys, id, secret_kek, id, secret_generation = 1)'),
                 ]
             )
         ),

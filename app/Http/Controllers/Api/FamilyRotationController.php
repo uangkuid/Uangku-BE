@@ -241,7 +241,7 @@ class FamilyRotationController extends Controller
                         )
                     ),
                     new OA\Property(property: 'secret_wrapped_private_key', type: 'string', description: 'Sealed blob: the new private key under the Family Secret Key KEK, AAD uangku-fsk-v1|family|key_version|secret_generation'),
-                    new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 of the KEK, context (family_keys, family id, secret_kek, family id, key_version)'),
+                    new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 of the KEK sealed to the new family key, context (family_keys, family id, secret_kek, family id, secret_generation)'),
                     new OA\Property(property: 'secret_generation', type: 'integer', description: 'The secret_generation the wrap was sealed for; required with the secret fields'),
                 ]
             )

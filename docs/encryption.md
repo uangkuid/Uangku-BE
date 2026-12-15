@@ -247,6 +247,8 @@ dalam bagian mana pun dan string-nya tidak ambigu.
 | `wallet_snapshots.balance`                           | **id wallet**        | id wallet                       | `wallet_snapshots.revision` = nomor urut snapshot per wallet (1, 2, …) |
 | `families.name`                                      | id family            | id family                       | `families.revision`           |
 | `family_member_keys.wrapped_private_key`             | **user_id member**   | id family                       | `family_keys.key_version`     |
+| `family_keys.secret_kek` (§9.2)                      | id family            | id family                       | `family_keys.secret_generation` |
+| `family_members.display_name` (§9.4)                 | **user_id member**   | id family                       | `family_members.display_name_revision` |
 
 Id yang dibuat klien: `wallets` (`POST /wallet`: `id`), `transactions` (`transaction_id`), `families` (`id`).
 Register tidak lagi membuat wallet default: sebelum register `kid` (user id) belum ada, jadi klien membuat
@@ -860,14 +862,22 @@ KEK  = HKDF-SHA256(ikm = Secret Key persis seperti diformat ("UANGKU-…", denga
 AAD  = "uangku-fsk-v1|<family id>|<key_version>|<secret_generation>"
 secret_wrapped_private_key = SealedData(AES-256-GCM, KEK, PKCS#8 DER family private key, AAD)
                            = base64(0x02 ‖ iv12 ‖ ct ‖ tag16)
-secret_kek = envelope v3 (§4.3) berisi KEK, konteks (family_keys, <family id>, secret_kek, <family id>, <key_version>)
+secret_kek = envelope v3 (§4.3) berisi KEK, disegel ke family key <key_version>,
+             konteks (family_keys, <family id>, secret_kek, <family id>, <secret_generation>)
 ```
 
 `secret_kek` disegel ke family key sehingga admin bisa membuat wrap untuk `key_version` baru saat rotasi tanpa mengetik
 Secret Key. Admin mengambilnya lewat `GET /family/{id}/secret-wrap` (field `secret_kek`, hanya untuk admin), dalam
 satu snapshot dengan `key_version` dan `secret_generation`: buka family key lama (lewat `my-key`), buka `secret_kek`
 dengan key itu, lalu segel wrap untuk key baru dengan KEK tersebut dan `secret_generation` yang sama. `secret_generation` dimulai dari 1 dan naik setiap kali Secret Key diganti; 0 berarti family belum punya
-Secret Key. Referensi PHP: `EncryptionHelper::familySecretKek()` dan `familySecretWrapAad()`.
+Secret Key. Referensi PHP: `EncryptionHelper::familySecretKek()`, `familySecretWrapAad()` dan `familySecretKekAad()`.
+
+Revisi konteks `secret_kek` adalah `secret_generation`, bukan `key_version`. Setelah Ganti Secret Key, `secret_kek`
+lama dan baru bisa disegel ke family key yang sama; dengan generasi di konteks, server yang dibobol tidak bisa
+menyajikan KEK Secret Key lama sebagai yang sekarang (pembukaan gagal di AAD). `key_version` tetap terikat karena
+envelope disegel ke public key versi itu dan hanya terbuka dengan private key-nya. Klien tetap menyimpan
+`secret_generation` tertinggi yang pernah dilihat per family dan menolak yang lebih rendah. Rotasi menyegel
+`secret_kek` baru ke key versi baru dengan generasi yang sama; `PUT /family/{id}/secret` memakai generasi + 1.
 
 | Endpoint | Siapa | Isi |
 |---|---|---|
@@ -907,7 +917,28 @@ code(step) = Crockford base32 (8 karakter) dari 5 byte HMAC-SHA256(totp_seed, st
 
 `POST /family/{id}/invite` `{ id, totp_seed, unseal_key (K_q), sealed_preview }` (base64). Server menyimpannya 300
 detik dan menolak id yang sudah dipakai (`409` `invitation_id_taken`). Frame QR dibuat ulang tiap 30 detik oleh klien dan
-tidak pernah dikirim utuh ke server: `{ id, code saat ini, K_p, sealed_secret }`. Kode manual adalah `code` yang sama.
+tidak pernah dikirim utuh ke server. Kode manual adalah `code` yang sama.
+
+**Frame QR** — isi QR adalah objek JSON UTF-8 (tanpa spasi, urutan kunci bebas):
+
+```json
+{ "type": "uangku-invite-v1", "id": "<uuid>", "code": "<8 karakter>", "preview_key": "<base64>", "sealed_secret": "<base64>" }
+```
+
+| Kunci | Isi |
+|---|---|
+| `type` | selalu `uangku-invite-v1`; nilai lain bukan undangan versi ini dan ditolak |
+| `id` | id undangan, UUID huruf kecil kanonik (sama dengan `invitation_id` di join dan `{id}` di preview) |
+| `code` | `code(step)` saat frame dibuat; pembaca menormalisasi seperti kode yang diketik |
+| `preview_key` | `K_p`, base64 standar dari 32 byte |
+| `sealed_secret` | SealedData base64 berisi Secret Key persis seperti diformat; **tidak ada** bila family tanpa Secret Key |
+
+`totp_seed`, `invite_secret`, dan `K_q` tidak pernah masuk QR. Pembaca menolak frame yang bukan objek JSON, `type`
+yang lain, `id` yang bukan UUID, `code` yang tidak valid, `preview_key` yang bukan 32 byte, atau `sealed_secret`
+yang bukan string. Alur penjoin: baca frame → `GET /family/invite/{id}/preview`, buka `sealed_preview` dengan
+`preview_key` → `POST /family/join { invitation_id: id, code }` → buka `sealed_secret` dengan `unseal_key` dari respons
+join → turunkan KEK (§9.2) dan `POST my-key`. Referensi klien: `FamilyInvites.qrFrame` / `parseQrFrame` di
+Uangku-Mobile-Core-Lib.
 
 - `GET /family/invite/{id}/preview` → `{ id, family, sealed_preview, member_count, expires_at }`, dibuka dengan `K_p`.
 - `POST /family/join` `{ invitation_id, code }` (QR) atau `{ code }` (diketik; I/L → 1, O → 0, spasi dan tanda
