@@ -264,13 +264,21 @@ class FamilyInviteTotpTest extends TestCase
         $invitationId = $this->invite();
         $joiner = $this->createUser();
 
-        $this->rolledBack(function () use ($invitationId, $joiner) {
-            app(FamilyService::class)->responseInvitation(['invitation_id' => $invitationId, 'code' => $this->currentCode()], $this->tokenFor($joiner));
+        $ownerToken = $this->tokenFor($this->owner);
+        $joinerToken = $this->tokenFor($joiner);
 
-            // A real departure between the claim and the rollback, committed in its own (nested)
-            // transaction: the service's own revoke path, not a hand-made generation bump.
-            app(FamilyService::class)->revokeMember($this->family->id, $this->member->id, $this->tokenFor($this->owner));
+        $this->rolledBack(function () use ($invitationId, $joinerToken, $ownerToken) {
+            // Registered first, so it runs after the join's writes are rolled back and before the
+            // join's restore callback (rollback callbacks run in registration order): a real departure,
+            // outside the rolled-back transaction, landing exactly in that window.
+            DB::transaction(fn () => DB::afterRollBack(
+                fn () => app(FamilyService::class)->revokeMember($this->family->id, $this->member->id, $ownerToken)
+            ));
+
+            app(FamilyService::class)->responseInvitation(['invitation_id' => $invitationId, 'code' => $this->currentCode()], $joinerToken);
         });
+
+        $this->assertDatabaseHas('family_members', ['family' => $this->family->id, 'user' => $this->member->id, 'status' => 'Revoked']);
 
         $this->asUser($joiner)->postJson('/api/family/join', ['invitation_id' => $invitationId, 'code' => $this->currentCode()])
             ->assertStatus(400)
