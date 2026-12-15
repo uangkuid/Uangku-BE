@@ -90,11 +90,11 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         ];
     }
 
-    public function stage(string $familyId, string $userId, array $records, ?string $rotationId = null): int
+    public function stage(string $familyId, string $userId, string $rotationId, array $records): int
     {
         // The rotation row stays locked until the batch is staged: an abort or a commit that got it
         // first leaves nothing to stage into (404), one that comes later waits and then discards it.
-        return DB::transaction(fn () => $this->stageLocked($familyId, $userId, $records, $rotationId));
+        return DB::transaction(fn () => $this->stageLocked($familyId, $userId, $rotationId, $records));
     }
 
     /**
@@ -102,7 +102,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
      *
      * @throws FamilyRotationException
      */
-    private function stageLocked(string $familyId, string $userId, array $records, ?string $rotationId): int
+    private function stageLocked(string $familyId, string $userId, string $rotationId, array $records): int
     {
         $rotation = $this->rotationStartedBy($familyId, $userId, lock: true, rotationId: $rotationId);
         $manifest = $this->keyed($this->mainRepository->manifest($familyId));
@@ -144,6 +144,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     public function commit(
         string $familyId,
         string $userId,
+        string $rotationId,
         string $publicKey,
         int $keyVersion,
         array $memberKeys,
@@ -151,7 +152,6 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         ?string $secretKek = null,
         ?int $secretGeneration = null,
         bool $changesSecret = false,
-        ?string $rotationId = null,
     ): void {
         DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration, $changesSecret, $rotationId) {
             $familyKey = $this->lockFamilyKey($familyId);
@@ -374,6 +374,8 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     }
 
     /**
+     * @param  ?string  $rotationId  The rotation a write was made for; null only for reading the manifest.
+     *
      * @throws FamilyRotationException
      */
     private function rotationStartedBy(string $familyId, string $userId, bool $lock = false, ?string $rotationId = null): FamilyKeyRotation

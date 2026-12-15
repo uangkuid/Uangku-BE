@@ -153,6 +153,7 @@ trait BuildsFamilies
         $records = $this->asUser($admin)->getJson("{$url}/records")->assertOk()->json('data.data');
 
         $this->asUser($admin)->postJson("{$url}/records", [
+            'rotation_id' => $start->json('data.id'),
             'records' => array_map(fn (array $record) => [
                 'table' => $record['table'],
                 'record_id' => $record['record_id'],
@@ -163,10 +164,11 @@ trait BuildsFamilies
         ])->assertOk();
 
         $commit = $this->asUser($admin)->postJson("{$url}/commit", $commitExtra + [
+            'rotation_id' => $start->json('data.id'),
             'public_key' => $publicKey,
             'key_version' => $keyVersion,
             'member_keys' => $memberKeys,
-        ] + (($commitExtra['secret_change'] ?? false) ? ['rotation_id' => $start->json('data.id')] : []));
+        ]);
 
         if (! $commit->isOk()) {
             $this->asUser($admin)->deleteJson($url)->assertOk();

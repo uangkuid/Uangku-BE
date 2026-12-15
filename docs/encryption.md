@@ -672,8 +672,8 @@ sequenceDiagram
     O ->> O: (famPub', famPriv') = keypair kandidat, re-wrap untuk tiap member tersisa
     O ->> S: GET /family/{id}/rotation/records
     O ->> O: rekey tiap record ke famPub' untuk revision + 1
-    O ->> S: POST /family/{id}/rotation/records { records: [...] }
-    O ->> S: POST /family/{id}/rotation/commit { public_key, key_version, member_keys: [...] }
+    O ->> S: POST /family/{id}/rotation/records { rotation_id, records: [...] }
+    O ->> S: POST /family/{id}/rotation/commit { rotation_id, public_key, key_version, member_keys: [...] }
     S ->> S: atomik: data family diganti hasil re-seal, lalu key dan wrap diganti
 Note over M: Eks-member tak bisa lagi fetch kunci baru<br/>(salinan lama di device tetap ada — batasan E2EE inheren)
 ```
@@ -758,21 +758,20 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
    tidak bisa diverifikasi menghentikan rotasi: abort, lalu record itu disegel ulang dulu lewat §7.3. Tidak ada data
    yang dibuang. Satu pengecualian: nama anggota yang penanda tangannya tidak berwenang (§9.4) disegel sebagai nama
    kosong dan tidak menghentikan rotasi.
-4. **Unggah:** `POST /family/{id}/rotation/records` `{ records: [{ table, record_id, field, revision, envelope }] }`,
+4. **Unggah:** `POST /family/{id}/rotation/records` `{ rotation_id, records: [{ table, record_id, field, revision, envelope }] }`,
    maksimal 200 per batch. Batch ditolak seluruhnya kalau:
    - ada record yang bukan data hidup family ini (record family lain, data personal, transaksi terhapus) → `400`;
    - `revision` bukan tersimpan + 1 → `409` dengan record dan `data.revision` (tersimpan);
    - envelope bukan v3 dengan `kid` = pemanggil → `400`.
 
-   Klien juga mengirim `rotation_id` (`data.id` dari langkah 1) di setiap batch dan di commit. Permintaan terlambat dari
+   `rotation_id` (`data.id` dari langkah 1) wajib di setiap batch dan di commit; tanpa itu → `400`. Permintaan terlambat dari
    percobaan yang sudah di-abort atau kedaluwarsa → `404` kalau tidak ada rotasi aktif, atau `409` dengan
    `data.reason = rotation_replaced` kalau admin yang sama sudah memulai rotasi lain, jadi ia tidak
-   menimpa staging (mis. nama yang sudah dikosongkan, §9.4) atau menutup percobaan berikutnya. Server menerima
-   permintaan tanpa `rotation_id` demi klien lama, dan permintaan seperti itu tidak terlindungi.
+   menimpa staging (mis. nama yang sudah dikosongkan, §9.4) atau menutup percobaan berikutnya.
 
    Record disimpan di `family_key_rotation_records`. Field yang diunggah ulang menggantikan versi sebelumnya.
-5. **Commit:** `POST /family/{id}/rotation/commit` `{ public_key, key_version, member_keys }`. Bentuknya sama dengan
-   `rotate-key` lama, dan dijalankan dalam satu transaksi DB:
+5. **Commit:** `POST /family/{id}/rotation/commit` `{ rotation_id, public_key, key_version, member_keys }`. Bentuknya sama
+   dengan `rotate-key` lama ditambah `rotation_id`, dan dijalankan dalam satu transaksi DB:
    - Setiap envelope di manifest saat itu wajib punya pasangan di staging untuk revisi tersimpan + 1. Kalau ada yang
      hilang atau revisinya sudah berubah → `409` dengan `data.missing` (jumlah). Rotasi tetap terbuka supaya klien
      bisa mengambil manifest lagi dan melengkapinya.
@@ -789,8 +788,6 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
      dari Secret Key **baru** dengan `secret_generation` = tersimpan + 1 (boleh juga Secret Key pertama). Generasi lain →
      `409` `secret_generation_changed`. Niatnya harus eksplisit: kalau admin lain mengganti Secret Key di tengah jalan,
      angka generasinya saja tidak bisa membedakan "generasi sekarang" dari "generasi berikutnya".
-     `rotation_id` (langkah 4) wajib di sini, supaya Secret Key dari percobaan lama tidak terpasang di percobaan
-     berikutnya.
    - `rotation_required_at` dikosongkan, kecuali commit membawa Secret Key lama ke key baru (tanpa `secret_change`):
      anggota yang keluar masih memegang Secret Key itu, jadi pengingatnya tetap ada sampai rotasi dengan `secret_change`
      selesai, juga bila pemulihan dua rotasi (§9.2) terputus di tengah.
@@ -1082,8 +1079,8 @@ flowchart LR
 | `POST /family/{id}/member-key` (admin)  | `{ user_id, wrapped_private_key (env), key_version, recipient_public_key }` — versi dan public key member yang dipakai saat menyegel | ok; `409` + `data.key_version` bila bukan versi tersimpan; `409` + `data.user_id` bila member sudah mengganti key (reset); `409` + `data.reason = already_granted` bila member sudah memegang wrap |
 | `POST /family/{id}/rotation` (admin)    | `{ key_version }` (tersimpan + 1)                                                                                              | `{ id, key_version, expires_at }`; `409` + `data.expires_at` bila sudah ada rotasi; `409` + `data.key_version` |
 | `GET /family/{id}/rotation/records` (admin pemulai) | `?page, per_page ≤ 200`                                                                                             | `{ data: [{ table, record_id, field, scope, revision, envelope }], meta }`     |
-| `POST /family/{id}/rotation/records` (admin pemulai) | `{ records: [{ table, record_id, field, revision, envelope (env) }], rotation_id? }` (≤ 200)                                    | `{ staged }`; `400` bila bukan data hidup family ini; `409` + `data.revision` bila record berubah |
-| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}], secret_wrapped_private_key?, secret_kek?, secret_generation?, secret_change?, rotation_id? }` (wajib semua pemegang kunci; wrap Secret Key wajib bila family punya, §9.2) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
+| `POST /family/{id}/rotation/records` (admin pemulai) | `{ rotation_id, records: [{ table, record_id, field, revision, envelope (env) }] }` (≤ 200)                                    | `{ staged }`; `400` bila bukan data hidup family ini; `409` + `data.revision` bila record berubah; `409` `rotation_replaced` bila rotasi lain sudah dimulai |
+| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ rotation_id, public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}], secret_wrapped_private_key?, secret_kek?, secret_generation?, secret_change? }` (wajib semua pemegang kunci; wrap Secret Key wajib bila family punya, §9.2) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
 | `DELETE /family/{id}/rotation` (admin)  | —                                                                                                                              | ok; staging dihapus, kunci tulis lepas                                        |
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id?, key_version? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `GET /wallet`                           | `?family_id=` (hanya wallet family itu; tanpa = wallet personal)                                                               | item + `family_id`, `key_version` (null untuk personal), `role`; `meta.total_page` = jumlah halaman |
