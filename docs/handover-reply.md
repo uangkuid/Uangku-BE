@@ -28,7 +28,7 @@ nama anggota disegel ke family key, undangan berupa QR dinamis gaya TOTP yang me
 | 5 | **Diperbaiki.** `member-key` untuk anggota yang sudah memegang wrap dijawab `409` `already_granted`. Wrap hanya diganti lewat rotasi. |
 | 6 | **Diperbaiki.** Item `GET /wallet` membawa `family_id`, `key_version` (null untuk personal), dan `role`. `?family_id=` kini hanya mengembalikan wallet family itu (dulu semua wallet); tanpa parameter hanya wallet personal. |
 | 7 | **Tetap untuk tahap ini.** `GET /transaction` mode family ditunda ke tahap wallet/transaksi family. Untuk sementara, admin bisa membaca semua transaksi family hanya lewat manifest rotasi. |
-| 8 | **Diperbaiki.** `family_keys.rotation_required_at` diisi saat anggota yang bisa membuka key dicabut atau keluar, tampil di `GET /family/{id}` dan `my-key`, dikosongkan saat commit rotasi. FE yang menagih rotasinya. |
+| 8 | **Diperbaiki.** `family_keys.rotation_required_at` diisi saat anggota yang bisa membuka key dicabut atau keluar, tampil di `GET /family/{id}` dan `my-key`, dikosongkan saat commit rotasi (untuk family dengan Secret Key: hanya bila commit membawa `secret_change`). FE yang menagih rotasinya. |
 | 9 | **Diperbaiki.** Join mengembalikan `{ id, family, role, public_key, key_version, key_status, has_secret_key, unseal_key? }`. `wrapped_private_key: null` dihapus dari respons join. |
 
 ## §4 Family Secret Key
@@ -47,9 +47,9 @@ disegel ke family key) agar rotasi tidak perlu mengetik Secret Key. Endpoint: `G
    dan tercatat di `family_audit_logs`. (b) Server hanya menyimpan dan menyajikan wrap untuk `key_version` terbaru,
    jadi tidak ada versi lama yang bisa diminta. (c) Penilaian risiko: karena Secret Key tidak dirotasi, anggota yang
    dicabut menyimpan rahasia yang membuka wrap versi baru; yang menghalanginya hanya server. Server yang dibobol bisa
-   menyerahkan wrap baru ke mereka. Alternatif tanpa mengubah keputusan produk: tombol **Ganti Secret Key**
-   (`PUT /family/{id}/secret`, `secret_generation` + 1). FE sebaiknya menawarkannya setelah revoke, bersama rotasi.
-   Setelah diganti, Secret Key lama tidak membuka apa pun. Variasi "Secret Key per `key_version` di sisi turunan"
+   menyerahkan wrap baru ke mereka. Risiko ini diterima selama rotasi opsional. Penutupnya: rotasi dengan
+   `secret_change: true`, yang mengganti family key dan Secret Key dalam satu commit. `PUT /family/{id}/secret` saja,
+   atau terpisah dari rotasi, tidak cukup (`encryption.md` §9.2). Variasi "Secret Key per `key_version` di sisi turunan"
    tidak membantu, karena rahasia dasarnya tetap sama di tangan anggota yang dicabut.
 3. **Brute force.** Secret Key ~135 bit; menebak secara offline tidak realistis. Unduhan dibatasi throttle dan
    hanya untuk anggota `Active`.

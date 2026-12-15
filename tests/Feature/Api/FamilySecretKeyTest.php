@@ -12,6 +12,7 @@ use App\Models\FamilyMemberKey;
 use App\Models\User;
 use App\Services\Family\FamilyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\BuildsFamilies;
 use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
@@ -26,6 +27,8 @@ class FamilySecretKeyTest extends TestCase
     use CryptoFixtures;
 
     private const SECRET = 'UANGKU-MFO6NL-KG6I2S-C126N-7XQ2P-K9ZRT';
+
+    private const NEW_SECRET = 'UANGKU-4T7WQX-9HBM2C-ZK3PD-R8VNE-5JYGS';
 
     /** Stands in for the PKCS#8 DER of the family private key: the server never parses it. */
     private string $familyPrivateKey;
@@ -189,6 +192,127 @@ class FamilySecretKeyTest extends TestCase
         $this->assertSame(1, (int) FamilyKey::where('family', $this->family->id)->value('key_version'));
     }
 
+    public function test_a_rotation_can_replace_the_secret_in_the_same_commit(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+        $newPrivateKey = random_bytes(2374);
+        $kek = self::envelope($this->owner->id);
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 2, $newPrivateKey, self::NEW_SECRET),
+            'secret_kek' => $kek,
+            'secret_generation' => 2,
+            'secret_change' => true,
+        ])->assertOk();
+
+        $wrap = $this->asUser($this->owner)->getJson("/api/family/{$this->family->id}/secret-wrap")
+            ->assertOk()
+            ->assertJsonPath('data.key_version', 2)
+            ->assertJsonPath('data.secret_generation', 2)
+            ->assertJsonPath('data.secret_kek', $kek)
+            ->json('data.secret_wrapped_private_key');
+
+        $this->assertSame($newPrivateKey, EncryptionHelper::aesGcmDecrypt(
+            $wrap,
+            EncryptionHelper::familySecretKek(self::NEW_SECRET, $this->family->id),
+            EncryptionHelper::familySecretWrapAad($this->family->id, 2, 2),
+        ));
+        $this->assertDatabaseHas('family_audit_logs', ['family' => $this->family->id, 'action' => FamilyAuditLog::ROTATION_COMMITTED, 'actor' => $this->owner->id]);
+        $this->assertDatabaseHas('family_audit_logs', ['family' => $this->family->id, 'action' => FamilyAuditLog::SECRET_CHANGED, 'actor' => $this->owner->id]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $commit
+     */
+    #[DataProvider('refusedSecretChanges')]
+    public function test_a_refused_secret_change_leaves_key_secret_and_data_untouched(array $commit): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+
+        // Another admin replaced the secret while this rotation was prepared: generation 2 is taken.
+        $this->asUser($this->owner)->putJson("/api/family/{$this->family->id}/secret", [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 1, 2),
+            'secret_kek' => self::envelope($this->owner->id),
+            'key_version' => 1,
+            'secret_generation' => 2,
+        ])->assertOk();
+        $columns = ['public_key', 'key_version', 'secret_wrapped_private_key', 'secret_kek', 'secret_generation'];
+        $key = FamilyKey::where('family', $this->family->id)->first()->only($columns);
+        $name = $this->family->fresh()->name;
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, $commit + [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, $commit['secret_generation'], null, self::NEW_SECRET),
+            'secret_kek' => self::envelope($this->owner->id),
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('data.reason', 'secret_generation_changed')
+            ->assertJsonPath('data.secret_generation', 2);
+
+        $this->assertSame($key, FamilyKey::where('family', $this->family->id)->first()->only($columns));
+        $this->assertSame($name, $this->family->fresh()->name);
+        $this->assertSame(1, FamilyAuditLog::where('family', $this->family->id)->where('action', FamilyAuditLog::SECRET_CHANGED)->count());
+    }
+
+    /** @return array<string, array{array<string, mixed>}> */
+    public static function refusedSecretChanges(): array
+    {
+        return [
+            'a generation another admin took' => [['secret_generation' => 2, 'secret_change' => true]],
+            'a skipped generation' => [['secret_generation' => 4, 'secret_change' => true]],
+            'the next generation without saying so' => [['secret_generation' => 3]],
+        ];
+    }
+
+    public function test_a_secret_change_needs_the_new_wrap(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, ['secret_change' => true])
+            ->assertStatus(400)
+            ->assertJsonStructure(['data' => ['secret_wrapped_private_key']]);
+    }
+
+    public function test_a_secret_change_names_the_rotation_it_was_made_for(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+        $url = "/api/family/{$this->family->id}/rotation";
+        $change = [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 2, null, self::NEW_SECRET),
+            'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 2,
+            'secret_change' => true,
+        ];
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, $change + ['rotation_id' => null])
+            ->assertStatus(400)
+            ->assertJsonStructure(['data' => ['rotation_id']]);
+
+        // The commit of an aborted attempt arrives once its successor has staged every record.
+        $aborted = $this->asUser($this->owner)->postJson($url, ['key_version' => 2])->assertOk()->json('data.id');
+        $this->asUser($this->owner)->deleteJson($url)->assertOk();
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, $change + ['rotation_id' => $aborted])
+            ->assertStatus(409)
+            ->assertJsonPath('data.reason', 'rotation_replaced');
+
+        $key = FamilyKey::where('family', $this->family->id)->first();
+        $this->assertSame([1, 1], [(int) $key->key_version, (int) $key->secret_generation]);
+    }
+
+    public function test_a_rotation_can_set_the_first_secret(): void
+    {
+        $this->family = $this->createFamily($this->owner);
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 1),
+            'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 1,
+            'secret_change' => true,
+        ])->assertOk();
+
+        $this->assertSame(1, (int) FamilyKey::where('family', $this->family->id)->value('secret_generation'));
+    }
+
     public function test_only_admins_get_the_sealed_kek_with_the_wrap(): void
     {
         $this->family = $this->createFamilyWithSecret($this->owner);
@@ -305,6 +429,30 @@ class FamilySecretKeyTest extends TestCase
         $this->assertNotNull(FamilyKey::where('family', $this->family->id)->value('rotation_required_at'));
     }
 
+    public function test_the_rotation_reminder_stays_until_the_secret_is_replaced_too(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+        $this->joinThroughInvitation($this->member);
+        $this->depart($this->member, 'leave');
+        $flagged = fn () => FamilyKey::where('family', $this->family->id)->value('rotation_required_at') !== null;
+
+        // The departed member still holds the secret this rotation carries over.
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 1),
+            'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 1,
+        ])->assertOk();
+        $this->assertTrue($flagged());
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey(), 3, [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 3, 2, null, self::NEW_SECRET),
+            'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 2,
+            'secret_change' => true,
+        ])->assertOk();
+        $this->assertFalse($flagged());
+    }
+
     public function test_the_secret_fields_are_checked_for_shape(): void
     {
         $base = [
@@ -362,13 +510,23 @@ class FamilySecretKeyTest extends TestCase
     }
 
     /** What a client seals: the family private key under the secret's KEK, for its context. */
-    private function secretWrap(string $familyId, int $keyVersion, int $generation, ?string $privateKey = null): string
+    private function secretWrap(string $familyId, int $keyVersion, int $generation, ?string $privateKey = null, string $secret = self::SECRET): string
     {
         return EncryptionHelper::aesGcmEncrypt(
             $privateKey ?? $this->familyPrivateKey,
-            EncryptionHelper::familySecretKek(self::SECRET, $familyId),
+            EncryptionHelper::familySecretKek($secret, $familyId),
             EncryptionHelper::familySecretWrapAad($familyId, $keyVersion, $generation),
         );
+    }
+
+    /** @return list<array{user_id: string, wrapped_private_key: string, recipient_public_key: string}> */
+    private function ownerKey(): array
+    {
+        return [[
+            'user_id' => $this->owner->id,
+            'wrapped_private_key' => self::envelope($this->owner->id),
+            'recipient_public_key' => $this->recipientKey($this->owner),
+        ]];
     }
 
     /** @return array{wrapped_private_key: string, key_version: int, recipient_public_key: string} */

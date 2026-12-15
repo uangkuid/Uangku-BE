@@ -37,16 +37,20 @@ interface FamilyRotationService extends BaseService
     /**
      * Stage re-sealed envelopes, each for its record's stored revision + 1.
      *
+     * @param  string  $rotationId  The rotation this batch was made for; 409 when another one is in progress.
      * @param  list<array{table: string, record_id: string, field: string, revision: int, envelope: string}>  $records
      *
      * @throws FamilyRotationException
      */
-    public function stage(string $familyId, string $userId, array $records): int;
+    public function stage(string $familyId, string $userId, string $rotationId, array $records): int;
 
     /**
      * Apply every staged envelope and replace the family key, all at once.
      *
+     * @param  string  $rotationId  The rotation this commit was made for; 409 when another one is in progress.
      * @param  array<int, array{user_id: string, wrapped_private_key: string, recipient_public_key: string}>  $memberKeys
+     * @param  bool  $changesSecret  The secret wrap and KEK are a new Family Secret Key's, for the stored
+     *                               secret_generation + 1. False carries the current secret over.
      *
      * @throws FamilyException
      * @throws FamilyRotationException
@@ -56,12 +60,14 @@ interface FamilyRotationService extends BaseService
     public function commit(
         string $familyId,
         string $userId,
+        string $rotationId,
         string $publicKey,
         int $keyVersion,
         array $memberKeys,
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
         ?int $secretGeneration = null,
+        bool $changesSecret = false,
     ): void;
 
     /**

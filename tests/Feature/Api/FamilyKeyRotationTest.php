@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Enums\FamilyMemberStatus;
 use App\Enums\RoleFamily;
+use App\Exceptions\FamilyRotationException;
 use App\Models\Category;
 use App\Models\FamilyKey;
 use App\Models\FamilyKeyRotation;
@@ -15,6 +16,7 @@ use App\Models\Wallet;
 use App\Models\WalletAccess;
 use App\Models\WalletSnapshot;
 use App\Models\WalletTransaction;
+use App\Services\FamilyRotation\FamilyRotationService;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -52,6 +54,9 @@ class FamilyKeyRotationTest extends TestCase
 
     /** @var array<string, string> The envelopes staged so far, by "table|record_id|field". */
     private array $sealed = [];
+
+    /** The rotation started last. */
+    private ?string $rotationId = null;
 
     /** The owner's wrap of the rotated key. */
     private ?string $ownerWrap = null;
@@ -266,7 +271,7 @@ class FamilyKeyRotationTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('data.revision', 2);
 
-        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation/records", ['records' => [[
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation/records", ['rotation_id' => $this->rotationId, 'records' => [[
             'table' => 'families',
             'record_id' => $this->family->id,
             'field' => 'name',
@@ -277,6 +282,57 @@ class FamilyKeyRotationTest extends TestCase
         $this->assertDatabaseCount('family_key_rotation_records', 0);
     }
 
+    public function test_a_late_request_of_an_aborted_rotation_does_not_land_on_its_successor(): void
+    {
+        $url = "/api/family/{$this->family->id}/rotation";
+        $aborted = $this->start()->assertOk()->json('data.id');
+        $this->asUser($this->owner)->deleteJson($url)->assertOk();
+        $current = $this->start()->assertOk()->json('data.id');
+
+        $batch = fn (string $rotationId) => ['rotation_id' => $rotationId, 'records' => [[
+            'table' => 'families',
+            'record_id' => $this->family->id,
+            'field' => 'name',
+            'revision' => 2,
+            'envelope' => self::envelope($this->owner->id),
+        ]]];
+
+        $this->asUser($this->owner)->postJson("{$url}/records", $batch($aborted))
+            ->assertStatus(409)
+            ->assertJsonPath('data.reason', 'rotation_replaced');
+        $this->assertDatabaseCount('family_key_rotation_records', 0);
+
+        // A carry-over commit that names its rotation is fenced the same way.
+        $this->asUser($this->owner)->postJson("{$url}/commit", [
+            'rotation_id' => $aborted,
+            'public_key' => self::rsaPublicKey('b'),
+            'key_version' => 2,
+            'member_keys' => [['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->owner)]],
+        ])->assertStatus(409)->assertJsonPath('data.reason', 'rotation_replaced');
+
+        // UUIDs compare without regard to letter case.
+        $this->asUser($this->owner)->postJson("{$url}/records", $batch(strtoupper($current)))->assertOk();
+    }
+
+    public function test_a_batch_or_commit_that_does_not_name_its_rotation_is_refused(): void
+    {
+        $this->start()->assertOk();
+        $manifest = $this->manifest();
+        $this->stage($manifest)->assertOk();
+        $current = $this->rotationId;
+
+        // Every record is staged, so nothing but the missing id stands between this commit and the family key.
+        foreach ([null, '', 'not-a-uuid'] as $rotationId) {
+            $this->rotationId = $rotationId;
+
+            $this->stage($manifest)->assertStatus(400)->assertJsonStructure(['data' => ['rotation_id']]);
+            $this->commit()->assertStatus(400)->assertJsonStructure(['data' => ['rotation_id']]);
+        }
+
+        $this->assertDatabaseHas('family_keys', ['family' => $this->family->id, 'key_version' => 1]);
+        $this->assertDatabaseHas('family_key_rotations', ['id' => $current]);
+    }
+
     public function test_only_the_admin_who_started_the_rotation_can_continue_it(): void
     {
         FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Admin->value]);
@@ -284,10 +340,11 @@ class FamilyKeyRotationTest extends TestCase
         $url = "/api/family/{$this->family->id}/rotation";
 
         $this->asUser($this->member)->getJson("{$url}/records")->assertStatus(403);
-        $this->asUser($this->member)->postJson("{$url}/records", ['records' => [[
+        $this->asUser($this->member)->postJson("{$url}/records", ['rotation_id' => $this->rotationId, 'records' => [[
             'table' => 'families', 'record_id' => $this->family->id, 'field' => 'name', 'revision' => 2, 'envelope' => self::envelope($this->member->id),
         ]]])->assertStatus(403);
         $this->asUser($this->member)->postJson("{$url}/commit", [
+            'rotation_id' => $this->rotationId,
             'public_key' => self::rsaPublicKey('b'),
             'key_version' => 2,
             'member_keys' => [['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->member->id), 'recipient_public_key' => $this->recipientKey($this->owner)]],
@@ -476,6 +533,31 @@ class FamilyKeyRotationTest extends TestCase
         $this->assertDatabaseCount('family_key_rotations', 1);
     }
 
+    public function test_an_admin_demoted_while_their_abort_waits_cannot_drop_the_rotation(): void
+    {
+        FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Admin->value]);
+        $this->start()->assertOk();
+
+        // The role changes the moment the abort gets the family key lock, its first read of that row.
+        $demoted = false;
+        DB::listen(function (QueryExecuted $query) use (&$demoted) {
+            if (! $demoted && preg_match('/^select \* from [`"]?family_keys[`"]?/i', $query->sql) === 1) {
+                $demoted = true;
+                FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Member->value]);
+            }
+        });
+
+        try {
+            app(FamilyRotationService::class)->abort($this->family->id, $this->member->id);
+            $this->fail('A caller who is no longer an admin aborted the rotation.');
+        } catch (FamilyRotationException $e) {
+            $this->assertSame(403, $e->status);
+        }
+
+        $this->assertTrue($demoted);
+        $this->assertDatabaseCount('family_key_rotations', 1);
+    }
+
     public function test_the_write_gate_judges_the_deadline_after_waiting_for_the_rotation_row(): void
     {
         $this->start()->assertOk();
@@ -587,7 +669,13 @@ class FamilyKeyRotationTest extends TestCase
 
     private function start(int $keyVersion = 2): TestResponse
     {
-        return $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation", ['key_version' => $keyVersion]);
+        $response = $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation", ['key_version' => $keyVersion]);
+
+        if ($response->isOk()) {
+            $this->rotationId = $response->json('data.id');
+        }
+
+        return $response;
     }
 
     /**
@@ -607,6 +695,7 @@ class FamilyKeyRotationTest extends TestCase
     private function stage(array $items): TestResponse
     {
         return $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation/records", [
+            'rotation_id' => $this->rotationId,
             'records' => array_map(fn (array $item) => [
                 'table' => $item['table'],
                 'record_id' => $item['record_id'],
@@ -619,7 +708,7 @@ class FamilyKeyRotationTest extends TestCase
 
     private function stageOne(string $table, string $recordId, string $field, int $revision): TestResponse
     {
-        return $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation/records", ['records' => [[
+        return $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation/records", ['rotation_id' => $this->rotationId, 'records' => [[
             'table' => $table,
             'record_id' => $recordId,
             'field' => $field,
@@ -631,6 +720,7 @@ class FamilyKeyRotationTest extends TestCase
     private function commit(): TestResponse
     {
         return $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/rotation/commit", [
+            'rotation_id' => $this->rotationId,
             'public_key' => self::rsaPublicKey('b'),
             'key_version' => 2,
             'member_keys' => [['user_id' => $this->owner->id, 'wrapped_private_key' => $this->ownerWrap(), 'recipient_public_key' => $this->recipientKey($this->owner)]],

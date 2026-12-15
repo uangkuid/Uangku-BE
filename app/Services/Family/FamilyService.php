@@ -157,6 +157,8 @@ interface FamilyService extends BaseService
      *
      * @param  int  $keyVersion  The stored key_version + 1, which every wrapped key was sealed for.
      * @param  array<int, array{user_id: string, wrapped_private_key: string, recipient_public_key: string}>  $memberKeys
+     * @param  bool  $changesSecret  The secret wrap and KEK are a new Family Secret Key's, for the stored
+     *                               secret_generation + 1. False carries the current secret over.
      *
      * @throws FamilyException
      * @throws RecipientKeyChangedException
@@ -170,6 +172,7 @@ interface FamilyService extends BaseService
         ?string $secretWrappedPrivateKey = null,
         ?string $secretKek = null,
         ?int $secretGeneration = null,
+        bool $changesSecret = false,
     ): void;
 
     public function grantAdmin(string $familyId, string $userId, string $token): void;

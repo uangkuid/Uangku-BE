@@ -138,15 +138,17 @@ class FamilyRotationController extends Controller
             .'revision, envelope } with revision = stored + 1 and an envelope v3 signed by the caller. The batch is '
             .'rejected as a whole: 400 with the record if it is not live data of this family, 409 with the record and '
             .'data.revision (stored) if the record changed. Staging the same field again replaces it. Nothing is '
-            .'written to the family\'s data before the commit. Extends the rotation.',
+            .'written to the family\'s data before the commit. Extends the rotation. rotation_id is the id the start '
+            .'returned: 409 with data.reason = rotation_replaced when another rotation has been started since.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['records'],
+                required: ['rotation_id', 'records'],
                 properties: [
+                    new OA\Property(property: 'rotation_id', type: 'string', description: 'The id the rotation start returned'),
                     new OA\Property(
                         property: 'records',
                         type: 'array',
@@ -167,12 +169,13 @@ class FamilyRotationController extends Controller
         ),
         responses: [
             new OA\Response(response: 200, description: '{ staged }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 409, description: 'A record changed since the manifest', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 409, description: 'A record changed since the manifest, or another rotation replaced this one (data.reason)', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
         ]
     )]
     public function stage(Request $request, string $id): JsonResponse
     {
         $validator = Validator::make($request->all(), [
+            'rotation_id' => 'required|string|uuid',
             'records' => 'required|array|min:1|max:'.self::MAX_BATCH,
             'records.*.table' => ['required', 'string', Rule::in(array_keys(self::FIELDS))],
             'records.*.record_id' => 'required|string|uuid',
@@ -197,7 +200,7 @@ class FamilyRotationController extends Controller
         }
 
         return $this->respond('stage rotation records', function () use ($request, $id) {
-            $staged = $this->familyRotationService->stage($id, (string) auth('api')->id(), $request->input('records'));
+            $staged = $this->familyRotationService->stage($id, (string) auth('api')->id(), $request->input('rotation_id'), $request->input('records'));
 
             return response()->json(new BaseResponse(200, 'Success stage rotation records.', ['staged' => $staged]));
         });
@@ -216,14 +219,18 @@ class FamilyRotationController extends Controller
             .'A family with a Family Secret Key also needs secret_wrapped_private_key and secret_kek for the new key '
             .'(docs/encryption.md §9.2), plus secret_generation, the generation the wrap was sealed for: 409 with '
             .'data.reason = secret_wrap_required without them, secret_generation_changed (with data.secret_generation) '
-            .'when the secret changed since, and no_secret_key when they are sent for a family that has none.',
+            .'when the secret changed since, and no_secret_key when they are sent for a family that has none. '
+            .'secret_change = true replaces the Family Secret Key in the same commit: the secret fields are then '
+            .'sealed under a new secret for secret_generation = stored + 1 (409 secret_generation_changed otherwise). '
+            .'rotation_id is the id the start returned: 409 with data.reason = rotation_replaced when another '
+            .'rotation has been started since.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['public_key', 'key_version', 'member_keys'],
+                required: ['rotation_id', 'public_key', 'key_version', 'member_keys'],
                 properties: [
                     new OA\Property(property: 'public_key', type: 'string'),
                     new OA\Property(property: 'key_version', type: 'integer', description: 'The rotation\'s key_version (stored + 1)'),
@@ -243,27 +250,31 @@ class FamilyRotationController extends Controller
                     new OA\Property(property: 'secret_wrapped_private_key', type: 'string', description: 'Sealed blob: the new private key under the Family Secret Key KEK, AAD uangku-fsk-v1|family|key_version|secret_generation'),
                     new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 of the KEK sealed to the new family key, context (family_keys, family id, secret_kek, family id, secret_generation)'),
                     new OA\Property(property: 'secret_generation', type: 'integer', description: 'The secret_generation the wrap was sealed for; required with the secret fields'),
+                    new OA\Property(property: 'secret_change', type: 'boolean', description: 'The secret fields hold a new Family Secret Key (secret_generation = stored + 1). Default false: the current one is carried over'),
+                    new OA\Property(property: 'rotation_id', type: 'string', description: 'The id the rotation start returned'),
                 ]
             )
         ),
         responses: [
             new OA\Response(response: 200, description: '{ key_version }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'Missing records, stale key_version, a replaced member key, or a missing/unexpected secret wrap (data.reason)', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 409, description: 'Missing records, stale key_version, a replaced member key, a replaced rotation, or a missing/unexpected secret wrap (data.reason)', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
         ]
     )]
     public function commit(Request $request, string $id): JsonResponse
     {
         $validator = Validator::make($request->all(), [
+            'rotation_id' => 'required|string|uuid',
             'public_key' => ['required', 'string', new RsaPublicKey],
             'key_version' => 'required|integer|min:2',
             'member_keys' => 'required|array|min:1',
             'member_keys.*.user_id' => 'required|string|distinct',
             'member_keys.*.wrapped_private_key' => ['required', new EnvelopeV3((string) auth('api')->id())],
             'member_keys.*.recipient_public_key' => 'required|string',
-            'secret_wrapped_private_key' => ['nullable', 'required_with:secret_kek', new SealedBlob(self::SECRET_WRAP_MIN_PLAINTEXT)],
+            'secret_wrapped_private_key' => ['nullable', 'required_with:secret_kek', 'required_if_accepted:secret_change', new SealedBlob(self::SECRET_WRAP_MIN_PLAINTEXT)],
             'secret_kek' => ['nullable', 'required_with:secret_wrapped_private_key', new EnvelopeV3((string) auth('api')->id())],
             'secret_generation' => 'nullable|required_with:secret_wrapped_private_key|integer|min:1',
+            'secret_change' => 'sometimes|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -274,12 +285,14 @@ class FamilyRotationController extends Controller
             $this->familyRotationService->commit(
                 familyId: $id,
                 userId: (string) auth('api')->id(),
+                rotationId: $request->input('rotation_id'),
                 publicKey: $request->public_key,
                 keyVersion: $request->integer('key_version'),
                 memberKeys: $request->member_keys,
                 secretWrappedPrivateKey: $request->input('secret_wrapped_private_key'),
                 secretKek: $request->input('secret_kek'),
                 secretGeneration: $request->filled('secret_generation') ? $request->integer('secret_generation') : null,
+                changesSecret: $request->boolean('secret_change'),
             );
 
             return response()->json(new BaseResponse(200, 'Success rotate family key.', ['key_version' => $request->integer('key_version')]));
