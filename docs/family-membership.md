@@ -13,7 +13,8 @@ yang belum memegang wrap family key tampil dengan `key_status: pending`.
   `Active`.
 - Wrapped family key miliknya dan nama tersegelnya (`display_name`) dihapus.
 - Bila ia bisa membuka family key (punya wrap, atau family punya Family Secret Key), `rotation_required_at` diisi
-  sampai rotasi berikutnya di-commit (`encryption.md` §9).
+  sampai rotasi berikutnya di-commit; untuk family dengan Secret Key, sampai rotasi yang juga mengganti Secret Key
+  (`encryption.md` §9.1).
 - Seluruh akses ke wallet family tersebut dinonaktifkan. Wallet personal dan wallet family lain tidak tersentuh.
 - Undangan family yang sedang terbuka dibatalkan; admin perlu membuat yang baru (`POST /family/{id}/invite`), juga
   untuk orang lain yang belum sempat memakainya.

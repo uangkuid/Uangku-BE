@@ -864,7 +864,8 @@ terpengaruh.
   (log transparansi family key atau perbandingan fingerprint-nya antar anggota), dan itu pekerjaan terpisah.
 - **Flag rotasi.** Saat anggota yang bisa membuka family key dicabut atau keluar (punya wrap, atau family punya
   Family Secret Key §9.2), server mengisi `family_keys.rotation_required_at`. Nilainya tampil di `GET /family/{id}`
-  dan `my-key`, dan dikosongkan oleh commit rotasi berikutnya. Server tidak memaksa rotasi; FE yang menagihnya.
+  dan `my-key`, dan dikosongkan oleh commit rotasi berikutnya; untuk family dengan Secret Key, hanya oleh commit yang
+  juga mengganti Secret Key (`secret_change`, §9.1). Server tidak memaksa rotasi; FE yang menagihnya.
 
 ### 9.2 Family Secret Key (anggota membuka family key sendiri)
 
