@@ -218,7 +218,9 @@ class FamilyRotationController extends Controller
             .'data.reason = secret_wrap_required without them, secret_generation_changed (with data.secret_generation) '
             .'when the secret changed since, and no_secret_key when they are sent for a family that has none. '
             .'secret_change = true replaces the Family Secret Key in the same commit: the secret fields are then '
-            .'sealed under a new secret for secret_generation = stored + 1 (409 secret_generation_changed otherwise).',
+            .'sealed under a new secret for secret_generation = stored + 1 (409 secret_generation_changed otherwise). '
+            .'It requires rotation_id, the id the start returned: 409 with data.reason = rotation_replaced when another '
+            .'rotation has been started since.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -246,6 +248,7 @@ class FamilyRotationController extends Controller
                     new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 of the KEK sealed to the new family key, context (family_keys, family id, secret_kek, family id, secret_generation)'),
                     new OA\Property(property: 'secret_generation', type: 'integer', description: 'The secret_generation the wrap was sealed for; required with the secret fields'),
                     new OA\Property(property: 'secret_change', type: 'boolean', description: 'The secret fields hold a new Family Secret Key (secret_generation = stored + 1). Default false: the current one is carried over'),
+                    new OA\Property(property: 'rotation_id', type: 'string', description: 'The id the rotation start returned; required with secret_change, checked whenever it is sent'),
                 ]
             )
         ),
@@ -268,6 +271,7 @@ class FamilyRotationController extends Controller
             'secret_kek' => ['nullable', 'required_with:secret_wrapped_private_key', new EnvelopeV3((string) auth('api')->id())],
             'secret_generation' => 'nullable|required_with:secret_wrapped_private_key|integer|min:1',
             'secret_change' => 'sometimes|boolean',
+            'rotation_id' => 'nullable|required_if_accepted:secret_change|uuid',
         ]);
 
         if ($validator->fails()) {
@@ -285,6 +289,7 @@ class FamilyRotationController extends Controller
                 secretKek: $request->input('secret_kek'),
                 secretGeneration: $request->filled('secret_generation') ? $request->integer('secret_generation') : null,
                 changesSecret: $request->boolean('secret_change'),
+                rotationId: $request->input('rotation_id'),
             );
 
             return response()->json(new BaseResponse(200, 'Success rotate family key.', ['key_version' => $request->integer('key_version')]));

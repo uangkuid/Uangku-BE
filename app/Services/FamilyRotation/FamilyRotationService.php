@@ -49,6 +49,7 @@ interface FamilyRotationService extends BaseService
      * @param  array<int, array{user_id: string, wrapped_private_key: string, recipient_public_key: string}>  $memberKeys
      * @param  bool  $changesSecret  The secret wrap and KEK are a new Family Secret Key's, for the stored
      *                               secret_generation + 1. False carries the current secret over.
+     * @param  ?string  $rotationId  The rotation this commit was made for; null skips the check.
      *
      * @throws FamilyException
      * @throws FamilyRotationException
@@ -65,6 +66,7 @@ interface FamilyRotationService extends BaseService
         ?string $secretKek = null,
         ?int $secretGeneration = null,
         bool $changesSecret = false,
+        ?string $rotationId = null,
     ): void;
 
     /**

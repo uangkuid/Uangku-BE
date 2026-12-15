@@ -272,6 +272,33 @@ class FamilySecretKeyTest extends TestCase
             ->assertJsonStructure(['data' => ['secret_wrapped_private_key']]);
     }
 
+    public function test_a_secret_change_names_the_rotation_it_was_made_for(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+        $url = "/api/family/{$this->family->id}/rotation";
+        $change = [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 2, null, self::NEW_SECRET),
+            'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 2,
+            'secret_change' => true,
+        ];
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, $change + ['rotation_id' => null])
+            ->assertStatus(400)
+            ->assertJsonStructure(['data' => ['rotation_id']]);
+
+        // The commit of an aborted attempt arrives once its successor has staged every record.
+        $aborted = $this->asUser($this->owner)->postJson($url, ['key_version' => 2])->assertOk()->json('data.id');
+        $this->asUser($this->owner)->deleteJson($url)->assertOk();
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, $change + ['rotation_id' => $aborted])
+            ->assertStatus(409)
+            ->assertJsonPath('data.reason', 'rotation_replaced');
+
+        $key = FamilyKey::where('family', $this->family->id)->first();
+        $this->assertSame([1, 1], [(int) $key->key_version, (int) $key->secret_generation]);
+    }
+
     public function test_a_rotation_can_set_the_first_secret(): void
     {
         $this->family = $this->createFamily($this->owner);

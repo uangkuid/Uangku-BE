@@ -162,11 +162,11 @@ trait BuildsFamilies
             ], $records),
         ])->assertOk();
 
-        $commit = $this->asUser($admin)->postJson("{$url}/commit", [
+        $commit = $this->asUser($admin)->postJson("{$url}/commit", $commitExtra + [
             'public_key' => $publicKey,
             'key_version' => $keyVersion,
             'member_keys' => $memberKeys,
-        ] + $commitExtra);
+        ] + (($commitExtra['secret_change'] ?? false) ? ['rotation_id' => $start->json('data.id')] : []));
 
         if (! $commit->isOk()) {
             $this->asUser($admin)->deleteJson($url)->assertOk();

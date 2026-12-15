@@ -756,7 +756,8 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
    memverifikasi tanda tangan penulis dengan pin lokal (atau signing key lama yang disimpan, §7.3), membuka dengan key
    lama, lalu menyegel ke key kandidat untuk `revision + 1` dengan tanda tangan admin. Satu record saja yang penulisnya
    tidak bisa diverifikasi menghentikan rotasi: abort, lalu record itu disegel ulang dulu lewat §7.3. Tidak ada data
-   yang dibuang.
+   yang dibuang. Satu pengecualian: nama anggota yang penanda tangannya tidak berwenang (§9.4) disegel sebagai nama
+   kosong dan tidak menghentikan rotasi.
 4. **Unggah:** `POST /family/{id}/rotation/records` `{ records: [{ table, record_id, field, revision, envelope }] }`,
    maksimal 200 per batch. Batch ditolak seluruhnya kalau:
    - ada record yang bukan data hidup family ini (record family lain, data personal, transaksi terhapus) → `400`;
@@ -782,6 +783,9 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
      dari Secret Key **baru** dengan `secret_generation` = tersimpan + 1 (boleh juga Secret Key pertama). Generasi lain →
      `409` `secret_generation_changed`. Niatnya harus eksplisit: kalau admin lain mengganti Secret Key di tengah jalan,
      angka generasinya saja tidak bisa membedakan "generasi sekarang" dari "generasi berikutnya".
+     Wajib bersama `rotation_id` (`data.id` dari langkah 1): commit terlambat dari percobaan yang sudah di-abort atau
+     kedaluwarsa → `409` dengan `data.reason = rotation_replaced`, supaya Secret Key dari percobaan lama tidak terpasang di percobaan
+     berikutnya. Tanpa `secret_change`, `rotation_id` opsional tapi tetap dicek bila dikirim.
    - `rotation_required_at` dikosongkan.
    - Rotasi ditutup dan staging dihapus.
 6. **Abort:** `DELETE /family/{id}/rotation` (admin mana pun). Staging dihapus dan kunci tulis lepas. Tidak ada
@@ -832,6 +836,8 @@ terpengaruh.
   rollback: setelah ada rotasi yang di-commit, versi sebelum ini tidak boleh dijalankan lagi terhadap database yang
   sama, karena rute penulisan family-nya tidak punya kunci tulis maupun pengecekan `key_version` dan `rotate-key`-nya
   mengganti key tanpa menyegel ulang. Rollback seperti itu butuh rencana kompatibilitas tersendiri.
+  `secret_change` mengikuti aturan yang sama: instance lama **mengabaikan** field itu dan bisa menerima commit-nya sebagai
+  rotasi biasa, jadi klien baru boleh mengirimnya setelah semua instance diganti.
 - Admin yang merotasi menandatangani ulang semua data family. Setelah rotasi, `kid` setiap record adalah admin itu,
   bukan penulis aslinya. Siapa penulis aslinya tidak bisa lagi dibuktikan secara kriptografis.
 - **Satu kandidat per `key_version`.** Klien membuat kandidat sekali untuk satu versi dan menyimpannya sebelum
@@ -962,8 +968,11 @@ yang strukturnya bukan satu Secret Key tersegel, atau `sealed_secret` tanpa `fam
 
 Alur penjoin: baca frame → `GET /family/invite/{id}/preview`, buka `sealed_preview` dengan `preview_key` → `POST /family/join { invitation_id: id, code }` → buka `sealed_secret` dengan `unseal_key` dari respons
 join → turunkan KEK (§9.2), buka `secret-wrap`, **cocokkan `public_key`-nya dengan `family_key`**, lalu `POST my-key`.
-Kalau tidak cocok, key itu tidak dipakai dan tidak disimpan: bisa jadi family baru dirotasi (minta QR baru), bisa jadi
-server menyajikan key buatan orang yang memegang Secret Key. Server tidak pernah melihat isi QR, jadi ia tidak bisa
+Kalau tidak cocok, key itu tidak dipakai dan tidak disimpan: bisa jadi family baru dirotasi, bisa jadi
+server menyajikan key buatan orang yang memegang Secret Key. Penjoin saat itu sudah menjadi anggota, jadi ia **tidak join
+lagi** (akan ditolak). Ia memilih salah satu: memindai QR baru dari pengundang hanya untuk membaca `family_key` yang
+sekarang lalu mengulang `secret-wrap` dengan Secret Key yang sudah ia punya, atau menunggu admin memberi key lewat
+`POST /family/{id}/member-key`. Server tidak pernah melihat isi QR, jadi ia tidak bisa
 mengganti sidik jarinya. Penjoin lewat kode 8 karakter tidak punya sidik jari ini; risikonya diterima, karena penyerang
 butuh Secret Key **dan** kendali atas server. Referensi klien: `FamilyInvites.qrFrame` / `parseQrFrame` di
 Uangku-Mobile-Core-Lib.
@@ -991,6 +1000,17 @@ Pembaca dan admin yang merotasi hanya menerima nama yang `kid`-nya anggota itu s
 anggota lain ditolak walaupun key-nya sudah terverifikasi. Server menegakkan hal yang sama saat menulis (`kid` =
 pemanggil, baris miliknya sendiri). Daftar admin berasal dari server, jadi cek di klien mempersempit celah server yang
 dibobol, bukan menutupnya.
+
+**Admin yang diturunkan.** Nama anggota lain yang pernah ia tanda tangani saat merotasi tidak lagi diterima, karena klien
+tidak bisa membuktikan nama itu ditulis sebelum atau sesudah ia diturunkan. Supaya itu jarang terjadi dan tidak pernah
+menghambat rotasi:
+
+- **Anggota:** kalau `kid` namanya sendiri bukan dirinya dan penanda tangannya masih admin, kliennya menyegel ulang nama
+  itu lewat `PUT /family/{id}/profile`. Kalau penanda tangannya sudah bukan admin, klien meminta anggota itu mengisi
+  namanya lagi, bukan menandatangani nama lama secara otomatis.
+- **Pembaca:** nama yang ditolak ditampilkan seperti anggota tanpa nama.
+- **Admin yang merotasi:** nama yang ditolak disegel sebagai teks kosong untuk revisi berikutnya, dan pembaca
+  memperlakukan teks kosong sebagai tanpa nama. Rotasi tetap jalan; anggota itu mengisi namanya lagi kapan saja.
 
 ---
 
@@ -1050,7 +1070,7 @@ flowchart LR
 | `POST /family/{id}/rotation` (admin)    | `{ key_version }` (tersimpan + 1)                                                                                              | `{ id, key_version, expires_at }`; `409` + `data.expires_at` bila sudah ada rotasi; `409` + `data.key_version` |
 | `GET /family/{id}/rotation/records` (admin pemulai) | `?page, per_page ≤ 200`                                                                                             | `{ data: [{ table, record_id, field, scope, revision, envelope }], meta }`     |
 | `POST /family/{id}/rotation/records` (admin pemulai) | `{ records: [{ table, record_id, field, revision, envelope (env) }] }` (≤ 200)                                    | `{ staged }`; `400` bila bukan data hidup family ini; `409` + `data.revision` bila record berubah |
-| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}], secret_wrapped_private_key?, secret_kek?, secret_generation?, secret_change? }` (wajib semua pemegang kunci; wrap Secret Key wajib bila family punya, §9.2) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
+| `POST /family/{id}/rotation/commit` (admin pemulai) | `{ public_key, key_version, member_keys: [{user_id, wrapped_private_key (env), recipient_public_key}], secret_wrapped_private_key?, secret_kek?, secret_generation?, secret_change?, rotation_id? }` (wajib semua pemegang kunci; wrap Secret Key wajib bila family punya, §9.2) | `{ key_version }`; `409` + `data.missing` bila ada record yang belum disegel ulang; `409` + `data.key_version`; `409` + `data.user_id` bila member sudah mengganti key |
 | `DELETE /family/{id}/rotation` (admin)  | —                                                                                                                              | ok; staging dihapus, kunci tulis lepas                                        |
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id?, key_version? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `GET /wallet`                           | `?family_id=` (hanya wallet family itu; tanpa = wallet personal)                                                               | item + `family_id`, `key_version` (null untuk personal), `role`; `meta.total_page` = jumlah halaman |

@@ -147,10 +147,19 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         ?string $secretKek = null,
         ?int $secretGeneration = null,
         bool $changesSecret = false,
+        ?string $rotationId = null,
     ): void {
-        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration, $changesSecret) {
+        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration, $changesSecret, $rotationId) {
             $familyKey = $this->lockFamilyKey($familyId);
             $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
+
+            // A delayed commit of an aborted or expired attempt must not land on its successor: both can
+            // be valid for the same version and generation while holding different new secrets.
+            if ($rotationId !== null && $rotationId !== $rotation->id) {
+                throw new FamilyRotationException('Another family key rotation has been started since', 409, [
+                    'reason' => 'rotation_replaced',
+                ]);
+            }
 
             if ($keyVersion !== $rotation->key_version) {
                 throw new RevisionConflictException((int) $familyKey->key_version);
