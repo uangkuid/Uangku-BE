@@ -175,6 +175,46 @@ class FamilyInviteTotpTest extends TestCase
         $this->assertTrue($membershipIsActive->invoke($service, $this->member->id, $this->family->id));
     }
 
+    /** The generation bump fails: it runs before the id and the payload are written, so nothing is taken. */
+    public function test_a_publication_failing_on_the_generation_reserves_no_id(): void
+    {
+        $invitationId = (string) Str::uuid();
+        $generationKey = "family-invitation-gen:{$this->family->id}";
+        Redis::set($generationKey, 'not a number');
+
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite", $this->inviteBody($invitationId))
+            ->assertStatus(500);
+
+        $this->assertSame(0, (int) Redis::exists("family-invitation-id:{$invitationId}"));
+        $this->assertSame(0, (int) Redis::exists("family-invitation:{$this->family->id}"));
+
+        Redis::del($generationKey);
+        $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite", $this->inviteBody($invitationId))
+            ->assertOk()
+            ->assertJsonPath('data.id', $invitationId);
+    }
+
+    /** A wrong guess whose invitation a join consumed meanwhile counts nothing and is told it is gone. */
+    public function test_a_wrong_guess_racing_a_claim_counts_nothing(): void
+    {
+        $this->invite();
+        $key = "family-invitation:{$this->family->id}";
+        $stored = (string) Redis::get($key);
+        $slot = OtpAttempts::reserve(app(RedisRepository::class), $key, $stored);
+        Redis::del($key);
+
+        $service = app(FamilyService::class);
+
+        try {
+            (new \ReflectionMethod($service, 'refuseWrongCode'))->invoke($service, $key, $stored, $slot);
+            $this->fail('A wrong guess was not refused.');
+        } catch (FamilyException $e) {
+            $this->assertSame('Family invitation not found', $e->getMessage());
+        }
+
+        $this->assertSame(0, (int) Redis::exists(OtpAttempts::key($key, $stored, 'wrong')));
+    }
+
     /** The publish script fails on its first read: nothing of the attempt, the id included, is taken. */
     public function test_a_publication_failing_inside_the_script_reserves_no_id(): void
     {

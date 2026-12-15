@@ -256,19 +256,21 @@ class FamilyServiceImplement extends Service implements FamilyService
         // how long that one had left, come back so a failed publication can put it back.
         $published = $this->redisRepository->evalRedis(
             <<<'LUA'
-                -- Read before anything is written: if these fail, the script stops with nothing taken.
+                -- Every step that can fail (reads, the generation bump) runs before the id and the
+                -- payload are written: a failure stops the script with nothing taken.
                 local previous = redis.call('GET', KEYS[2])
                 local previousTtl = redis.call('PTTL', KEYS[2])
-                if not redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') then
+                if redis.call('EXISTS', KEYS[1]) == 1 then
                     return {0}
                 end
+                -- A new issuance supersedes every invitation taken before it: none is put back.
+                redis.call('INCR', KEYS[3])
+                redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
                 local stored = redis.pcall('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
                 if type(stored) == 'table' and stored.err then
                     redis.call('DEL', KEYS[1])
                     return redis.error_reply(stored.err)
                 end
-                -- A new issuance supersedes every invitation taken before it: none is put back.
-                redis.call('INCR', KEYS[3])
                 return {1, previous or '', previousTtl}
                 LUA,
             [$idKey, $invitationKey, $this->invitationGenerationKey($familyId)],
@@ -594,9 +596,7 @@ class FamilyServiceImplement extends Service implements FamilyService
             }
 
             if (! InviteTotp::verify((string) base64_decode((string) $familyInvitation['totp_seed'], true), $normalized, $now)) {
-                $burned = $this->recordWrongCode($invitationKey, $storedInvitation, $slot);
-
-                throw new FamilyException($burned ? 'Too many invalid join codes, ask for a new invitation' : 'Join code not valid');
+                $this->refuseWrongCode($invitationKey, $storedInvitation, $slot);
             }
 
             OtpAttempts::release($this->redisRepository, $invitationKey, $storedInvitation);
@@ -637,9 +637,7 @@ class FamilyServiceImplement extends Service implements FamilyService
         }
 
         if (! InviteTotp::verify((string) base64_decode($seed, true), $code, $now)) {
-            $burned = $this->recordWrongCode($invitationKey, $storedInvitation, $slot);
-
-            throw new FamilyException($burned ? 'Too many invalid join codes, ask for a new invitation' : 'Join code not valid');
+            $this->refuseWrongCode($invitationKey, $storedInvitation, $slot);
         }
 
         // Read in the same script that consumes the invitation: the attempt counter also holds slots
@@ -664,28 +662,35 @@ class FamilyServiceImplement extends Service implements FamilyService
     }
 
     /**
-     * A reserved guess turned out wrong: it keeps its attempt slot (OtpAttempts) and is counted as a
-     * completed wrong guess, which a rolled-back join's restore puts back. True when it burned the
-     * invitation.
+     * A reserved guess turned out wrong. In one script: it keeps its attempt slot (OtpAttempts),
+     * burns the invitation if it held the last slot, else is counted as a completed wrong guess,
+     * which a rolled-back join's restore puts back. If a join consumed the invitation in between,
+     * nothing is counted and the guess is told the invitation is gone.
+     *
+     * @throws FamilyException always
      */
-    private function recordWrongCode(string $invitationKey, string $storedInvitation, int $slot): bool
+    private function refuseWrongCode(string $invitationKey, string $storedInvitation, int $slot): never
     {
-        $burned = OtpAttempts::recordFailure($this->redisRepository, $invitationKey, $storedInvitation, $slot);
-
-        if (! $burned) {
-            $this->redisRepository->evalRedis(
-                <<<'LUA'
-                    if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-                    redis.call('INCR', KEYS[2])
-                    redis.call('EXPIRE', KEYS[2], ARGV[2])
+        $result = (int) $this->redisRepository->evalRedis(
+            <<<'LUA'
+                if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end
+                if tonumber(ARGV[2]) >= tonumber(ARGV[3]) then
+                    redis.call('DEL', KEYS[1], KEYS[2], KEYS[3])
                     return 1
-                    LUA,
-                [$invitationKey, $this->wrongCodesKey($invitationKey, $storedInvitation)],
-                [$storedInvitation, OtpAttempts::TTL],
-            );
-        }
+                end
+                redis.call('INCR', KEYS[3])
+                redis.call('EXPIRE', KEYS[3], ARGV[4])
+                return 0
+                LUA,
+            [$invitationKey, OtpAttempts::key($invitationKey, $storedInvitation), $this->wrongCodesKey($invitationKey, $storedInvitation)],
+            [$storedInvitation, $slot, OtpAttempts::MAX_FAILURES, OtpAttempts::TTL],
+        );
 
-        return $burned;
+        throw new FamilyException(match ($result) {
+            1 => 'Too many invalid join codes, ask for a new invitation',
+            -1 => 'Family invitation not found',
+            default => 'Join code not valid',
+        });
     }
 
     private function wrongCodesKey(string $invitationKey, string $storedInvitation): string
