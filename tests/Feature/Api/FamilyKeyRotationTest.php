@@ -515,10 +515,10 @@ class FamilyKeyRotationTest extends TestCase
         FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Admin->value]);
         $this->start()->assertOk();
 
-        // The role changes the moment the abort gets the family key lock.
+        // The role changes the moment the abort gets the family key lock, its first read of that row.
         $demoted = false;
         DB::listen(function (QueryExecuted $query) use (&$demoted) {
-            if (! $demoted && preg_match('/^select \* from [`"]?family_keys[`"]? .*for update/i', $query->sql) === 1) {
+            if (! $demoted && preg_match('/^select \* from [`"]?family_keys[`"]?/i', $query->sql) === 1) {
                 $demoted = true;
                 FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Member->value]);
             }
