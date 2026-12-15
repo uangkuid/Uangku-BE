@@ -765,7 +765,8 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
    - envelope bukan v3 dengan `kid` = pemanggil → `400`.
 
    Klien juga mengirim `rotation_id` (`data.id` dari langkah 1) di setiap batch dan di commit. Permintaan terlambat dari
-   percobaan yang sudah di-abort atau kedaluwarsa → `409` dengan `data.reason = rotation_replaced`, jadi ia tidak
+   percobaan yang sudah di-abort atau kedaluwarsa → `404` kalau tidak ada rotasi aktif, atau `409` dengan
+   `data.reason = rotation_replaced` kalau admin yang sama sudah memulai rotasi lain, jadi ia tidak
    menimpa staging (mis. nama yang sudah dikosongkan, §9.4) atau menutup percobaan berikutnya. Server menerima
    permintaan tanpa `rotation_id` demi klien lama, dan permintaan seperti itu tidak terlindungi.
 
@@ -927,7 +928,9 @@ terpisah tidak cukup, urutan mana pun:
 Dalam satu commit, family key baru tidak pernah disegel dengan Secret Key lama dan KEK baru tidak pernah disegel ke
 family key lama. Kandidat yang wrap-nya pernah dikirim dengan Secret Key lama (mis. commit-nya ditolak `409`) dianggap
 sudah bisa dibukanya: commit kandidat itu, lalu langsung rotasi lagi dengan `secret_change: true`, sama seperti aturan
-kandidat di §9.1. `PUT secret` tetap dipakai untuk Secret Key pertama atau mengganti Secret Key yang bocor ke orang yang
+kandidat di §9.1. Rotasi terakhir itu **selalu** memakai Secret Key yang baru dibuat untuknya. Secret Key yang dipasang
+di commit kandidat N (kandidat yang mungkin sudah bisa dibuka anggota itu) tidak boleh dibawa ke N + 1, karena KEK-nya
+tersegel ke N. Jadi commit N cukup membawa Secret Key yang sekarang, tanpa `secret_change`. `PUT secret` tetap dipakai untuk Secret Key pertama atau mengganti Secret Key yang bocor ke orang yang
 tidak pernah memegang family key. Data yang sudah pernah bisa ia baca tidak bisa ditarik kembali.
 
 Anggota lain yang sudah punya wrap pribadi tidak butuh Secret Key baru untuk membuka data, tapi Family Kit lama tidak
@@ -977,7 +980,9 @@ Kalau tidak cocok, key itu tidak dipakai dan tidak disimpan: bisa jadi family ba
 server menyajikan key buatan orang yang memegang Secret Key. Penjoin saat itu sudah menjadi anggota, jadi ia **tidak join
 lagi** (akan ditolak). Ia memilih salah satu: memindai QR baru dari pengundang hanya untuk membaca `family_key` yang
 sekarang lalu mengulang `secret-wrap` dengan Secret Key yang sudah ia punya, atau menunggu admin memberi key lewat
-`POST /family/{id}/member-key`. Server tidak pernah melihat isi QR, jadi ia tidak bisa
+`POST /family/{id}/member-key`. Kalau rotasinya memakai `secret_change`, atau Secret Key diganti lewat `PUT secret`,
+Secret Key dari QR lama tidak membuka wrap lagi: ia butuh Secret Key baru dari admin lewat jalur tepercaya (diketik),
+atau `member-key`. Server tidak pernah melihat isi QR, jadi ia tidak bisa
 mengganti sidik jarinya. Penjoin lewat kode 8 karakter tidak punya sidik jari ini; risikonya diterima, karena penyerang
 butuh Secret Key **dan** kendali atas server. Referensi klien: `FamilyInvites.qrFrame` / `parseQrFrame` di
 Uangku-Mobile-Core-Lib.

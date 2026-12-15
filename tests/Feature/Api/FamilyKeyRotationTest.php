@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Enums\FamilyMemberStatus;
 use App\Enums\RoleFamily;
+use App\Exceptions\FamilyRotationException;
 use App\Models\Category;
 use App\Models\FamilyKey;
 use App\Models\FamilyKeyRotation;
@@ -15,6 +16,7 @@ use App\Models\Wallet;
 use App\Models\WalletAccess;
 use App\Models\WalletSnapshot;
 use App\Models\WalletTransaction;
+use App\Services\FamilyRotation\FamilyRotationService;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -505,6 +507,21 @@ class FamilyKeyRotationTest extends TestCase
 
         $this->assertTrue($demoted);
         $this->assertDatabaseHas('family_members', ['user' => $target->id, 'role' => RoleFamily::Admin->value]);
+        $this->assertDatabaseCount('family_key_rotations', 1);
+    }
+
+    public function test_an_admin_demoted_while_their_abort_waits_cannot_drop_the_rotation(): void
+    {
+        $this->start()->assertOk();
+
+        // Called on the service directly, as if the route check had passed before the demotion.
+        try {
+            app(FamilyRotationService::class)->abort($this->family->id, $this->member->id);
+            $this->fail('A caller who is no longer an admin aborted the rotation.');
+        } catch (FamilyRotationException $e) {
+            $this->assertSame(403, $e->status);
+        }
+
         $this->assertDatabaseCount('family_key_rotations', 1);
     }
 

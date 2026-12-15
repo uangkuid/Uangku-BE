@@ -13,6 +13,7 @@ use App\Models\FamilyMember;
 use App\Models\Wallet;
 use App\Models\WalletSnapshot;
 use App\Repositories\FamilyKeyRotation\FamilyKeyRotationRepository;
+use App\Repositories\FamilyMember\FamilyMemberRepository;
 use App\Services\Family\FamilyService;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
@@ -32,10 +33,13 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
 
     protected FamilyService $familyService;
 
-    public function __construct(FamilyKeyRotationRepository $mainRepository, FamilyService $familyService)
+    protected FamilyMemberRepository $familyMemberRepository;
+
+    public function __construct(FamilyKeyRotationRepository $mainRepository, FamilyService $familyService, FamilyMemberRepository $familyMemberRepository)
     {
         $this->mainRepository = $mainRepository;
         $this->familyService = $familyService;
+        $this->familyMemberRepository = $familyMemberRepository;
     }
 
     public function start(string $familyId, string $userId, int $keyVersion): FamilyKeyRotation
@@ -201,6 +205,12 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         // then finds no rotation) or after it, and then reports that nothing was in progress.
         $aborted = DB::transaction(function () use ($familyId, $userId) {
             $this->lockFamilyKey($familyId);
+
+            // Demotions take this lock too: an admin demoted after the route check must not drop a
+            // rotation another admin started since.
+            if ($userId !== null && ! $this->familyMemberRepository->isHasAdmin($userId, $familyId)) {
+                throw new FamilyRotationException('You not have permission access on family!', 403);
+            }
 
             $rotation = $this->mainRepository->findActive($familyId, lock: true);
             $this->mainRepository->deleteExpired($familyId);
