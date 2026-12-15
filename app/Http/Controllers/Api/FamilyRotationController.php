@@ -138,7 +138,8 @@ class FamilyRotationController extends Controller
             .'revision, envelope } with revision = stored + 1 and an envelope v3 signed by the caller. The batch is '
             .'rejected as a whole: 400 with the record if it is not live data of this family, 409 with the record and '
             .'data.revision (stored) if the record changed. Staging the same field again replaces it. Nothing is '
-            .'written to the family\'s data before the commit. Extends the rotation.',
+            .'written to the family\'s data before the commit. Extends the rotation. Send rotation_id, the id the start '
+            .'returned: 409 with data.reason = rotation_replaced when another rotation has been started since.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -147,6 +148,7 @@ class FamilyRotationController extends Controller
             content: new OA\JsonContent(
                 required: ['records'],
                 properties: [
+                    new OA\Property(property: 'rotation_id', type: 'string', description: 'The id the rotation start returned; checked when sent'),
                     new OA\Property(
                         property: 'records',
                         type: 'array',
@@ -173,6 +175,7 @@ class FamilyRotationController extends Controller
     public function stage(Request $request, string $id): JsonResponse
     {
         $validator = Validator::make($request->all(), [
+            'rotation_id' => 'nullable|uuid',
             'records' => 'required|array|min:1|max:'.self::MAX_BATCH,
             'records.*.table' => ['required', 'string', Rule::in(array_keys(self::FIELDS))],
             'records.*.record_id' => 'required|string|uuid',
@@ -197,7 +200,7 @@ class FamilyRotationController extends Controller
         }
 
         return $this->respond('stage rotation records', function () use ($request, $id) {
-            $staged = $this->familyRotationService->stage($id, (string) auth('api')->id(), $request->input('records'));
+            $staged = $this->familyRotationService->stage($id, (string) auth('api')->id(), $request->input('records'), $request->input('rotation_id'));
 
             return response()->json(new BaseResponse(200, 'Success stage rotation records.', ['staged' => $staged]));
         });

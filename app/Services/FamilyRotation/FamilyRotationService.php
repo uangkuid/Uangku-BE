@@ -38,10 +38,11 @@ interface FamilyRotationService extends BaseService
      * Stage re-sealed envelopes, each for its record's stored revision + 1.
      *
      * @param  list<array{table: string, record_id: string, field: string, revision: int, envelope: string}>  $records
+     * @param  ?string  $rotationId  The rotation this batch was made for; null skips the check.
      *
      * @throws FamilyRotationException
      */
-    public function stage(string $familyId, string $userId, array $records): int;
+    public function stage(string $familyId, string $userId, array $records, ?string $rotationId = null): int;
 
     /**
      * Apply every staged envelope and replace the family key, all at once.

@@ -277,6 +277,38 @@ class FamilyKeyRotationTest extends TestCase
         $this->assertDatabaseCount('family_key_rotation_records', 0);
     }
 
+    public function test_a_late_request_of_an_aborted_rotation_does_not_land_on_its_successor(): void
+    {
+        $url = "/api/family/{$this->family->id}/rotation";
+        $aborted = $this->start()->assertOk()->json('data.id');
+        $this->asUser($this->owner)->deleteJson($url)->assertOk();
+        $current = $this->start()->assertOk()->json('data.id');
+
+        $batch = fn (string $rotationId) => ['rotation_id' => $rotationId, 'records' => [[
+            'table' => 'families',
+            'record_id' => $this->family->id,
+            'field' => 'name',
+            'revision' => 2,
+            'envelope' => self::envelope($this->owner->id),
+        ]]];
+
+        $this->asUser($this->owner)->postJson("{$url}/records", $batch($aborted))
+            ->assertStatus(409)
+            ->assertJsonPath('data.reason', 'rotation_replaced');
+        $this->assertDatabaseCount('family_key_rotation_records', 0);
+
+        // A carry-over commit that names its rotation is fenced the same way.
+        $this->asUser($this->owner)->postJson("{$url}/commit", [
+            'rotation_id' => $aborted,
+            'public_key' => self::rsaPublicKey('b'),
+            'key_version' => 2,
+            'member_keys' => [['user_id' => $this->owner->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'recipient_public_key' => $this->recipientKey($this->owner)]],
+        ])->assertStatus(409)->assertJsonPath('data.reason', 'rotation_replaced');
+
+        // UUIDs compare without regard to letter case.
+        $this->asUser($this->owner)->postJson("{$url}/records", $batch(strtoupper($current)))->assertOk();
+    }
+
     public function test_only_the_admin_who_started_the_rotation_can_continue_it(): void
     {
         FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Admin->value]);

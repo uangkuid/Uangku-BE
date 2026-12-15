@@ -86,11 +86,11 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         ];
     }
 
-    public function stage(string $familyId, string $userId, array $records): int
+    public function stage(string $familyId, string $userId, array $records, ?string $rotationId = null): int
     {
         // The rotation row stays locked until the batch is staged: an abort or a commit that got it
         // first leaves nothing to stage into (404), one that comes later waits and then discards it.
-        return DB::transaction(fn () => $this->stageLocked($familyId, $userId, $records));
+        return DB::transaction(fn () => $this->stageLocked($familyId, $userId, $records, $rotationId));
     }
 
     /**
@@ -98,9 +98,9 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
      *
      * @throws FamilyRotationException
      */
-    private function stageLocked(string $familyId, string $userId, array $records): int
+    private function stageLocked(string $familyId, string $userId, array $records, ?string $rotationId): int
     {
-        $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
+        $rotation = $this->rotationStartedBy($familyId, $userId, lock: true, rotationId: $rotationId);
         $manifest = $this->keyed($this->mainRepository->manifest($familyId));
 
         // The whole batch is checked before anything is staged.
@@ -151,15 +151,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     ): void {
         DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration, $changesSecret, $rotationId) {
             $familyKey = $this->lockFamilyKey($familyId);
-            $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
-
-            // A delayed commit of an aborted or expired attempt must not land on its successor: both can
-            // be valid for the same version and generation while holding different new secrets.
-            if ($rotationId !== null && $rotationId !== $rotation->id) {
-                throw new FamilyRotationException('Another family key rotation has been started since', 409, [
-                    'reason' => 'rotation_replaced',
-                ]);
-            }
+            $rotation = $this->rotationStartedBy($familyId, $userId, lock: true, rotationId: $rotationId);
 
             if ($keyVersion !== $rotation->key_version) {
                 throw new RevisionConflictException((int) $familyKey->key_version);
@@ -374,7 +366,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
     /**
      * @throws FamilyRotationException
      */
-    private function rotationStartedBy(string $familyId, string $userId, bool $lock = false): FamilyKeyRotation
+    private function rotationStartedBy(string $familyId, string $userId, bool $lock = false, ?string $rotationId = null): FamilyKeyRotation
     {
         $rotation = $this->mainRepository->findActive($familyId, lock: $lock);
 
@@ -384,6 +376,14 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
 
         if ($rotation->started_by !== $userId) {
             throw new FamilyRotationException('Only the admin who started the rotation can continue it', 403);
+        }
+
+        // A delayed batch or commit of an aborted or expired attempt must not land on its successor: both
+        // can be valid for the same version while holding other names or another Family Secret Key.
+        if ($rotationId !== null && strtolower($rotationId) !== strtolower($rotation->id)) {
+            throw new FamilyRotationException('Another family key rotation has been started since', 409, [
+                'reason' => 'rotation_replaced',
+            ]);
         }
 
         return $rotation;
