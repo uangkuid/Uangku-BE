@@ -5,6 +5,7 @@ namespace App\Repositories\WalletAccess;
 use App\Enums\RoleWallet;
 use App\Models\WalletAccess;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Implementations\Eloquent;
 
 class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRepository
@@ -29,24 +30,24 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
      */
     public function getWalletPaging(string $userId, int $perPage = 10, ?string $familyId = null): LengthAwarePaginator
     {
-        if ($familyId != null) {
-            return $this->model
-                ->select('id', 'users', 'wallets', 'role', 'is_active', 'created_at', 'updated_at')
-                ->usable()
-                ->where('users', $userId)
-                ->with('wallet:id,name,amount,revision,type,status,created_at,updated_at')
-                ->paginate($perPage);
-        } else {
-            return $this->model
-                ->select('id', 'users', 'wallets', 'role', 'is_active', 'created_at', 'updated_at')
-                ->usable()
-                ->where('users', $userId)
-                ->whereHas('wallet', function ($query) {
-                    $query->whereNull('families');
-                })
-                ->with('wallet:id,name,amount,revision,type,status,created_at,updated_at')
-                ->paginate($perPage);
-        }
+        // A family's wallets, or the personal ones. usable() already requires an active membership
+        // for a family wallet, so a family the user is not in lists nothing.
+        // One read transaction: InnoDB's consistent snapshot (REPEATABLE READ) makes the wallet rows
+        // and the eager-loaded key_version come from the same commit, so a rotation landing between
+        // the queries can never pair old ciphertext with the new key_version.
+        return DB::transaction(fn () => $this->model
+            ->select('id', 'users', 'wallets', 'role', 'is_active', 'created_at', 'updated_at')
+            ->usable()
+            ->where('users', $userId)
+            ->whereHas('wallet', function ($query) use ($familyId) {
+                $familyId !== null ? $query->where('families', $familyId) : $query->whereNull('families');
+            })
+            ->with([
+                'wallet:id,name,amount,revision,type,status,families,created_at,updated_at',
+                'wallet.familyKey:id,family,key_version',
+            ])
+            ->orderBy('created_at')
+            ->paginate($perPage));
     }
 
     /**

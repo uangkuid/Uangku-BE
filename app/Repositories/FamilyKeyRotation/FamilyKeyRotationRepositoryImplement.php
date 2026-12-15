@@ -2,6 +2,7 @@
 
 namespace App\Repositories\FamilyKeyRotation;
 
+use App\Enums\FamilyMemberStatus;
 use App\Models\FamilyKeyRotation;
 use App\Models\FamilyKeyRotationRecord;
 use Carbon\CarbonInterface;
@@ -104,6 +105,18 @@ class FamilyKeyRotationRepositoryImplement extends Eloquent implements FamilyKey
 
         if ($family !== null) {
             $items[] = $this->item('families', $family->id, 'name', $family->id, $family->revision, $family->name);
+        }
+
+        // Members' names (docs/encryption.md §9.4), keyed by the member's user id.
+        $names = DB::table('family_members')
+            ->where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active->value)
+            ->whereNotNull('display_name')
+            ->orderBy('user')
+            ->get(['user', 'display_name', 'display_name_revision']);
+
+        foreach ($names as $name) {
+            $items[] = $this->item('family_members', $name->user, 'display_name', $familyId, $name->display_name_revision, $name->display_name);
         }
 
         $wallets = DB::table('wallets')

@@ -145,6 +145,7 @@ class FamilyKeyRotationTest extends TestCase
     public function test_every_family_write_is_locked_while_a_rotation_is_in_progress(): void
     {
         $other = $this->createUser();
+        $invitationId = $this->asUser($this->owner)->postJson("/api/family/{$this->family->id}/invite")->assertOk()->json('data.id');
         $this->start()->assertOk();
 
         $snapshot = $this->latestSnapshot->id;
@@ -162,7 +163,9 @@ class FamilyKeyRotationTest extends TestCase
             ['owner', 'postJson', "/api/family/{$this->family->id}/member-key", ['user_id' => $this->member->id, 'wrapped_private_key' => self::envelope($this->owner->id), 'key_version' => 1, 'recipient_public_key' => $this->recipientKey($this->member)]],
             // Revoke and leave are not here: they supersede the rotation instead of waiting for it
             // (test_a_revoke_or_leave_supersedes_the_rotation_in_progress).
-            ['other', 'postJson', '/api/family/join', ['invitation_id' => 'any', 'family_id' => $this->family->id]],
+            // Changed with the handover (docs/handover-reply.md §5.1): only a holder of a valid invitation
+            // is told about the rotation (test_join_without_a_valid_invitation_learns_nothing_of_a_rotation).
+            ['other', 'postJson', '/api/family/join', ['invitation_id' => $invitationId, 'family_id' => $this->family->id]],
         ];
 
         $users = ['owner' => $this->owner, 'member' => $this->member, 'other' => $other];

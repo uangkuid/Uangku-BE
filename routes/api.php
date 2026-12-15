@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\FamilyController;
 use App\Http\Controllers\Api\FamilyRotationController;
+use App\Http\Controllers\Api\FamilySecretController;
 use App\Http\Controllers\Api\GeneralController;
 use App\Http\Controllers\Api\OtpController;
 use App\Http\Controllers\Api\PinController;
@@ -121,13 +122,16 @@ Route::controller(TransactionTypeController::class)->group(function () {
 Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:api', 'token.access'])->group(function () {
     Route::post('/', 'store');
 
-    Route::post('join', 'responseInvitation')->middleware('family.writable:input-family');
+    // Throttles come before the write lock, so a refused request never holds the family key row.
+    Route::post('join', 'responseInvitation')->middleware(['throttle:family-join', 'family.writable:invitation']);
+    Route::get('invite/{invitationId}/preview', 'invitationPreview')->middleware('throttle:family-invite-preview');
 
     Route::middleware(['family'])->group(function () {
         Route::post('{id}/leave', 'leave')->middleware('family.writable:family,supersedes');
         Route::get('{id}', 'show');
         Route::get('{id}/member', 'getFamilyMember');
         Route::get('{id}/my-key', 'myKey');
+        Route::put('{id}/profile', 'updateProfile')->middleware('family.writable:family,versioned');
     });
 
     Route::middleware(['family', 'family-admin'])->group(function () {
@@ -141,13 +145,18 @@ Route::controller(FamilyController::class)->prefix('family')->middleware(['auth:
             Route::post('{id}/member/{userId}/revoke', 'revokeMember');
         });
 
-        Route::middleware('family.writable:family')->group(function () {
-            Route::post('{id}/invite', 'inviteMember');
-            Route::post('{id}/member-key', 'grantMemberKey');
-        });
+        Route::post('{id}/invite', 'inviteMember')->middleware(['throttle:family-invite', 'family.writable:family']);
+        Route::post('{id}/member-key', 'grantMemberKey')->middleware(['throttle:family-member-key', 'family.writable:family']);
 
         Route::get('{id}/pending-keys', 'pendingKeys');
     });
+});
+
+// Family Secret Key: anggota membuka family key sendiri tanpa admin (docs/encryption.md §9.2).
+Route::controller(FamilySecretController::class)->prefix('family')->middleware(['auth:api', 'token.access', 'family'])->group(function () {
+    Route::get('{id}/secret-wrap', 'show')->middleware('throttle:family-secret-wrap');
+    Route::post('{id}/my-key', 'selfGrant')->middleware(['throttle:family-member-key', 'family.writable:family']);
+    Route::put('{id}/secret', 'update')->middleware(['family-admin', 'throttle:family-member-key', 'family.writable:family']);
 });
 
 // Rotasi family key yang menyegel ulang data family ke key baru (docs/encryption.md §9).
@@ -161,7 +170,7 @@ Route::controller(FamilyRotationController::class)->prefix('family')->middleware
 
 Route::controller(WalletController::class)->middleware(['auth:api', 'token.access'])->group(function () {
     Route::get('wallet', 'index');
-    Route::post('wallet', 'store')->middleware('family.writable:input-family,versioned');
+    Route::post('wallet', 'store')->middleware('family.writable:input-family,versioned,member');
 
     Route::middleware('wallet')->group(function () {
         Route::get('wallet/{id}/member', 'getMember');

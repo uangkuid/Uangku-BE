@@ -53,7 +53,7 @@ class TransactionController extends Controller
             new OA\Parameter(name: 'category_id', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'transaction_type_id', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'wallet_id', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
-            new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 10)),
+            new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 10, maximum: 100)),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Success get transaction', content: new OA\JsonContent(ref: '#/components/schemas/PaginationResponse')),
@@ -65,6 +65,7 @@ class TransactionController extends Controller
         $validator = Validator::make($request->all(), [
             'start_date' => 'required|date',
             'end_date' => 'required|date',
+            'per_page' => 'sometimes|integer|min:1|max:100',
         ]);
 
         if ($validator->fails()) {
@@ -81,7 +82,8 @@ class TransactionController extends Controller
             categoryId: request()->get('category_id'),
             transactionTypeId: request()->get('transaction_type_id'),
             walletId: request()->get('wallet_id'),
-            perPage: request()->get('per_page', 10),
+            // The validated value: request()->get() would prefer a query string over the body that was checked.
+            perPage: (int) ($validator->validated()['per_page'] ?? 10),
         );
 
         return response()->json(new PaginationResponse(
@@ -118,6 +120,7 @@ class TransactionController extends Controller
                     new OA\Property(property: 'family_id', type: 'string', nullable: true, description: 'Family that owns `wallet`. Omit it for a personal wallet.'),
                     new OA\Property(property: 'sub_category_id', type: 'string', nullable: true),
                     new OA\Property(property: 'balance', type: 'string', description: 'Envelope v3 of the new balance, context (wallet_snapshots, wallet, balance, wallet, last snapshot revision + 1)'),
+                    new OA\Property(property: 'key_version', type: 'integer', description: self::KEY_VERSION_DOC),
                 ]
             )
         ),
@@ -125,6 +128,8 @@ class TransactionController extends Controller
             new OA\Response(response: 201, description: 'Transaction created successfully', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error, e.g. `family_id` is not the family of the wallet, or the snapshot is missing or outdated', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 403, description: 'No access to the wallet', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Family wallet: '.self::KEY_VERSION_409_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 423, description: self::ROTATION_423_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -231,6 +236,7 @@ class TransactionController extends Controller
                     new OA\Property(property: 'balance', type: 'string', description: 'Envelope v3 of the new balance for the next snapshot revision'),
                     new OA\Property(property: 'description', type: 'string', nullable: true, description: 'Envelope v3 for that revision; omitted or null clears the note'),
                     new OA\Property(property: 'sub_category_id', type: 'string', nullable: true),
+                    new OA\Property(property: 'key_version', type: 'integer', description: self::KEY_VERSION_DOC),
                 ]
             )
         ),
@@ -238,7 +244,8 @@ class TransactionController extends Controller
             new OA\Response(response: 200, description: 'Transaction updated successfully', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error, e.g. the transaction is not found in `wallet`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 403, description: 'No access to the wallet', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Revision is not stored + 1; data.revision is the stored one', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Revision is not stored + 1 (data.revision is the stored one); or, family wallet, '.self::KEY_VERSION_409_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 423, description: self::ROTATION_423_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -339,6 +346,7 @@ class TransactionController extends Controller
                     new OA\Property(property: 'wallet', type: 'string', format: 'uuid'),
                     new OA\Property(property: 'snapshot_id', type: 'string', format: 'uuid'),
                     new OA\Property(property: 'balance', type: 'string'),
+                    new OA\Property(property: 'key_version', type: 'integer', description: self::KEY_VERSION_DOC),
                 ]
             )
         ),
@@ -346,6 +354,8 @@ class TransactionController extends Controller
             new OA\Response(response: 200, description: 'Transaction deleted successfully', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error, e.g. the transaction is not found in `wallet`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 403, description: 'No access to the wallet', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Family wallet: '.self::KEY_VERSION_409_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 423, description: self::ROTATION_423_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]

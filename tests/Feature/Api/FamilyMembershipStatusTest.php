@@ -54,8 +54,9 @@ class FamilyMembershipStatusTest extends TestCase
                 // Changed with the contract (docs/encryption.md §9.1): a family wallet names the family key version.
                 'key_version' => 1,
             ])
-            ->assertStatus(400)
-            ->assertJsonPath('message', "You don't have permission to create a wallet in this family");
+            // Changed with the handover (docs/handover-reply.md §5.1): a non-member is refused before the
+            // write lock, so it learns nothing about the family key or a rotation.
+            ->assertStatus(403);
 
         $this->assertDatabaseCount('wallets', 0);
     }
@@ -231,7 +232,13 @@ class FamilyMembershipStatusTest extends TestCase
         $response = $this->asUser($this->member)->getJson('/api/wallet?family_id='.$this->family->id)->assertOk();
 
         $this->assertNotContains($familyWallet->id, array_column($response->json('data'), 'id'));
-        $this->assertSame(1, $response->json('meta.total_data'));
+        // Changed with the handover (docs/handover-reply.md §3.6): ?family_id= lists that family's wallets
+        // only (it used to list every wallet), so the personal wallet shows on the plain list instead.
+        $this->assertSame(0, $response->json('meta.total_data'));
+        $this->asUser($this->member)->getJson('/api/wallet')
+            ->assertOk()
+            ->assertJsonPath('meta.total_data', 1)
+            ->assertJsonPath('data.0.id', $personalWallet->id);
     }
 
     public function test_wallet_list_hides_a_wallet_whose_access_was_revoked(): void

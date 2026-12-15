@@ -45,6 +45,7 @@ class AppServiceProvider extends ServiceProvider
         WebAuthCookie::assertValidConfig();
         $this->restrictJwtSourcesToBearerHeader();
         $this->configurePublicOtpRateLimiters();
+        $this->configureFamilyRateLimiters();
 
         Auth::provider('cached_eloquent', function ($app, array $config) {
             return new CachedEloquentStaffProvider($app['hash'], $config['model']);
@@ -105,6 +106,35 @@ class AppServiceProvider extends ServiceProvider
      * limiter counts per IP address and per e-mail address, in its own bucket:
      * the second bound still holds when guesses come from many addresses.
      */
+    /**
+     * Limits for the family routes that hand out or guess at access (docs/handover-reply.md §5.6),
+     * per user and per IP address, each in its own bucket. Joining is also capped per invitation
+     * by FamilyInviteAttempts; these only slow a single account or address down.
+     */
+    private function configureFamilyRateLimiters(): void
+    {
+        $limits = [
+            // [per user per minute, per IP per minute, per user per hour]
+            'family-invite' => [10, 30, 60],
+            'family-join' => [10, 30, 60],
+            'family-invite-preview' => [30, 60, 300],
+            'family-member-key' => [30, 60, 300],
+            'family-secret-wrap' => [5, 20, 30],
+        ];
+
+        foreach ($limits as $name => [$perUser, $perIp, $perHour]) {
+            RateLimiter::for($name, function (Request $request) use ($name, $perUser, $perIp, $perHour): array {
+                $user = (string) ($request->user()?->getAuthIdentifier() ?? 'guest');
+
+                return [
+                    Limit::perMinute($perUser)->by("{$name}:user:{$user}"),
+                    Limit::perMinute($perIp)->by("{$name}:ip:".$request->ip()),
+                    Limit::perHour($perHour)->by("{$name}:user-hour:{$user}"),
+                ];
+            });
+        }
+    }
+
     private function configurePublicOtpRateLimiters(): void
     {
         $names = ['auth-register', 'auth-reset-password', 'otp-send-register', 'otp-send-forgot-password'];

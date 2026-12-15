@@ -25,10 +25,20 @@ interface FamilyService extends BaseService
      * @param  string  $publicKey  Base64 public key (plaintext by definition).
      * @param  string  $wrappedPrivateKey  Envelope v3 of the family private key to the owner's own public
      *                                     key, context (family_member_keys, owner id, wrapped_private_key, id, 1).
+     * @param  string|null  $secretWrappedPrivateKey  Family Secret Key wrap of the private key (docs/encryption.md §9.2),
+     *                                                with $secretKek; both or neither.
      *
      * @throws FamilyException
      */
-    public function createFamily(string $token, string $id, string $name, string $publicKey, string $wrappedPrivateKey): array;
+    public function createFamily(
+        string $token,
+        string $id,
+        string $name,
+        string $publicKey,
+        string $wrappedPrivateKey,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+    ): array;
 
     public function getMember(string $id, int $perPage = 10): AnonymousResourceCollection;
 
@@ -37,6 +47,13 @@ interface FamilyService extends BaseService
     public function isHasAccess(string $id, string $token): bool;
 
     public function isHasAdminAccess(string $id, string $token): bool;
+
+    /**
+     * Set the caller's sealed name in the family; $revision must be the stored one + 1.
+     *
+     * @throws RevisionConflictException
+     */
+    public function updateDisplayName(string $familyId, string $userId, string $displayName, int $revision): void;
 
     /**
      * Replace the name envelope; $revision must be the stored revision + 1.
@@ -49,17 +66,40 @@ interface FamilyService extends BaseService
     /**
      * @throws FamilyException
      */
-    public function inviteMember(string $familyId, string $token): array;
+    /**
+     * @param  array{id: string, totp_seed: string, unseal_key: string, sealed_preview: string}|null  $timeBased  Makes it a
+     *                                                                                                            time-based invitation (docs/encryption.md §9.3).
+     *
+     * @throws FamilyException
+     */
+    public function inviteMember(string $familyId, string $token, ?array $timeBased = null): array;
+
+    /**
+     * The sealed preview of a live time-based invitation, or null.
+     *
+     * @return array{id: string, family: string, sealed_preview: string, member_count: int, expires_at: string|null}|null
+     */
+    public function getInvitationPreview(string $invitationId): ?array;
 
     /**
      * Join a family. The membership is created immediately, but the family
      * private key is not available until an admin wraps it for this member
-     * (see getPendingMembers/grantMemberKey) — the client should poll
-     * getMyMemberKey until it's ready.
+     * (see getPendingMembers/grantMemberKey), or the member opens it with the
+     * Family Secret Key and stores their own wrap.
+     *
+     * @param  array{invitation_id?: mixed, family_id?: mixed, code?: mixed}  $input
      *
      * @throws FamilyException
      */
-    public function responseInvitation(string $invitationId, string $familyId, string $token): array;
+    public function responseInvitation(array $input, string $token): array;
+
+    /**
+     * The family a valid, unexpired invitation in $input leads to, or null. Reads only: it lets the
+     * write lock answer for the family without telling a caller with no invitation anything.
+     *
+     * @param  array{invitation_id?: mixed, family_id?: mixed, code?: mixed}  $input
+     */
+    public function invitationFamily(array $input): ?string;
 
     /**
      * Family members awaiting a wrapped copy of the family private key, with
@@ -85,6 +125,32 @@ interface FamilyService extends BaseService
     public function getMyMemberKey(string $familyId, string $token): array;
 
     /**
+     * The Family Secret Key wrap of the current family private key, or null when the family has no
+     * Family Secret Key. Audited.
+     *
+     * @return array{public_key: string, key_version: int, secret_generation: int, secret_wrapped_private_key: string}|null
+     */
+    public function getSecretWrap(string $familyId, string $userId): ?array;
+
+    /**
+     * A pending member stores a wrap of the family key (opened with the Family Secret Key) to their
+     * own public key.
+     *
+     * @throws FamilyException
+     * @throws RecipientKeyChangedException
+     * @throws RevisionConflictException
+     */
+    public function selfGrantKey(string $familyId, string $userId, string $wrappedPrivateKey, int $keyVersion, string $recipientPublicKey): void;
+
+    /**
+     * Set or replace the Family Secret Key.
+     *
+     * @throws FamilyException
+     * @throws RevisionConflictException
+     */
+    public function changeSecretKey(string $familyId, string $userId, string $secretWrappedPrivateKey, string $secretKek, int $keyVersion, int $secretGeneration): void;
+
+    /**
      * Replace the family keypair (new public key + freshly wrapped private key for each remaining
      * member). Called by the rotation commit only, once the family's data is re-sealed to the new
      * key (FamilyRotationService, docs/encryption.md §9).
@@ -96,7 +162,15 @@ interface FamilyService extends BaseService
      * @throws RecipientKeyChangedException
      * @throws RevisionConflictException
      */
-    public function replaceFamilyKey(string $familyId, string $publicKey, int $keyVersion, array $memberKeys): void;
+    public function replaceFamilyKey(
+        string $familyId,
+        string $publicKey,
+        int $keyVersion,
+        array $memberKeys,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+        ?int $secretGeneration = null,
+    ): void;
 
     public function grantAdmin(string $familyId, string $userId, string $token): void;
 

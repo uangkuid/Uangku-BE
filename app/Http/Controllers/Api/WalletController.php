@@ -60,7 +60,7 @@ class WalletController extends Controller
             status: 200,
             message: 'Wallet data',
             page: $wallet->currentPage(),
-            totalPage: $wallet->total(),
+            totalPage: $wallet->lastPage(),
             totalData: $wallet->total(),
             resource: $wallet
         ));
@@ -87,12 +87,16 @@ class WalletController extends Controller
                     new OA\Property(property: 'name', type: 'string', description: 'Envelope v3 of the wallet name'),
                     new OA\Property(property: 'amount', type: 'string', description: 'Envelope v3 of the initial amount'),
                     new OA\Property(property: 'family_id', type: 'string', nullable: true),
+                    new OA\Property(property: 'key_version', type: 'integer', description: self::KEY_VERSION_DOC),
                 ]
             )
         ),
         responses: [
             new OA\Response(response: 201, description: 'Wallet created successfully', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 403, description: 'family_id is a family the caller is not an active member of', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: self::KEY_VERSION_409_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 423, description: self::ROTATION_423_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -168,13 +172,15 @@ class WalletController extends Controller
                     new OA\Property(property: 'amount', type: 'string', description: 'Envelope v3 of the amount, re-sealed for the new revision'),
                     new OA\Property(property: 'revision', type: 'integer', description: 'Stored revision + 1'),
                     new OA\Property(property: 'family_id', type: 'string', nullable: true),
+                    new OA\Property(property: 'key_version', type: 'integer', description: self::KEY_VERSION_DOC),
                 ]
             )
         ),
         responses: [
             new OA\Response(response: 200, description: 'Wallet updated successfully', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'Revision is not stored + 1; data.revision is the stored one', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Revision is not stored + 1 (data.revision is the stored one); or '.self::KEY_VERSION_409_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 423, description: self::ROTATION_423_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]

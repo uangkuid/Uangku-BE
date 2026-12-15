@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Exceptions\FamilyRotationException;
+use App\Exceptions\RefusedChange;
 use App\Http\Resources\BaseResponse;
 use App\Models\Wallet;
 use App\Services\Family\FamilyService;
@@ -11,7 +12,6 @@ use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
-use Throwable;
 
 /**
  * Write lock for family data during a key rotation (docs/encryption.md §9): `423` + `data.expires_at`
@@ -19,8 +19,12 @@ use Throwable;
  *
  * Usage: `family.writable:{source}` or `family.writable:{source},versioned`, where the source names
  * where the family comes from: `family` (route `{id}` is the family), `wallet` (route `{id}` is a
- * wallet), `input-family` (`family_id` input) or `input-wallet` (`wallet` input). Requests about
- * personal data pass untouched.
+ * wallet), `input-family` (`family_id` input), `input-wallet` (`wallet` input) or `invitation` (the
+ * family of a valid invitation in the input; an invalid one passes untouched and the join refuses
+ * it). Requests about personal data pass untouched.
+ *
+ * A third parameter `member` refuses (`403`) a caller who is not an active member of the family
+ * before anything else is checked: routes whose family comes from the input use it.
  *
  * `versioned` routes write envelopes sealed to the family key. They must send `key_version`, the
  * family key version they sealed to, which must be the stored one (`409` + `data.key_version`
@@ -48,6 +52,12 @@ class EnsureFamilyWritable
 
         if ($familyId === null) {
             return $next($request);
+        }
+
+        // Checked before anything about the family is answered (key_version, 423, 409), so a caller
+        // outside the family learns nothing about its key or a rotation in progress.
+        if ($requirement === 'member' && ! $this->familyService->isHasAccess($familyId, (string) $request->bearerToken())) {
+            return response()->json(new BaseResponse(403, 'You not have permission access on family!'), 403);
         }
 
         $keyVersion = null;
@@ -88,29 +98,29 @@ class EnsureFamilyWritable
      */
     private function supersede(string $familyId, Request $request, Closure $next, bool $requiresAdmin): Response
     {
-        DB::beginTransaction();
-
+        // DB::transaction, not a hand-written begin/commit: a commit that fails then still runs the
+        // rollback callbacks (an invitation a departure took is given back, FamilyService).
         try {
-            $this->familyRotationService->supersede($familyId);
+            return DB::transaction(function () use ($familyId, $request, $next, $requiresAdmin) {
+                $this->familyRotationService->supersede($familyId);
 
-            // Rechecked under the family key lock every supersede takes: a caller demoted by an
-            // earlier revoke (which held this lock) can no longer demote anyone or drop a rotation.
-            if ($requiresAdmin && ! $this->familyService->isHasAdminAccess($familyId, (string) $request->bearerToken())) {
-                DB::rollBack();
+                // Rechecked under the family key lock every supersede takes: a caller demoted by an
+                // earlier revoke (which held this lock) can no longer demote anyone or drop a rotation.
+                if ($requiresAdmin && ! $this->familyService->isHasAdminAccess($familyId, (string) $request->bearerToken())) {
+                    throw new RefusedChange(response()->json(new BaseResponse(403, 'You not have permission admin access on family!'), 403));
+                }
 
-                return response()->json(new BaseResponse(403, 'You not have permission admin access on family!'), 403);
-            }
+                $response = $next($request);
 
-            $response = $next($request);
-        } catch (Throwable $e) {
-            DB::rollBack();
+                if (! $response->isSuccessful()) {
+                    throw new RefusedChange($response);
+                }
 
-            throw $e;
+                return $response;
+            });
+        } catch (RefusedChange $refused) {
+            return $refused->response;
         }
-
-        $response->isSuccessful() ? DB::commit() : DB::rollBack();
-
-        return $response;
     }
 
     private function familyId(Request $request, string $source): ?string
@@ -120,6 +130,8 @@ class EnsureFamilyWritable
             'input-family' => $request->input('family_id'),
             'wallet' => $this->walletFamily($request->route('id')),
             'input-wallet' => $this->walletFamily($request->input('wallet')),
+            // Only a request holding a valid invitation is told about the family it leads to.
+            'invitation' => $this->familyService->invitationFamily($request->only(['invitation_id', 'family_id', 'code'])),
         };
 
         return is_string($value) && $value !== '' ? $value : null;

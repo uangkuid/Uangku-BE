@@ -53,7 +53,16 @@ interface FamilyRotationService extends BaseService
      * @throws RecipientKeyChangedException
      * @throws RevisionConflictException
      */
-    public function commit(string $familyId, string $userId, string $publicKey, int $keyVersion, array $memberKeys): void;
+    public function commit(
+        string $familyId,
+        string $userId,
+        string $publicKey,
+        int $keyVersion,
+        array $memberKeys,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+        ?int $secretGeneration = null,
+    ): void;
 
     /**
      * Drop the family's rotation and what was staged for it. 404 when none is in progress, also when a
@@ -61,7 +70,7 @@ interface FamilyRotationService extends BaseService
      *
      * @throws FamilyRotationException
      */
-    public function abort(string $familyId): void;
+    public function abort(string $familyId, ?string $userId = null): void;
 
     /**
      * Drop the family's rotation, if any, for a membership change (revoke, leave) that must never wait

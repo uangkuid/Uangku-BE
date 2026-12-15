@@ -170,6 +170,20 @@ class EncryptionHelperTest extends TestCase
         $this->assertFalse(EncryptionHelper::validateSecret('wrong-auth-key', $hashed));
     }
 
+    public function test_the_secret_kek_context_binds_the_secret_generation(): void
+    {
+        $family = '9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+
+        $this->assertSame(
+            "uangku-env-v3|family_keys|{$family}|secret_kek|{$family}|2",
+            EncryptionHelper::familySecretKekAad($family, 2),
+        );
+        $this->assertNotSame(EncryptionHelper::familySecretKekAad($family, 1), EncryptionHelper::familySecretKekAad($family, 2));
+
+        $this->expectException(\InvalidArgumentException::class);
+        EncryptionHelper::familySecretKekAad($family, 0);
+    }
+
     /**
      * Regression test for the bcrypt 72-byte truncation bug: before the HMAC
      * pre-hash fix, a MAIN_SALT_KEY >= 72 bytes made bcrypt's input

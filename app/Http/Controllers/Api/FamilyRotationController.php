@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\FamilyConflictException;
 use App\Exceptions\FamilyException;
 use App\Exceptions\FamilyRotationException;
 use App\Exceptions\RecipientKeyChangedException;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
 use App\Rules\EnvelopeV3;
 use App\Rules\RsaPublicKey;
+use App\Rules\SealedBlob;
 use App\Services\FamilyRotation\FamilyRotationService;
 use Exception;
 use Illuminate\Http\JsonResponse;
@@ -29,9 +31,13 @@ class FamilyRotationController extends Controller
     /** Re-sealed envelopes accepted per staging request. */
     private const MAX_BATCH = 200;
 
+    /** Smallest plaintext of a secret wrap: an RSA-4096 private key in PKCS#8 DER is ~2.3 KB. */
+    public const SECRET_WRAP_MIN_PLAINTEXT = 2048;
+
     /** Fields that hold envelopes sealed to the family key, per table. */
     private const FIELDS = [
         'families' => ['name'],
+        'family_members' => ['display_name'],
         'wallets' => ['name', 'amount'],
         'transactions' => ['amount', 'note'],
         'wallet_snapshots' => ['balance'],
@@ -147,7 +153,7 @@ class FamilyRotationController extends Controller
                         items: new OA\Items(
                             required: ['table', 'record_id', 'field', 'revision', 'envelope'],
                             properties: [
-                                new OA\Property(property: 'table', type: 'string', enum: ['families', 'wallets', 'transactions', 'wallet_snapshots']),
+                                new OA\Property(property: 'table', type: 'string', enum: ['families', 'wallets', 'transactions', 'wallet_snapshots', 'family_members']),
                                 new OA\Property(property: 'record_id', type: 'string'),
                                 new OA\Property(property: 'field', type: 'string'),
                                 new OA\Property(property: 'revision', type: 'integer'),
@@ -206,7 +212,11 @@ class FamilyRotationController extends Controller
             .'the family keypair is replaced. member_keys must cover every member holding the key (400 otherwise); each '
             .'wrapped_private_key is an envelope v3 signed by the caller for context (family_member_keys, user_id, '
             .'wrapped_private_key, family id, key_version), sealed to recipient_public_key (409 with data.user_id if '
-            .'that member has replaced their key). key_version must be the rotation\'s (409 with data.key_version).',
+            .'that member has replaced their key). key_version must be the rotation\'s (409 with data.key_version). '
+            .'A family with a Family Secret Key also needs secret_wrapped_private_key and secret_kek for the new key '
+            .'(docs/encryption.md §9.2), plus secret_generation, the generation the wrap was sealed for: 409 with '
+            .'data.reason = secret_wrap_required without them, secret_generation_changed (with data.secret_generation) '
+            .'when the secret changed since, and no_secret_key when they are sent for a family that has none.',
         security: [['bearerAuth' => []]],
         tags: ['Family'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -230,13 +240,16 @@ class FamilyRotationController extends Controller
                             type: 'object'
                         )
                     ),
+                    new OA\Property(property: 'secret_wrapped_private_key', type: 'string', description: 'Sealed blob: the new private key under the Family Secret Key KEK, AAD uangku-fsk-v1|family|key_version|secret_generation'),
+                    new OA\Property(property: 'secret_kek', type: 'string', description: 'Envelope v3 of the KEK sealed to the new family key, context (family_keys, family id, secret_kek, family id, secret_generation)'),
+                    new OA\Property(property: 'secret_generation', type: 'integer', description: 'The secret_generation the wrap was sealed for; required with the secret fields'),
                 ]
             )
         ),
         responses: [
             new OA\Response(response: 200, description: '{ key_version }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
             new OA\Response(response: 400, description: 'Validation or business error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'Missing records, stale key_version, or a replaced member key', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 409, description: 'Missing records, stale key_version, a replaced member key, or a missing/unexpected secret wrap (data.reason)', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
         ]
     )]
     public function commit(Request $request, string $id): JsonResponse
@@ -248,6 +261,9 @@ class FamilyRotationController extends Controller
             'member_keys.*.user_id' => 'required|string|distinct',
             'member_keys.*.wrapped_private_key' => ['required', new EnvelopeV3((string) auth('api')->id())],
             'member_keys.*.recipient_public_key' => 'required|string',
+            'secret_wrapped_private_key' => ['nullable', 'required_with:secret_kek', new SealedBlob(self::SECRET_WRAP_MIN_PLAINTEXT)],
+            'secret_kek' => ['nullable', 'required_with:secret_wrapped_private_key', new EnvelopeV3((string) auth('api')->id())],
+            'secret_generation' => 'nullable|required_with:secret_wrapped_private_key|integer|min:1',
         ]);
 
         if ($validator->fails()) {
@@ -261,6 +277,9 @@ class FamilyRotationController extends Controller
                 publicKey: $request->public_key,
                 keyVersion: $request->integer('key_version'),
                 memberKeys: $request->member_keys,
+                secretWrappedPrivateKey: $request->input('secret_wrapped_private_key'),
+                secretKek: $request->input('secret_kek'),
+                secretGeneration: $request->filled('secret_generation') ? $request->integer('secret_generation') : null,
             );
 
             return response()->json(new BaseResponse(200, 'Success rotate family key.', ['key_version' => $request->integer('key_version')]));
@@ -284,7 +303,7 @@ class FamilyRotationController extends Controller
     public function abort(string $id): JsonResponse
     {
         return $this->respond('abort family key rotation', function () use ($id) {
-            $this->familyRotationService->abort($id);
+            $this->familyRotationService->abort($id, (string) auth('api')->id());
 
             return response()->json(new BaseResponse(200, 'Family key rotation aborted.'));
         });
@@ -305,6 +324,8 @@ class FamilyRotationController extends Controller
             return response()->json(new BaseResponse(409, $e->getMessage(), ['key_version' => $e->currentRevision]), 409);
         } catch (RecipientKeyChangedException $e) {
             return response()->json(new BaseResponse(409, $e->getMessage(), ['user_id' => $e->userId]), 409);
+        } catch (FamilyConflictException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage(), $e->data), 409);
         } catch (FamilyException $e) {
             Log::error("Failed to {$action}: ".$e->getMessage());
 

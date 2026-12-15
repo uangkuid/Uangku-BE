@@ -442,6 +442,85 @@ class EncryptionHelper
     }
 
     // =========================================================================
+    // Family Secret Key (docs/encryption.md §9.2). Clients derive and seal; the
+    // server only checks the shape of what it stores. The PHP derivation exists
+    // for the shared test vectors and the test suite, like 2SKD above.
+    // =========================================================================
+
+    /** HKDF `info` for the key that wraps the family private key under the Family Secret Key. */
+    public const INFO_FAMILY_SECRET = 'uangku-family-secret-v1';
+
+    /** Prefix of the AAD of `family_keys.secret_wrapped_private_key`. */
+    public const FAMILY_SECRET_AAD_PREFIX = 'uangku-fsk-v1';
+
+    /** Upper bound on a sealed blob (`0x02‖iv‖ct‖tag`, base64): an RSA-4096 PKCS#8 key fits with room to spare. */
+    public const SEALED_BLOB_MAX_BYTES = 8192;
+
+    /**
+     * KEK = HKDF-SHA256(ikm = the Family Secret Key exactly as formatted, `UANGKU-…` with its dashes,
+     * salt = the 16 raw bytes of the family id, info = INFO_FAMILY_SECRET, 32 bytes).
+     */
+    public static function familySecretKek(string $formattedSecretKey, string $familyId): string
+    {
+        return self::hkdf($formattedSecretKey, self::INFO_FAMILY_SECRET, 32, self::uuidBytes($familyId));
+    }
+
+    /**
+     * AAD of the secret wrap: `uangku-fsk-v1|<family id>|<key_version>|<secret_generation>`. Binds the
+     * wrap to its family, the family key version it holds and the secret it was sealed under.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function familySecretWrapAad(string $familyId, int $keyVersion, int $secretGeneration): string
+    {
+        if (preg_match(self::UUID_PATTERN, $familyId) !== 1 || $keyVersion < 1 || $secretGeneration < 1) {
+            throw new \InvalidArgumentException('Invalid family secret wrap context.');
+        }
+
+        return implode('|', [self::FAMILY_SECRET_AAD_PREFIX, $familyId, (string) $keyVersion, (string) $secretGeneration]);
+    }
+
+    /**
+     * Envelope v3 context of `family_keys.secret_kek`: `(family_keys, family id, secret_kek, family id,
+     * secret_generation)`. The revision is the secret generation, so the KEK of a replaced Secret Key never
+     * opens as the current one; the key version is bound by the family key the envelope is sealed to.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function familySecretKekAad(string $familyId, int $secretGeneration): string
+    {
+        return self::envelopeAad('family_keys', $familyId, 'secret_kek', $familyId, $secretGeneration);
+    }
+
+    /**
+     * Shape check of a client-sealed AES-GCM blob (`0x02‖iv12‖ct‖tag16`, base64): what the server can
+     * check without the key. $minPlaintext is the smallest plaintext the blob may hold.
+     */
+    public static function isSealedBlob(mixed $value, int $minPlaintext = 1, int $maxBytes = self::SEALED_BLOB_MAX_BYTES): bool
+    {
+        if (! is_string($value) || strlen($value) > (int) ceil($maxBytes / 3) * 4) {
+            return false;
+        }
+
+        $raw = base64_decode($value, true);
+
+        return $raw !== false
+            && strlen($raw) >= 1 + self::GCM_IV_LEN + $minPlaintext + self::GCM_TAG_LEN
+            && strlen($raw) <= $maxBytes
+            && ord($raw[0]) === self::CIPHER_VERSION_GCM;
+    }
+
+    /** The 16 raw bytes of a canonical UUID. */
+    public static function uuidBytes(string $uuid): string
+    {
+        if (preg_match(self::UUID_PATTERN, $uuid) !== 1) {
+            throw new \InvalidArgumentException('Not a canonical lowercase UUID.');
+        }
+
+        return hex2bin(str_replace('-', '', $uuid));
+    }
+
+    // =========================================================================
     // Email blind index + system-key encryption (the deliberate ZK exception).
     // Also reused for other admin-manageable, non-financial text such as
     // category/sub-category names.

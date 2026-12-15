@@ -86,4 +86,19 @@ interface FamilyMemberRepository extends Repository
      * @throws GeneralException
      */
     public function getMemberNotJoinWallet(string $walletId, int $perPage = 10): LengthAwarePaginator;
+
+    /**
+     * The role of an active member, or null when the user is not one.
+     */
+    public function getRole(string $userId, string $familyId): ?string;
+
+    /**
+     * Whether the user is the last active admin (owner included) while other active members remain.
+     */
+    public function isLastAdminWithMembers(string $userId, string $familyId): bool;
+
+    /**
+     * Number of active members of the family.
+     */
+    public function countActive(string $familyId): int;
 }

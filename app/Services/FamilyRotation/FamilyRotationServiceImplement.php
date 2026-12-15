@@ -6,8 +6,10 @@ use App\Exceptions\FamilyException;
 use App\Exceptions\FamilyRotationException;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Family;
+use App\Models\FamilyAuditLog;
 use App\Models\FamilyKey;
 use App\Models\FamilyKeyRotation;
+use App\Models\FamilyMember;
 use App\Models\Wallet;
 use App\Models\WalletSnapshot;
 use App\Repositories\FamilyKeyRotation\FamilyKeyRotationRepository;
@@ -135,9 +137,17 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         return count($records);
     }
 
-    public function commit(string $familyId, string $userId, string $publicKey, int $keyVersion, array $memberKeys): void
-    {
-        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys) {
+    public function commit(
+        string $familyId,
+        string $userId,
+        string $publicKey,
+        int $keyVersion,
+        array $memberKeys,
+        ?string $secretWrappedPrivateKey = null,
+        ?string $secretKek = null,
+        ?int $secretGeneration = null,
+    ): void {
+        DB::transaction(function () use ($familyId, $userId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration) {
             $familyKey = $this->lockFamilyKey($familyId);
             $rotation = $this->rotationStartedBy($familyId, $userId, lock: true);
 
@@ -166,25 +176,34 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
 
             $this->apply($manifest, $staged);
 
-            $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys);
+            $this->familyService->replaceFamilyKey($familyId, $publicKey, $keyVersion, $memberKeys, $secretWrappedPrivateKey, $secretKek, $secretGeneration);
 
             if (! $this->mainRepository->deleteRotation($rotation)) {
                 throw new FamilyRotationException('No family key rotation in progress', 404);
             }
+
+            FamilyAuditLog::record($familyId, FamilyAuditLog::ROTATION_COMMITTED, $userId, null, ['key_version' => $keyVersion]);
         });
     }
 
-    public function abort(string $familyId): void
+    public function abort(string $familyId, ?string $userId = null): void
     {
         // Under the family key lock a commit holds: an abort either lands before the commit (which
         // then finds no rotation) or after it, and then reports that nothing was in progress.
-        $aborted = DB::transaction(function () use ($familyId) {
+        $aborted = DB::transaction(function () use ($familyId, $userId) {
             $this->lockFamilyKey($familyId);
 
             $rotation = $this->mainRepository->findActive($familyId, lock: true);
             $this->mainRepository->deleteExpired($familyId);
 
-            return $rotation !== null && $this->mainRepository->deleteRotation($rotation);
+            $aborted = $rotation !== null && $this->mainRepository->deleteRotation($rotation);
+
+            // In the transaction: an abort without its audit row is rolled back with it.
+            if ($aborted) {
+                FamilyAuditLog::record($familyId, FamilyAuditLog::ROTATION_ABORTED, $userId);
+            }
+
+            return $aborted;
         });
 
         // Thrown after the transaction, so the cleanup of an expired rotation is kept.
@@ -245,6 +264,7 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
         foreach ($manifest as $item) {
             $records["{$item['table']}|{$item['record_id']}"]['table'] = $item['table'];
             $records["{$item['table']}|{$item['record_id']}"]['record_id'] = $item['record_id'];
+            $records["{$item['table']}|{$item['record_id']}"]['scope'] = $item['scope'];
             $records["{$item['table']}|{$item['record_id']}"]['revision'] = $item['revision'] + 1;
             $records["{$item['table']}|{$item['record_id']}"]['fields'][$item['field']] =
                 $staged[$this->key($item['table'], $item['record_id'], $item['field'])]['envelope'];
@@ -255,6 +275,11 @@ class FamilyRotationServiceImplement extends Service implements FamilyRotationSe
                 'families' => Family::whereKey($record['record_id'])
                     ->where('revision', $record['revision'] - 1)
                     ->update($record['fields'] + ['revision' => $record['revision']]) === 1,
+                // A member's name: record_id is the member's user id, scope the family.
+                'family_members' => FamilyMember::where('user', $record['record_id'])
+                    ->where('family', $record['scope'])
+                    ->where('display_name_revision', $record['revision'] - 1)
+                    ->update(['display_name' => $record['fields']['display_name'], 'display_name_revision' => $record['revision']]) === 1,
                 'wallets' => Wallet::whereKey($record['record_id'])
                     ->where('revision', $record['revision'] - 1)
                     ->update($record['fields'] + ['revision' => $record['revision']]) === 1,

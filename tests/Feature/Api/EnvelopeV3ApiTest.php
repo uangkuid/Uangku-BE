@@ -266,7 +266,8 @@ class EnvelopeV3ApiTest extends TestCase
             'public_key' => self::rsaPublicKey(),
             'wrapped_private_key' => $wrapped = self::envelope($founder->id),
         ])
-            ->assertOk()
+            // Changed with the handover (docs/handover-reply.md §2.7): the HTTP status matches the body.
+            ->assertCreated()
             ->assertJsonPath('data.id', $id)
             ->assertJsonPath('data.revision', 1)
             ->assertJsonPath('data.key_version', 1);

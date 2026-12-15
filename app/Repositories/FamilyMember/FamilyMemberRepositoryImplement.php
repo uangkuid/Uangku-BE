@@ -6,7 +6,9 @@ use App\Enums\FamilyMemberStatus;
 use App\Enums\RoleFamily;
 use App\Exceptions\GeneralException;
 use App\Models\FamilyMember;
+use App\Models\FamilyMemberKey;
 use App\Models\Wallet;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use LaravelEasyRepository\Implementations\Eloquent;
@@ -52,10 +54,12 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     public function getFamilyMemberPaging(string $familyId, int $perPage = 10): LengthAwarePaginator
     {
         return $this->model
-            ->select('id', 'user', 'family', 'role', 'created_at', 'updated_at')
+            ->select('id', 'user', 'family', 'role', 'status', 'display_name', 'display_name_revision', 'created_at', 'updated_at')
+            ->addSelect(['has_key' => $this->memberKeyExists()])
             ->where('family', $familyId)
             ->with('users:id,email,avatar')
             ->where('status', FamilyMemberStatus::Active)
+            ->orderBy('created_at')
             ->paginate($perPage);
     }
 
@@ -105,11 +109,13 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     public function getFamilyAdminPaging(string $familyId, int $perPage = 10): LengthAwarePaginator
     {
         return $this->model
-            ->select('id', 'user', 'family', 'role', 'created_at', 'updated_at')
+            ->select('id', 'user', 'family', 'role', 'status', 'display_name', 'display_name_revision', 'created_at', 'updated_at')
+            ->addSelect(['has_key' => $this->memberKeyExists()])
             ->where('family', $familyId)
             ->where('status', FamilyMemberStatus::Active)
             ->whereIn('role', [RoleFamily::Admin->value, RoleFamily::Owner->value])
             ->with('users:id,email,avatar')
+            ->orderBy('created_at')
             ->paginate($perPage);
     }
 
@@ -178,6 +184,38 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     }
 
     /**
+     * The role of an active member, or null when the user is not one.
+     */
+    public function getRole(string $userId, string $familyId): ?string
+    {
+        $role = $this->model
+            ->where('user', $userId)
+            ->where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active)
+            ->value('role');
+
+        return $role instanceof RoleFamily ? $role->value : $role;
+    }
+
+    /**
+     * Whether the user is an active admin (or the owner) with no other active admin left, while
+     * other active members remain: leaving would leave them with nobody to invite, grant keys or
+     * rotate. A member alone in the family may still leave.
+     */
+    public function isLastAdminWithMembers(string $userId, string $familyId): bool
+    {
+        $admins = [RoleFamily::Admin->value, RoleFamily::Owner->value];
+        $others = fn () => $this->model
+            ->where('family', $familyId)
+            ->where('user', '!=', $userId)
+            ->where('status', FamilyMemberStatus::Active);
+
+        return $this->isHasAdmin($userId, $familyId)
+            && ! $others()->whereIn('role', $admins)->exists()
+            && $others()->exists();
+    }
+
+    /**
      * Get the active family membership of a user
      */
     public function getDetailFromUser(string $userId): ?FamilyMember
@@ -195,13 +233,34 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
     public function getFamilyMemberSummary(string $familyId): Collection
     {
         return $this->model
-            ->select('id', 'user', 'family', 'role', 'created_at', 'updated_at')
+            ->select('id', 'user', 'family', 'role', 'status', 'display_name', 'display_name_revision', 'created_at', 'updated_at')
+            ->addSelect(['has_key' => $this->memberKeyExists()])
             ->where('family', $familyId)
             ->where('status', FamilyMemberStatus::Active)
             ->with('users:id,email,avatar')
             ->limit(5)
             ->orderBy('created_at', 'asc')
             ->get();
+    }
+
+    public function countActive(string $familyId): int
+    {
+        return $this->model
+            ->where('family', $familyId)
+            ->where('status', FamilyMemberStatus::Active)
+            ->count();
+    }
+
+    /**
+     * Subquery: 1 when the member holds a wrap of the family key (granted), null when pending.
+     */
+    private function memberKeyExists(): Builder
+    {
+        return FamilyMemberKey::query()
+            ->selectRaw('1')
+            ->whereColumn('family_member_keys.family', 'family_members.family')
+            ->whereColumn('family_member_keys.users', 'family_members.user')
+            ->limit(1);
     }
 
     /**
@@ -225,16 +284,19 @@ class FamilyMemberRepositoryImplement extends Eloquent implements FamilyMemberRe
                 'family_members.family',
                 'family_members.role',
                 'family_members.status',
+                'family_members.display_name',
+                'family_members.display_name_revision',
                 'family_members.created_at',
                 'family_members.updated_at',
             ])
+            ->addSelect(['has_key' => $this->memberKeyExists()])
             ->leftJoin('wallet_accesses', function ($join) use ($walletId) {
                 $join->on('wallet_accesses.users', '=', 'family_members.user')
                     ->where('wallet_accesses.wallets', '=', $walletId)
                     ->where('wallet_accesses.is_active', '=', true);
             })
             ->where('family_members.family', $wallet->families)
-            ->where('family_members.status', 'active')
+            ->where('family_members.status', FamilyMemberStatus::Active)
             ->whereNull('wallet_accesses.users')
             ->with('users:id,name,email,avatar')
             ->paginate($perPage);

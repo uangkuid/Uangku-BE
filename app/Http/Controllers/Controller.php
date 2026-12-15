@@ -109,5 +109,13 @@ use OpenApi\Attributes as OA;
 #[OA\Tag(name: 'General', description: 'Public, unauthenticated configuration endpoints')]
 abstract class Controller
 {
-    //
+    /** OpenAPI text for the `key_version` of writes sealed to a family key (EnsureFamilyWritable). */
+    protected const KEY_VERSION_DOC = 'Required when the data belongs to a family (400 otherwise): the family key version the '
+        .'envelopes were sealed for, the stored one. Ignored for personal data.';
+
+    protected const KEY_VERSION_409_DOC = 'the family key was rotated since the client sealed: data.key_version is the stored '
+        .'one, open the current key and seal again.';
+
+    protected const ROTATION_423_DOC = 'The family key is being rotated: writes to family data wait until data.expires_at '
+        .'(Asia/Jakarta ISO 8601) at the latest.';
 }
