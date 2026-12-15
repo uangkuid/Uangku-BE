@@ -791,7 +791,9 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
      angka generasinya saja tidak bisa membedakan "generasi sekarang" dari "generasi berikutnya".
      `rotation_id` (langkah 4) wajib di sini, supaya Secret Key dari percobaan lama tidak terpasang di percobaan
      berikutnya.
-   - `rotation_required_at` dikosongkan.
+   - `rotation_required_at` dikosongkan, kecuali commit membawa Secret Key lama ke key baru (tanpa `secret_change`):
+     anggota yang keluar masih memegang Secret Key itu, jadi pengingatnya tetap ada sampai rotasi dengan `secret_change`
+     selesai, juga bila pemulihan dua rotasi (§9.2) terputus di tengah.
    - Rotasi ditutup dan staging dihapus.
 6. **Abort:** `DELETE /family/{id}/rotation` (admin mana pun). Staging dihapus dan kunci tulis lepas. Tidak ada
    rotasi yang aktif (tidak pernah dimulai, sudah kedaluwarsa, atau commit lebih dulu selesai) → `404`, jadi abort

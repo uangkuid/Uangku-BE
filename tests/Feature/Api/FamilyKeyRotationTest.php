@@ -512,9 +512,18 @@ class FamilyKeyRotationTest extends TestCase
 
     public function test_an_admin_demoted_while_their_abort_waits_cannot_drop_the_rotation(): void
     {
+        FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Admin->value]);
         $this->start()->assertOk();
 
-        // Called on the service directly, as if the route check had passed before the demotion.
+        // The role changes the moment the abort gets the family key lock.
+        $demoted = false;
+        DB::listen(function (QueryExecuted $query) use (&$demoted) {
+            if (! $demoted && preg_match('/^select \* from [`"]?family_keys[`"]? .*for update/i', $query->sql) === 1) {
+                $demoted = true;
+                FamilyMember::where('user', $this->member->id)->update(['role' => RoleFamily::Member->value]);
+            }
+        });
+
         try {
             app(FamilyRotationService::class)->abort($this->family->id, $this->member->id);
             $this->fail('A caller who is no longer an admin aborted the rotation.');
@@ -522,6 +531,7 @@ class FamilyKeyRotationTest extends TestCase
             $this->assertSame(403, $e->status);
         }
 
+        $this->assertTrue($demoted);
         $this->assertDatabaseCount('family_key_rotations', 1);
     }
 

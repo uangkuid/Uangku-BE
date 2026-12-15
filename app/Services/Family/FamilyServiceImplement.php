@@ -1035,7 +1035,10 @@ class FamilyServiceImplement extends Service implements FamilyService
             // Every member who could hold the old key and is gone now lacks the new one.
             $affected = FamilyKey::whereKey($familyKey->getKey())
                 ->where('key_version', $keyVersion - 1)
-                ->update(['public_key' => $publicKey, 'key_version' => $keyVersion, 'rotation_required_at' => null]
+                ->update(['public_key' => $publicKey, 'key_version' => $keyVersion]
+                    // A carried-over secret still opens the new key for whoever left with it: the reminder
+                    // stays until a rotation replaces the secret too.
+                    + ($sendsSecret && ! $changesSecret ? [] : ['rotation_required_at' => null])
                     + ($sendsSecret ? ['secret_wrapped_private_key' => $secretWrappedPrivateKey, 'secret_kek' => $secretKek, 'secret_generation' => $secretGeneration] : []));
 
             if ($affected === 0) {

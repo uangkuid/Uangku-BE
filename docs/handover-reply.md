@@ -28,7 +28,7 @@ nama anggota disegel ke family key, undangan berupa QR dinamis gaya TOTP yang me
 | 5 | **Diperbaiki.** `member-key` untuk anggota yang sudah memegang wrap dijawab `409` `already_granted`. Wrap hanya diganti lewat rotasi. |
 | 6 | **Diperbaiki.** Item `GET /wallet` membawa `family_id`, `key_version` (null untuk personal), dan `role`. `?family_id=` kini hanya mengembalikan wallet family itu (dulu semua wallet); tanpa parameter hanya wallet personal. |
 | 7 | **Tetap untuk tahap ini.** `GET /transaction` mode family ditunda ke tahap wallet/transaksi family. Untuk sementara, admin bisa membaca semua transaksi family hanya lewat manifest rotasi. |
-| 8 | **Diperbaiki.** `family_keys.rotation_required_at` diisi saat anggota yang bisa membuka key dicabut atau keluar, tampil di `GET /family/{id}` dan `my-key`, dikosongkan saat commit rotasi. FE yang menagih rotasinya. |
+| 8 | **Diperbaiki.** `family_keys.rotation_required_at` diisi saat anggota yang bisa membuka key dicabut atau keluar, tampil di `GET /family/{id}` dan `my-key`, dikosongkan saat commit rotasi (untuk family dengan Secret Key: hanya bila commit membawa `secret_change`). FE yang menagih rotasinya. |
 | 9 | **Diperbaiki.** Join mengembalikan `{ id, family, role, public_key, key_version, key_status, has_secret_key, unseal_key? }`. `wrapped_private_key: null` dihapus dari respons join. |
 
 ## §4 Family Secret Key

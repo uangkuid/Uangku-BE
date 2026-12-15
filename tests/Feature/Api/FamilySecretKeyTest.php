@@ -429,6 +429,30 @@ class FamilySecretKeyTest extends TestCase
         $this->assertNotNull(FamilyKey::where('family', $this->family->id)->value('rotation_required_at'));
     }
 
+    public function test_the_rotation_reminder_stays_until_the_secret_is_replaced_too(): void
+    {
+        $this->family = $this->createFamilyWithSecret($this->owner);
+        $this->joinThroughInvitation($this->member);
+        $this->depart($this->member, 'leave');
+        $flagged = fn () => FamilyKey::where('family', $this->family->id)->value('rotation_required_at') !== null;
+
+        // The departed member still holds the secret this rotation carries over.
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey('b'), 2, [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 2, 1),
+            'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 1,
+        ])->assertOk();
+        $this->assertTrue($flagged());
+
+        $this->rotateFamilyKey($this->owner, $this->family, $this->ownerKey(), self::rsaPublicKey(), 3, [
+            'secret_wrapped_private_key' => $this->secretWrap($this->family->id, 3, 2, null, self::NEW_SECRET),
+            'secret_kek' => self::envelope($this->owner->id),
+            'secret_generation' => 2,
+            'secret_change' => true,
+        ])->assertOk();
+        $this->assertFalse($flagged());
+    }
+
     public function test_the_secret_fields_are_checked_for_shape(): void
     {
         $base = [
