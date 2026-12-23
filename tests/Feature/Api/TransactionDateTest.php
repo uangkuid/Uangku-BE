@@ -7,6 +7,8 @@ use App\Models\Category;
 use App\Models\TransactionType;
 use App\Models\Wallet;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\BuildsFamilies;
@@ -48,12 +50,23 @@ class TransactionDateTest extends TestCase
     public function test_the_date_defaults_to_today_in_jakarta(): void
     {
         // 06:30 on the 23rd in Jakarta, still the 22nd in UTC.
-        $this->travelTo('2026-12-22 23:30:00');
+        $this->travelTo('2026-12-22T23:30:00+00:00');
 
         $this->record()->assertCreated()->assertJsonPath('data.transaction_date', '2026-12-23');
 
         $this->listBetween('2026-12-23', '2026-12-23')->assertJsonPath('meta.total_data', 1);
         $this->listBetween('2026-12-22', '2026-12-22')->assertJsonPath('meta.total_data', 0);
+    }
+
+    public function test_a_writer_that_does_not_know_the_date_yet_can_still_insert(): void
+    {
+        $id = $this->record('2026-11-30')->assertCreated()->json('data.id');
+        $row = (array) DB::table('transactions')->where('id', $id)->first();
+        unset($row['transaction_date']);
+
+        DB::table('transactions')->insert(['id' => $newId = (string) Str::uuid()] + $row);
+
+        $this->assertNotNull(DB::table('transactions')->where('id', $newId)->value('transaction_date'));
     }
 
     #[DataProvider('invalidDates')]
@@ -90,9 +103,9 @@ class TransactionDateTest extends TestCase
 
     public function test_transactions_of_one_day_are_listed_newest_recorded_first(): void
     {
-        $this->travelTo('2026-12-20 08:00:00');
+        $this->travelTo('2026-12-20T08:00:00+00:00');
         $earlier = $this->record('2026-12-01')->json('data.id');
-        $this->travelTo('2026-12-20 09:00:00');
+        $this->travelTo('2026-12-20T09:00:00+00:00');
         $later = $this->record('2026-12-01')->json('data.id');
 
         $response = $this->listBetween('2026-12-01', '2026-12-01');

@@ -20,8 +20,10 @@ return new class extends Migration
 
         $this->backfillFromCreatedAt();
 
+        // The default is for instances of the previous release that still write while a deployment
+        // switches over; this release always sets the date itself, in Jakarta time.
         Schema::table('transactions', function (Blueprint $table) {
-            $table->date('transaction_date')->nullable(false)->change();
+            $table->date('transaction_date')->nullable(false)->default(DB::raw('(CURRENT_DATE)'))->change();
         });
     }
 
