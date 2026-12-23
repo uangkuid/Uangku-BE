@@ -34,7 +34,8 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
         ?string $description = null,
         ?string $family = null,
         ?string $subCategoryId = null,
-        ?string $transactionId = null
+        ?string $transactionId = null,
+        ?string $transactionDate = null
     ): Transaction {
         $data = [
             'users' => $userId,
@@ -52,6 +53,10 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
             $data['id'] = $transactionId;
         }
 
+        if ($transactionDate) {
+            $data['transaction_date'] = $transactionDate;
+        }
+
         return $this->model->create($data);
     }
 
@@ -67,7 +72,9 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
         string $amount,
         int $revision,
         ?string $description = null,
-        ?string $subCategoryId = null
+        ?string $subCategoryId = null,
+        ?string $transactionDate = null,
+        bool $clearSubCategory = false
     ) {
         $data = [
             'users' => $userId,
@@ -77,8 +84,12 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
             'revision' => $revision,
         ];
 
-        if ($subCategoryId) {
+        if ($subCategoryId || $clearSubCategory) {
             $data['sub_categories'] = $subCategoryId;
+        }
+
+        if ($transactionDate) {
+            $data['transaction_date'] = $transactionDate;
         }
 
         $affected = $this->model->where('id', $id)->where('revision', $revision - 1)->update($data);
@@ -101,6 +112,7 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
                 'transaction_type',
                 'amount',
                 'note',
+                'transaction_date',
                 'revision',
                 'sub_categories',
                 'created_at',
@@ -141,6 +153,7 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
                 'transaction_type',
                 'amount',
                 'note',
+                'transaction_date',
                 'revision',
                 'sub_categories',
                 'created_at',

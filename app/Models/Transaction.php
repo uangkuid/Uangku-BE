@@ -24,6 +24,7 @@ class Transaction extends BaseModel
         'transaction_type',
         'note',
         'amount',
+        'transaction_date',
         'revision',
         'deleted_at',
     ];
@@ -36,6 +37,7 @@ class Transaction extends BaseModel
         'transaction_type',
         'note',
         'amount',
+        'transaction_date',
         'revision',
         'created_at',
         'updated_at',
@@ -58,6 +60,11 @@ class Transaction extends BaseModel
             // Generate UUID hanya jika belum ada ID
             if (empty($model->id)) {
                 $model->id = Str::uuid()->toString();
+            }
+
+            // Clients that send no date record a transaction of today, in the users' timezone.
+            if (empty($model->transaction_date)) {
+                $model->transaction_date = now('Asia/Jakarta')->toDateString();
             }
         });
     }

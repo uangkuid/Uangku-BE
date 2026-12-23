@@ -109,8 +109,8 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
         ?string $walletId = null,
         int $perPage = 10
     ): LengthAwarePaginator {
-        $startDate = Carbon::parse($startDate)->startOfDay();
-        $endDate = Carbon::parse($endDate)->endOfDay();
+        $startDate = Carbon::parse($startDate)->toDateString();
+        $endDate = Carbon::parse($endDate)->toDateString();
         $query = $this->model
             ->select([
                 //                'wallet_transactions.*',
@@ -121,6 +121,7 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                 'transaction_types.name as transaction_type_name',
                 'transactions.amount',
                 'transactions.note',
+                'transactions.transaction_date',
                 'transactions.revision',
                 'transactions.sub_categories',
                 'transactions.created_at',
@@ -139,7 +140,7 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
             ->leftJoin('transaction_types', 'transaction_types.id', '=', 'wallet_transactions.transaction_type')
             ->where('wa.users', $userId)
             ->whereIn('wa.id', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.id'))
-            ->whereBetween('transactions.created_at', [$startDate, $endDate])
+            ->whereBetween('transactions.transaction_date', [$startDate, $endDate])
             ->whereNull('transactions.deleted_at');
 
         if ($familyId) {
@@ -167,7 +168,9 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
             });
         }
 
-        return $query->orderBy('transactions.created_at', 'desc')
+        return $query->orderBy('transactions.transaction_date', 'desc')
+            ->orderBy('transactions.created_at', 'desc')
+            ->orderBy('transactions.id', 'desc')
             ->paginate($perPage);
     }
 }
