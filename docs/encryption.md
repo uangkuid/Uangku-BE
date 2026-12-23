@@ -606,6 +606,10 @@ menambahkan snapshot dengan nomor terakhir + 1; `snapshot_id` yang bukan terakhi
 **Catatan transaksi.** Update transaksi selalu mengganti `note`: mengirim `description` kosong/null menghapus
 catatan (dulu catatan lama dipertahankan, padahal ia disegel untuk revisi lama dan tidak akan lolos verifikasi).
 
+**Tanggal transaksi.** `transactions.transaction_date` disimpan plaintext, seperti kategori dan `created_at`: server
+memakainya untuk filter dan urutan `GET /transaction`. Tanggal ini tidak ikut dalam konteks envelope, jadi tanda tangan
+penulis tidak melindunginya.
+
 **Envelope wajib untuk SEMUA field finansial, tanpa pengecualian.** Setiap field yang masuk kategori
 "data finansial" — `wallet.name`, `wallet.amount`, `transaction.amount`, `transaction.note`, saldo snapshot, dan
 `families.name` — **wajib** memakai envelope v3 dari §4.3, tidak pernah RSA-OAEP langsung. Alasannya bukan cuma konsistensi: RSA-OAEP-4096
@@ -1085,8 +1089,8 @@ flowchart LR
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id?, key_version? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `GET /wallet`                           | `?family_id=` (hanya wallet family itu; tanpa = wallet personal)                                                               | item + `family_id`, `key_version` (null untuk personal), `role`; `meta.total_page` = jumlah halaman |
 | `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision, key_version? }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
-| `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id, ... }` — `snapshot_id` (snapshot terakhir wallet) boleh dikosongkan hanya bila wallet belum punya snapshot | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
-| `PUT /transaction/{id}`                 | `{ wallet, category, amount (env), description? (env, kosong = hapus), balance (env), snapshot_id, revision, ... }`            | transaksi; `409` + `data.revision`                                            |
+| `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id, transaction_date?, ... }` — `transaction_date` (`YYYY-MM-DD`, default hari ini WIB); `snapshot_id` (snapshot terakhir wallet) boleh dikosongkan hanya bila wallet belum punya snapshot | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
+| `PUT /transaction/{id}`                 | `{ wallet, category, amount (env), description? (env, kosong = hapus), balance (env), snapshot_id, revision, transaction_date? (kosong = tetap), sub_category_id? (tidak dikirim = tetap, `null` = hapus), ... }` | transaksi; `409` + `data.revision`                                            |
 | `DELETE /transaction/{id}`              | `{ wallet, snapshot_id, balance (env) }`                                                                                       | ok                                                                            |
 | `POST /auth/pin/init`                   | (auth)                                                                                                                         | mulai sesi OTP                                                                |
 | `POST /auth/pin`                        | `{ pin, pin_confirmation, otp, uuid }` (throttle 5/menit)                                                                      | ok                                                                            |

@@ -80,7 +80,8 @@ class TransactionServiceImplement extends Service implements TransactionService
         ?string $description = null,
         ?string $family = null,
         ?string $subCategoryId = null,
-        ?string $transactionId = null
+        ?string $transactionId = null,
+        ?string $transactionDate = null
     ): Transaction {
         if ($family != null) {
             $isExist = $this->familyMemberRepository->isHasAccess(
@@ -129,7 +130,8 @@ class TransactionServiceImplement extends Service implements TransactionService
             description: $description,
             family: $family,
             subCategoryId: $subCategoryId,
-            transactionId: $transactionId
+            transactionId: $transactionId,
+            transactionDate: $transactionDate
         );
     }
 
@@ -148,6 +150,8 @@ class TransactionServiceImplement extends Service implements TransactionService
         int $revision,
         ?string $description = null,
         ?string $subCategoryId = null,
+        ?string $transactionDate = null,
+        bool $clearSubCategory = false,
     ): void {
         /**
          * Validate Sub Category Access
@@ -171,7 +175,9 @@ class TransactionServiceImplement extends Service implements TransactionService
             amount: $amount,
             revision: $revision,
             description: $description,
-            subCategoryId: $subCategoryId
+            subCategoryId: $subCategoryId,
+            transactionDate: $transactionDate,
+            clearSubCategory: $clearSubCategory
         );
     }
 

@@ -21,6 +21,9 @@ use OpenApi\Attributes as OA;
 
 class TransactionController extends Controller
 {
+    /** A calendar day; the lower bound keeps out years the databases cannot store. */
+    private const TRANSACTION_DATE_RULES = ['nullable', 'date_format:Y-m-d', 'after_or_equal:1970-01-01'];
+
     protected TransactionService $transactionService;
 
     protected UserService $userService;
@@ -43,6 +46,7 @@ class TransactionController extends Controller
     #[OA\Get(
         path: '/transaction',
         summary: 'List transactions',
+        description: '`start_date` and `end_date` are inclusive and compared with `transaction_date`. Newest date first, then newest recorded.',
         security: [['bearerAuth' => []]],
         tags: ['Transaction'],
         parameters: [
@@ -119,6 +123,7 @@ class TransactionController extends Controller
                     new OA\Property(property: 'description', type: 'string', nullable: true, description: 'Envelope v3, context (transactions, transaction_id, note, wallet, 1)'),
                     new OA\Property(property: 'family_id', type: 'string', nullable: true, description: 'Family that owns `wallet`. Omit it for a personal wallet.'),
                     new OA\Property(property: 'sub_category_id', type: 'string', nullable: true),
+                    new OA\Property(property: 'transaction_date', type: 'string', format: 'date', nullable: true, description: 'Day the transaction happened (Y-m-d). Defaults to today in Asia/Jakarta.'),
                     new OA\Property(property: 'balance', type: 'string', description: 'Envelope v3 of the new balance, context (wallet_snapshots, wallet, balance, wallet, last snapshot revision + 1)'),
                     new OA\Property(property: 'key_version', type: 'integer', description: self::KEY_VERSION_DOC),
                 ]
@@ -144,6 +149,7 @@ class TransactionController extends Controller
             'transaction_type' => 'required|uuid',
             'amount' => ['required', new EnvelopeV3($writer)],
             'description' => ['nullable', new EnvelopeV3($writer)],
+            'transaction_date' => self::TRANSACTION_DATE_RULES,
             'balance' => ['required', new EnvelopeV3($writer)],
         ]);
 
@@ -166,7 +172,8 @@ class TransactionController extends Controller
                 description: $request->get('description'),
                 family: $request->get('family_id'),
                 subCategoryId: $request->get('sub_category_id'),
-                transactionId: $request->transaction_id
+                transactionId: $request->transaction_id,
+                transactionDate: $request->input('transaction_date')
             );
 
             // Create Wallet Transaction
@@ -235,7 +242,8 @@ class TransactionController extends Controller
                     new OA\Property(property: 'amount', type: 'string', description: 'Envelope v3 for that revision'),
                     new OA\Property(property: 'balance', type: 'string', description: 'Envelope v3 of the new balance for the next snapshot revision'),
                     new OA\Property(property: 'description', type: 'string', nullable: true, description: 'Envelope v3 for that revision; omitted or null clears the note'),
-                    new OA\Property(property: 'sub_category_id', type: 'string', nullable: true),
+                    new OA\Property(property: 'sub_category_id', type: 'string', nullable: true, description: 'Omitted keeps the stored subcategory; null clears it.'),
+                    new OA\Property(property: 'transaction_date', type: 'string', format: 'date', nullable: true, description: 'Day the transaction happened (Y-m-d). Omitted or null keeps the stored date.'),
                     new OA\Property(property: 'key_version', type: 'integer', description: self::KEY_VERSION_DOC),
                 ]
             )
@@ -260,6 +268,7 @@ class TransactionController extends Controller
             'revision' => 'required|integer|min:2',
             'amount' => ['required', new EnvelopeV3($writer)],
             'description' => ['nullable', new EnvelopeV3($writer)],
+            'transaction_date' => self::TRANSACTION_DATE_RULES,
             'balance' => ['required', new EnvelopeV3($writer)],
         ]);
 
@@ -297,6 +306,8 @@ class TransactionController extends Controller
                 revision: $request->integer('revision'),
                 description: $request->get('description'),
                 subCategoryId: $request->get('sub_category_id'),
+                transactionDate: $request->input('transaction_date'),
+                clearSubCategory: $request->has('sub_category_id'),
             );
 
             // Add wallet snapshot

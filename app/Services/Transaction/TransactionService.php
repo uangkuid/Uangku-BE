@@ -29,11 +29,14 @@ interface TransactionService extends BaseService
         ?string $description = null,
         ?string $family = null,
         ?string $subCategoryId = null,
-        ?string $transactionId = null
+        ?string $transactionId = null,
+        ?string $transactionDate = null
     ): Transaction;
 
     /**
      * Update an existing transaction. $revision must be the stored revision + 1.
+     * A null $transactionDate keeps the stored date.
+     * A null $subCategoryId keeps the stored subcategory unless $clearSubCategory is set.
      *
      * @return void
      *
@@ -50,6 +53,8 @@ interface TransactionService extends BaseService
         int $revision,
         ?string $description = null,
         ?string $subCategoryId = null,
+        ?string $transactionDate = null,
+        bool $clearSubCategory = false,
     );
 
     /**

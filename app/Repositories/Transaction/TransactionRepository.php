@@ -20,13 +20,15 @@ interface TransactionRepository extends Repository
         ?string $description = null,
         ?string $family = null,
         ?string $subCategoryId = null,
-        ?string $transactionId = null
+        ?string $transactionId = null,
+        ?string $transactionDate = null
     ): Transaction;
 
     /**
      * Update an existing transaction, moving it from revision - 1 to $revision in one
      * conditional UPDATE. The note is replaced too (null clears it): an old note envelope
-     * carries the old revision and would no longer open.
+     * carries the old revision and would no longer open. A null $transactionDate keeps the date.
+     * A null $subCategoryId keeps the subcategory unless $clearSubCategory is set.
      *
      * @throws RevisionConflictException when $revision is not stored + 1
      */
@@ -37,7 +39,9 @@ interface TransactionRepository extends Repository
         string $amount,
         int $revision,
         ?string $description = null,
-        ?string $subCategoryId = null
+        ?string $subCategoryId = null,
+        ?string $transactionDate = null,
+        bool $clearSubCategory = false
     );
 
     /**

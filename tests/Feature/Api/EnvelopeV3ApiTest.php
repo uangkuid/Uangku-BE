@@ -5,6 +5,7 @@ namespace Tests\Feature\Api;
 use App\Enums\RoleWallet;
 use App\Models\Category;
 use App\Models\FamilyKey;
+use App\Models\SubCategory;
 use App\Models\Transaction;
 use App\Models\TransactionType;
 use App\Models\User;
@@ -251,6 +252,29 @@ class EnvelopeV3ApiTest extends TestCase
         $this->edit($wallet, $created->json('data.id'), $created->json('data.snapshot.id'), 2, ['description' => null])->assertOk();
 
         $this->assertDatabaseHas('transactions', ['id' => $created->json('data.id'), 'note' => null]);
+    }
+
+    public function test_a_transaction_update_clears_the_subcategory_only_for_an_explicit_null(): void
+    {
+        $wallet = $this->ownWallet();
+        $subCategory = SubCategory::create(['name' => 'Coffee', 'categories' => $this->category()->id, 'users' => $this->owner->id]);
+        $created = $this->record($wallet, ['sub_category_id' => $subCategory->id])->assertCreated();
+        $id = $created->json('data.id');
+        $payload = fn (string $snapshotId, int $revision): array => [
+            'wallet' => $wallet->id,
+            'category' => $this->category()->id,
+            'snapshot_id' => $snapshotId,
+            'revision' => $revision,
+            'amount' => self::envelope($this->owner->id, '30000'),
+            'balance' => self::envelope($this->owner->id, '30000'),
+        ];
+
+        $this->putJson("/api/transaction/{$id}", $payload($created->json('data.snapshot.id'), 2))->assertOk();
+        $this->assertDatabaseHas('transactions', ['id' => $id, 'sub_categories' => $subCategory->id]);
+
+        $latest = WalletSnapshot::where('wallet', $wallet->id)->where('revision', 2)->value('id');
+        $this->putJson("/api/transaction/{$id}", [...$payload($latest, 3), 'sub_category_id' => null])->assertOk();
+        $this->assertDatabaseHas('transactions', ['id' => $id, 'sub_categories' => null, 'revision' => 3]);
     }
 
     // --- families ----------------------------------------------------------------------------

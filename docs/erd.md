@@ -107,6 +107,7 @@ erDiagram
         transaction_type uuid FK
         amount text
         note text
+        transaction_date date
         created_at timestamp
         updated_at timestamp
         deleted_at timestamp
@@ -446,7 +447,7 @@ This table contains the subcategories for categories, including the name associa
 
 Table to store transaction records.
 This table contains the transaction details, including the user, category, subcategory, transaction type, amount, note,
-and timestamps. Supports soft deletes. Links to wallets indirectly via `wallet_transactions`.
+transaction date, and timestamps. Supports soft deletes. Links to wallets indirectly via `wallet_transactions`.
 
 | Field            | Type      | Index | Description                                                                                                                                                                                                   |
 |------------------|-----------|-------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -457,6 +458,7 @@ and timestamps. Supports soft deletes. Links to wallets indirectly via `wallet_t
 | transaction_type | uuid      | FK    | Foreign key referencing the transaction_types table                                                                                                                                                           |
 | amount           | text      |       | Amount of the transaction, encrypted using RSA asymmetric encryption utilizing the raw public key from the `user_keys` table for personal wallets, or the `family_keys` table for family wallets              |
 | note             | text      |       | Note or description of the transaction, encrypted using RSA asymmetric encryption utilizing the raw public key from the `user_keys` table for personal wallets, or the `family_keys` table for family wallets |
+| transaction_date | date      |       | Calendar day the transaction happened (no timezone), chosen by the user; defaults to today in Asia/Jakarta. Plaintext, so the list can filter and sort on it                                                  |
 | created_at       | timestamp |       | Timestamp when the transaction was created                                                                                                                                                                    |
 | updated_at       | timestamp |       | Timestamp when the transaction was last updated                                                                                                                                                               |
 | deleted_at       | timestamp |       | Timestamp when the transaction was deleted, null if not deleted                                                                                                                                               |
