@@ -17,9 +17,9 @@ class TransactionResource extends JsonResource
     {
         $subCategory = null;
 
-        if ($this->sub_categories) {
+        if ($this->sub_category_id) {
             $subCategory = [
-                'id' => $this->sub_categories,
+                'id' => $this->sub_category_id,
                 'name' => $this->sub_category_name,
             ];
         }
@@ -33,6 +33,7 @@ class TransactionResource extends JsonResource
         return [
             'id' => $this->id,
             'users' => $this->users,
+            'recorded_by' => $this->recorded_by,
             'categories' => [
                 'id' => $this->categories,
                 'name' => $this->category_name,
@@ -50,6 +51,8 @@ class TransactionResource extends JsonResource
             'wallet' => [
                 'id' => $this->wallet_id,
                 'name' => $this->wallet_name,
+                'family_id' => $this->wallet_family_id,
+                'key_version' => $this->wallet_key_version,
             ],
             'created_at' => optional($this->created_at)->timezone('Asia/Jakarta')->toIso8601String(),
             'updated_at' => optional($this->updated_at)->timezone('Asia/Jakarta')->toIso8601String(),

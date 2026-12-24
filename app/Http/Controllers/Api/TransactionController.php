@@ -46,7 +46,7 @@ class TransactionController extends Controller
     #[OA\Get(
         path: '/transaction',
         summary: 'List transactions',
-        description: '`start_date` and `end_date` are inclusive and compared with `transaction_date`. Newest date first, then newest recorded.',
+        description: '`start_date` and `end_date` are inclusive and compared with `transaction_date`. Newest date first, then newest recorded. Without `family_id`: what the caller recorded, in every wallet they can use. With it: what anyone recorded in that family\'s wallets the caller has access to. `recorded_by` is who created the transaction, `users` who last created or edited it, which a key rotation does not change: the signer of the envelopes is their `kid`. `sub_categories` is null when there is none, or when it is one the caller has no access to. `wallet.family_id` and `wallet.key_version` (the family key version of the envelopes) are null for a personal wallet.',
         security: [['bearerAuth' => []]],
         tags: ['Transaction'],
         parameters: [

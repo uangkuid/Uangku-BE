@@ -2,8 +2,12 @@
 
 namespace App\Repositories\WalletTransaction;
 
+use App\Enums\FamilyMemberStatus;
+use App\Models\FamilyKey;
+use App\Models\FamilyMember;
 use App\Models\WalletAccess;
 use App\Models\WalletTransaction;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use LaravelEasyRepository\Implementations\Eloquent;
@@ -96,7 +100,14 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
     }
 
     /**
-     * Get a paginated list of transactions for a user.
+     * Get a paginated list of the transactions a user recorded or, with $familyId, of everyone's in
+     * that family's wallets the user has access to.
+     *
+     * - Access: the caller's own wallet access decides, not that of whoever recorded the transaction.
+     * - Subcategory privacy: another member may have used a subcategory the caller has no access to.
+     *   It is joined under the rule for using one, so neither the item nor the search gives it away.
+     * - Key version: read in the same statement as the envelopes, so a rotation never pairs old
+     *   ciphertext with the new version.
      */
     public function getTransactionPaging(
         string $userId,
@@ -123,7 +134,7 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                 'transactions.note',
                 'transactions.transaction_date',
                 'transactions.revision',
-                'transactions.sub_categories',
+                'sub_categories.id as sub_category_id',
                 'transactions.created_at',
                 'transactions.updated_at',
                 'wallet_transactions.wallets as wallet_id',
@@ -131,20 +142,40 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                 'categories.icon as category_icon',
                 'sub_categories.name as sub_category_name',
                 'wallets.name as wallet_name',
+                'wallets.families as wallet_family_id',
+                'wa.users as recorded_by',
             ])
+            ->selectSub(
+                FamilyKey::select('key_version')->whereColumn('family', 'wallets.families')->limit(1),
+                'wallet_key_version'
+            )
             ->join('wallet_accesses as wa', 'wa.id', '=', 'wallet_transactions.access')
             ->join('wallets', 'wallets.id', '=', 'wallet_transactions.wallets')
             ->join('transactions', 'transactions.id', '=', 'wallet_transactions.transaction_id')
             ->leftJoin('categories', 'categories.id', '=', 'transactions.categories')
-            ->leftJoin('sub_categories', 'sub_categories.id', '=', 'transactions.sub_categories')
+            ->leftJoin('sub_categories', function (JoinClause $join) use ($userId) {
+                $join->on('sub_categories.id', '=', 'transactions.sub_categories')
+                    ->where(function (JoinClause $visible) use ($userId) {
+                        $visible->where(function (JoinClause $personal) use ($userId) {
+                            $personal->whereNull('sub_categories.families')
+                                ->where('sub_categories.users', $userId);
+                        })->orWhereIn(
+                            'sub_categories.families',
+                            FamilyMember::select('family')
+                                ->where('user', $userId)
+                                ->where('status', FamilyMemberStatus::Active)
+                        );
+                    });
+            })
             ->leftJoin('transaction_types', 'transaction_types.id', '=', 'wallet_transactions.transaction_type')
-            ->where('wa.users', $userId)
-            ->whereIn('wa.id', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.id'))
+            ->whereIn('wallet_transactions.wallets', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.wallets'))
             ->whereBetween('transactions.transaction_date', [$startDate, $endDate])
             ->whereNull('transactions.deleted_at');
 
         if ($familyId) {
             $query->where('wallets.families', $familyId);
+        } else {
+            $query->where('wa.users', $userId);
         }
 
         if ($walletId) {
