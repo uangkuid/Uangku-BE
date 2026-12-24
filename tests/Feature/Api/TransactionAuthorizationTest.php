@@ -2,8 +2,11 @@
 
 namespace Tests\Feature\Api;
 
+use App\Enums\FamilyMemberStatus;
 use App\Enums\RoleWallet;
 use App\Models\Category;
+use App\Models\FamilyKey;
+use App\Models\FamilyMember;
 use App\Models\SubCategory;
 use App\Models\Transaction;
 use App\Models\TransactionType;
@@ -329,7 +332,67 @@ class TransactionAuthorizationTest extends TestCase
 
         $this->listAs($this->owner, ['family_id' => $this->family->id])
             ->assertJsonPath('data.0.recorded_by', $this->owner->id)
-            ->assertJsonPath('data.0.users', $this->member->id);
+            ->assertJsonPath('data.0.users', $this->member->id)
+            ->assertJsonPath('data.0.amount', $this->sent['amount'])
+            ->assertJsonPath('data.0.note', $this->sent['description']);
+    }
+
+    public function test_a_family_list_returns_the_key_version_of_the_requested_family(): void
+    {
+        $otherFamily = $this->createFamily($this->owner);
+        $this->addToFamily($this->member, $otherFamily);
+        FamilyKey::where('family', $otherFamily->id)->sole()->update(['key_version' => 3]);
+
+        $firstWallet = $this->createWallet($this->owner, $this->family);
+        $this->giveWalletAccess($this->member, $firstWallet);
+        $this->recordTransaction($this->owner, $firstWallet, $this->accessOf($this->owner, $firstWallet));
+
+        $otherWallet = $this->createWallet($this->owner, $otherFamily);
+        $this->giveWalletAccess($this->member, $otherWallet);
+        $target = $this->recordTransaction($this->owner, $otherWallet, $this->accessOf($this->owner, $otherWallet))['transaction'];
+
+        $this->listAs($this->member, ['family_id' => $otherFamily->id])
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $target->id)
+            ->assertJsonPath('data.0.wallet.family_id', $otherFamily->id)
+            ->assertJsonPath('data.0.wallet.key_version', 3);
+
+        $this->listAs($this->member, ['family_id' => $otherFamily->id, 'wallet_id' => $firstWallet->id])
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.total_data', 0);
+    }
+
+    public function test_a_family_list_respects_the_wallet_filter_when_both_wallets_are_usable(): void
+    {
+        $firstWallet = $this->createWallet($this->owner, $this->family);
+        $this->giveWalletAccess($this->member, $firstWallet);
+        $this->recordTransaction($this->owner, $firstWallet, $this->accessOf($this->owner, $firstWallet));
+
+        $secondWallet = $this->createWallet($this->owner, $this->family);
+        $this->giveWalletAccess($this->member, $secondWallet);
+        $target = $this->recordTransaction($this->owner, $secondWallet, $this->accessOf($this->owner, $secondWallet))['transaction'];
+
+        $this->listAs($this->member, ['family_id' => $this->family->id, 'wallet_id' => $secondWallet->id])
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total_data', 1)
+            ->assertJsonPath('data.0.id', $target->id);
+    }
+
+    public function test_inactive_wallet_access_hides_transactions_even_for_an_active_family_member(): void
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+        $access = $this->giveWalletAccess($this->member, $wallet);
+        $this->recordTransaction($this->member, $wallet, $access);
+        $this->recordTransaction($this->owner, $wallet, $this->accessOf($this->owner, $wallet));
+        $access->update(['is_active' => false]);
+
+        $this->listAs($this->member, ['family_id' => $this->family->id, 'wallet_id' => $wallet->id])
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.total_data', 0);
+
+        $this->listAs($this->member)
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.total_data', 0);
     }
 
     #[DataProvider('departures')]
@@ -387,6 +450,28 @@ class TransactionAuthorizationTest extends TestCase
         $this->listAs($this->member, ['family_id' => $this->family->id, 'search' => 'Klinik'])
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.sub_categories', ['id' => $subCategory->id, 'name' => 'Klinik']);
+    }
+
+    public function test_a_family_list_hides_a_subcategory_from_a_family_the_caller_left(): void
+    {
+        $otherFamily = $this->createFamily($this->owner);
+        $this->addToFamily($this->member, $otherFamily);
+        $subCategory = $this->recordSharedWithSubCategory($otherFamily->id);
+        $query = ['family_id' => $this->family->id];
+
+        $this->listAs($this->member, $query)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.sub_categories.id', $subCategory->id);
+
+        FamilyMember::where('family', $otherFamily->id)->where('user', $this->member->id)->sole()
+            ->update(['status' => FamilyMemberStatus::Left->value]);
+
+        $this->listAs($this->member, $query)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.sub_categories', null);
+        $this->listAs($this->member, [...$query, 'search' => $subCategory->name])
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.total_data', 0);
     }
 
     /** The owner's transaction in a wallet shared with the member, under a subcategory the owner made. */
