@@ -2,9 +2,12 @@
 
 namespace App\Repositories\WalletTransaction;
 
+use App\Enums\FamilyMemberStatus;
 use App\Models\FamilyKey;
+use App\Models\FamilyMember;
 use App\Models\WalletAccess;
 use App\Models\WalletTransaction;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use LaravelEasyRepository\Implementations\Eloquent;
@@ -125,7 +128,7 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                 'transactions.note',
                 'transactions.transaction_date',
                 'transactions.revision',
-                'transactions.sub_categories',
+                'sub_categories.id as sub_category_id',
                 'transactions.created_at',
                 'transactions.updated_at',
                 'wallet_transactions.wallets as wallet_id',
@@ -146,7 +149,22 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
             ->join('wallets', 'wallets.id', '=', 'wallet_transactions.wallets')
             ->join('transactions', 'transactions.id', '=', 'wallet_transactions.transaction_id')
             ->leftJoin('categories', 'categories.id', '=', 'transactions.categories')
-            ->leftJoin('sub_categories', 'sub_categories.id', '=', 'transactions.sub_categories')
+            // Another member may have used a subcategory the caller has no access to: joined under the
+            // rule for using one, so that neither the item nor the search below gives it away.
+            ->leftJoin('sub_categories', function (JoinClause $join) use ($userId) {
+                $join->on('sub_categories.id', '=', 'transactions.sub_categories')
+                    ->where(function (JoinClause $visible) use ($userId) {
+                        $visible->where(function (JoinClause $personal) use ($userId) {
+                            $personal->whereNull('sub_categories.families')
+                                ->where('sub_categories.users', $userId);
+                        })->orWhereIn(
+                            'sub_categories.families',
+                            FamilyMember::select('family')
+                                ->where('user', $userId)
+                                ->where('status', FamilyMemberStatus::Active)
+                        );
+                    });
+            })
             ->leftJoin('transaction_types', 'transaction_types.id', '=', 'wallet_transactions.transaction_type')
             // The caller's own access decides, not that of whoever recorded the transaction.
             ->whereIn('wallet_transactions.wallets', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.wallets'))

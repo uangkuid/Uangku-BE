@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Enums\RoleWallet;
 use App\Models\Category;
+use App\Models\SubCategory;
 use App\Models\Transaction;
 use App\Models\TransactionType;
 use App\Models\User;
@@ -351,6 +352,58 @@ class TransactionAuthorizationTest extends TestCase
 
         $this->listAs($this->createUser(), ['family_id' => $this->family->id, 'wallet_id' => $wallet->id])
             ->assertJsonCount(0, 'data');
+    }
+
+    public function test_a_family_list_does_not_give_away_a_subcategory_the_caller_has_no_access_to(): void
+    {
+        $this->recordSharedWithSubCategory(null);
+        $family = ['family_id' => $this->family->id];
+
+        $this->listAs($this->member, $family)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.sub_categories', null);
+        $this->listAs($this->member, [...$family, 'search' => 'Klinik'])
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.total_data', 0);
+
+        $this->listAs($this->owner, [...$family, 'search' => 'Klinik'])
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.sub_categories.name', 'Klinik');
+    }
+
+    public function test_a_family_list_does_not_give_away_a_subcategory_of_another_family(): void
+    {
+        $this->recordSharedWithSubCategory($this->createFamily($this->owner)->id);
+
+        $this->listAs($this->member, ['family_id' => $this->family->id])
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.sub_categories', null);
+    }
+
+    public function test_a_family_list_names_a_subcategory_of_the_family(): void
+    {
+        $subCategory = $this->recordSharedWithSubCategory($this->family->id);
+
+        $this->listAs($this->member, ['family_id' => $this->family->id, 'search' => 'Klinik'])
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.sub_categories', ['id' => $subCategory->id, 'name' => 'Klinik']);
+    }
+
+    /** The owner's transaction in a wallet shared with the member, under a subcategory the owner made. */
+    private function recordSharedWithSubCategory(?string $familyId): SubCategory
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+        $this->giveWalletAccess($this->member, $wallet);
+        $subCategory = SubCategory::create([
+            'name' => 'Klinik',
+            'categories' => $this->category->id,
+            'users' => $this->owner->id,
+            'families' => $familyId,
+        ]);
+        $this->recordTransaction($this->owner, $wallet, $this->accessOf($this->owner, $wallet))['transaction']
+            ->update(['sub_categories' => $subCategory->id]);
+
+        return $subCategory;
     }
 
     /** @param  array<string, string>  $query */

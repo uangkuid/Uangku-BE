@@ -17,9 +17,9 @@ class TransactionResource extends JsonResource
     {
         $subCategory = null;
 
-        if ($this->sub_categories) {
+        if ($this->sub_category_id) {
             $subCategory = [
-                'id' => $this->sub_categories,
+                'id' => $this->sub_category_id,
                 'name' => $this->sub_category_name,
             ];
         }
