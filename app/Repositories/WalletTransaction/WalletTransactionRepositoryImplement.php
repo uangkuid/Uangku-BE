@@ -102,6 +102,12 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
     /**
      * Get a paginated list of the transactions a user recorded or, with $familyId, of everyone's in
      * that family's wallets the user has access to.
+     *
+     * - Access: the caller's own wallet access decides, not that of whoever recorded the transaction.
+     * - Subcategory privacy: another member may have used a subcategory the caller has no access to.
+     *   It is joined under the rule for using one, so neither the item nor the search gives it away.
+     * - Key version: read in the same statement as the envelopes, so a rotation never pairs old
+     *   ciphertext with the new version.
      */
     public function getTransactionPaging(
         string $userId,
@@ -139,8 +145,6 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                 'wallets.families as wallet_family_id',
                 'wa.users as recorded_by',
             ])
-            // Read in the same statement as the envelopes, so a rotation never pairs old ciphertext
-            // with the new version.
             ->selectSub(
                 FamilyKey::select('key_version')->whereColumn('family', 'wallets.families')->limit(1),
                 'wallet_key_version'
@@ -149,8 +153,6 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
             ->join('wallets', 'wallets.id', '=', 'wallet_transactions.wallets')
             ->join('transactions', 'transactions.id', '=', 'wallet_transactions.transaction_id')
             ->leftJoin('categories', 'categories.id', '=', 'transactions.categories')
-            // Another member may have used a subcategory the caller has no access to: joined under the
-            // rule for using one, so that neither the item nor the search below gives it away.
             ->leftJoin('sub_categories', function (JoinClause $join) use ($userId) {
                 $join->on('sub_categories.id', '=', 'transactions.sub_categories')
                     ->where(function (JoinClause $visible) use ($userId) {
@@ -166,7 +168,6 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                     });
             })
             ->leftJoin('transaction_types', 'transaction_types.id', '=', 'wallet_transactions.transaction_type')
-            // The caller's own access decides, not that of whoever recorded the transaction.
             ->whereIn('wallet_transactions.wallets', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.wallets'))
             ->whereBetween('transactions.transaction_date', [$startDate, $endDate])
             ->whereNull('transactions.deleted_at');
