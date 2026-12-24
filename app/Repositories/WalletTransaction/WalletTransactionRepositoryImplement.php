@@ -2,6 +2,7 @@
 
 namespace App\Repositories\WalletTransaction;
 
+use App\Models\FamilyKey;
 use App\Models\WalletAccess;
 use App\Models\WalletTransaction;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -96,7 +97,8 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
     }
 
     /**
-     * Get a paginated list of transactions for a user.
+     * Get a paginated list of the transactions a user recorded or, with $familyId, of everyone's in
+     * that family's wallets the user has access to.
      */
     public function getTransactionPaging(
         string $userId,
@@ -131,20 +133,30 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                 'categories.icon as category_icon',
                 'sub_categories.name as sub_category_name',
                 'wallets.name as wallet_name',
+                'wallets.families as wallet_family_id',
+                'wa.users as recorded_by',
             ])
+            // Read in the same statement as the envelopes, so a rotation never pairs old ciphertext
+            // with the new version.
+            ->selectSub(
+                FamilyKey::select('key_version')->whereColumn('family', 'wallets.families')->limit(1),
+                'wallet_key_version'
+            )
             ->join('wallet_accesses as wa', 'wa.id', '=', 'wallet_transactions.access')
             ->join('wallets', 'wallets.id', '=', 'wallet_transactions.wallets')
             ->join('transactions', 'transactions.id', '=', 'wallet_transactions.transaction_id')
             ->leftJoin('categories', 'categories.id', '=', 'transactions.categories')
             ->leftJoin('sub_categories', 'sub_categories.id', '=', 'transactions.sub_categories')
             ->leftJoin('transaction_types', 'transaction_types.id', '=', 'wallet_transactions.transaction_type')
-            ->where('wa.users', $userId)
-            ->whereIn('wa.id', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.id'))
+            // The caller's own access decides, not that of whoever recorded the transaction.
+            ->whereIn('wallet_transactions.wallets', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.wallets'))
             ->whereBetween('transactions.transaction_date', [$startDate, $endDate])
             ->whereNull('transactions.deleted_at');
 
         if ($familyId) {
             $query->where('wallets.families', $familyId);
+        } else {
+            $query->where('wa.users', $userId);
         }
 
         if ($walletId) {

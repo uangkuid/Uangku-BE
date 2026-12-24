@@ -754,8 +754,8 @@ setelah rotasi keduanya memang tidak bisa dibuka lagi.
    - `key_version` bukan tersimpan + 1 → `409` dengan `data.key_version`.
 2. **Manifest:** `GET /family/{id}/rotation/records?page=N&per_page≤200`. Isinya semua envelope dari tabel di atas,
    masing-masing `{ table, record_id, field, scope, revision, envelope }`. Untuk snapshot, `record_id` dan `scope`
-   adalah id wallet dan `revision` adalah revisi snapshot terbaru (konteks §4.3). Endpoint ini juga yang membuka
-   transaksi anggota lain bagi admin, karena `GET /transaction` hanya mengembalikan milik pemanggil.
+   adalah id wallet dan `revision` adalah revisi snapshot terbaru (konteks §4.3). Isinya mencakup semua wallet family,
+   juga yang tidak bisa diakses admin itu, sedangkan `GET /transaction?family_id=` hanya wallet yang aksesnya ia punya.
 3. **Klien:** `FamilyKeyring.rotate` menghasilkan key kandidat dan wrap anggota. Untuk setiap record, `rekey`
    memverifikasi tanda tangan penulis dengan pin lokal (atau signing key lama yang disimpan, §7.3), membuka dengan key
    lama, lalu menyegel ke key kandidat untuk `revision + 1` dengan tanda tangan admin. Satu record saja yang penulisnya
@@ -1089,6 +1089,7 @@ flowchart LR
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id?, key_version? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `GET /wallet`                           | `?family_id=` (hanya wallet family itu; tanpa = wallet personal)                                                               | item + `family_id`, `key_version` (null untuk personal), `role`; `meta.total_page` = jumlah halaman |
 | `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision, key_version? }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
+| `GET /transaction`                      | `?start_date, end_date, family_id?, wallet_id?, per_page ≤ 100, page, ...` — tanpa `family_id` = yang dicatat pemanggil; dengan `family_id` = yang dicatat siapa pun di wallet family itu yang bisa diakses pemanggil | item + `recorded_by` (pencatat), `users` (penulis terakhir), `wallet: { id, name, family_id, key_version }` (dua terakhir null untuk personal) |
 | `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id, transaction_date?, ... }` — `transaction_date` (`YYYY-MM-DD`, default hari ini WIB); `snapshot_id` (snapshot terakhir wallet) boleh dikosongkan hanya bila wallet belum punya snapshot | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
 | `PUT /transaction/{id}`                 | `{ wallet, category, amount (env), description? (env, kosong = hapus), balance (env), snapshot_id, revision, transaction_date? (kosong = tetap), sub_category_id? (tidak dikirim = tetap, `null` = hapus), ... }` | transaksi; `409` + `data.revision`                                            |
 | `DELETE /transaction/{id}`              | `{ wallet, snapshot_id, balance (env) }`                                                                                       | ok                                                                            |

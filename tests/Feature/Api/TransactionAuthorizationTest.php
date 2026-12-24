@@ -13,6 +13,7 @@ use App\Models\WalletSnapshot;
 use App\Models\WalletTransaction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\BuildsFamilies;
 use Tests\Concerns\CryptoFixtures;
@@ -269,6 +270,102 @@ class TransactionAuthorizationTest extends TestCase
         $this->assertDatabaseCount('transactions', 1);
     }
 
+    public function test_a_family_list_has_every_members_transactions_in_the_wallets_the_caller_can_use(): void
+    {
+        $shared = $this->createWallet($this->owner, $this->family);
+        $memberAccess = $this->giveWalletAccess($this->member, $shared);
+        $byOwner = $this->recordTransaction($this->owner, $shared, $this->accessOf($this->owner, $shared))['transaction'];
+        $byMember = $this->recordTransaction($this->member, $shared, $memberAccess)['transaction'];
+        // The member was never added to this one, and the personal wallet is not the family's.
+        $ownersOnly = $this->createWallet($this->owner, $this->family);
+        $this->recordTransaction($this->owner, $ownersOnly, $this->accessOf($this->owner, $ownersOnly));
+        [$personal, $personalAccess] = $this->createPersonalWallet($this->member);
+        $this->recordTransaction($this->member, $personal, $personalAccess);
+
+        $response = $this->listAs($this->member, ['family_id' => $this->family->id])->assertJsonCount(2, 'data');
+
+        $this->assertEqualsCanonicalizing(
+            [[$byOwner->id, $this->owner->id], [$byMember->id, $this->member->id]],
+            array_map(fn (array $item) => [$item['id'], $item['recorded_by']], $response->json('data')),
+        );
+        $response->assertJsonPath('data.0.wallet.family_id', $this->family->id)
+            ->assertJsonPath('data.0.wallet.key_version', 1);
+    }
+
+    public function test_a_list_without_a_family_has_only_the_callers_own_transactions(): void
+    {
+        $shared = $this->createWallet($this->owner, $this->family);
+        $memberAccess = $this->giveWalletAccess($this->member, $shared);
+        $this->recordTransaction($this->owner, $shared, $this->accessOf($this->owner, $shared));
+        $own = $this->recordTransaction($this->member, $shared, $memberAccess)['transaction'];
+
+        $this->listAs($this->member)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $own->id);
+    }
+
+    public function test_a_personal_transaction_names_no_family(): void
+    {
+        [$wallet, $access] = $this->createPersonalWallet($this->owner);
+        $this->recordTransaction($this->owner, $wallet, $access);
+
+        $this->listAs($this->owner)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.recorded_by', $this->owner->id)
+            ->assertJsonPath('data.0.wallet.family_id', null)
+            ->assertJsonPath('data.0.wallet.key_version', null);
+    }
+
+    public function test_who_recorded_a_transaction_stays_when_another_member_changes_it(): void
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+        $this->giveWalletAccess($this->member, $wallet);
+        $target = $this->recordTransaction($this->owner, $wallet, $this->accessOf($this->owner, $wallet));
+
+        $this->asUser($this->member)
+            ->putJson("/api/transaction/{$target['transaction']->id}", $this->updatePayload($wallet, $target['snapshot']))
+            ->assertOk();
+
+        $this->listAs($this->owner, ['family_id' => $this->family->id])
+            ->assertJsonPath('data.0.recorded_by', $this->owner->id)
+            ->assertJsonPath('data.0.users', $this->member->id);
+    }
+
+    #[DataProvider('departures')]
+    public function test_a_family_list_is_empty_for_a_former_member_and_keeps_their_transactions(string $departure): void
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+        $access = $this->giveWalletAccess($this->member, $wallet);
+        $this->recordTransaction($this->member, $wallet, $access);
+
+        $this->depart($this->member, $departure);
+
+        $this->listAs($this->member, ['family_id' => $this->family->id])->assertJsonCount(0, 'data');
+        $this->listAs($this->owner, ['family_id' => $this->family->id])->assertJsonCount(1, 'data');
+    }
+
+    public function test_a_family_list_is_empty_for_someone_outside_the_family(): void
+    {
+        $wallet = $this->createWallet($this->owner, $this->family);
+        $this->recordTransaction($this->owner, $wallet, $this->accessOf($this->owner, $wallet));
+
+        $this->listAs($this->createUser(), ['family_id' => $this->family->id, 'wallet_id' => $wallet->id])
+            ->assertJsonCount(0, 'data');
+    }
+
+    /** @param  array<string, string>  $query */
+    private function listAs(User $user, array $query = []): TestResponse
+    {
+        return $this->asUser($user)
+            ->getJson('/api/transaction?'.http_build_query(['start_date' => '2000-01-01', 'end_date' => '2099-12-31', ...$query]))
+            ->assertOk();
+    }
+
+    private function accessOf(User $user, Wallet $wallet): WalletAccess
+    {
+        return WalletAccess::where('users', $user->id)->where('wallets', $wallet->id)->sole();
+    }
+
     /**
      * @return array{Wallet, WalletAccess}
      */
@@ -310,10 +407,11 @@ class TransactionAuthorizationTest extends TestCase
             'updated_by' => $user->id,
         ]);
 
-        $snapshot = WalletSnapshot::create([
+        $snapshot = WalletSnapshot::forceCreate([
             'wallet' => $wallet->id,
             'wallet_transaction' => $walletTransaction->id,
             'balance' => 'old-balance',
+            'revision' => 1 + (int) WalletSnapshot::where('wallet', $wallet->id)->max('revision'),
         ]);
 
         return compact('transaction', 'walletTransaction', 'snapshot');

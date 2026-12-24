@@ -74,7 +74,8 @@ interface TransactionService extends BaseService
     ): void;
 
     /**
-     * Get a paginated list of transactions for a user.
+     * Get a paginated list of the transactions a user recorded or, with $familyId, of everyone's in
+     * that family's wallets the user has access to.
      */
     public function getTransactionPaging(
         string $userId,
