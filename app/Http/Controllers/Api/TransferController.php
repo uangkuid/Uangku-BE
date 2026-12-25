@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Exceptions\GeneralException;
 use App\Exceptions\TransferConflictException;
+use App\Exceptions\WalletDeletionRequestedException;
 use App\Helpers\EncryptionHelper;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
@@ -128,6 +129,8 @@ class TransferController extends Controller
             );
 
             return response()->json(new BaseResponse(201, 'Transfer created successfully', $transfer), 201);
+        } catch (WalletDeletionRequestedException $e) {
+            return response()->json(new BaseResponse(409, $e->getMessage()), 409);
         } catch (UniqueConstraintViolationException) {
             // Taken since the validation, usually by the same request sent twice at once.
             return response()->json(new BaseResponse(400, 'Failed to create transfer', [

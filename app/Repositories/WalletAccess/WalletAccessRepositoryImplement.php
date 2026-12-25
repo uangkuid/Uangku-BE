@@ -43,7 +43,9 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
                 $familyId !== null ? $query->where('families', $familyId) : $query->whereNull('families');
             })
             ->with([
-                'wallet:id,name,amount,revision,type,status,families,created_at,updated_at',
+                'wallet' => fn ($wallet) => $wallet
+                    ->select('id', 'name', 'amount', 'revision', 'type', 'status', 'families', 'created_at', 'updated_at')
+                    ->withExists(['walletTransactions as has_transactions', 'deletionRequest as delete_requested']),
                 'wallet.familyKey:id,family,key_version',
             ])
             ->orderBy('created_at')

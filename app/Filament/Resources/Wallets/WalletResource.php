@@ -154,6 +154,8 @@ class WalletResource extends Resource
                     ->requiresConfirmation()
                     ->action(function (Wallet $record) {
                         $record->update(['status' => 'active']);
+                        // Same as the user waking it: an active wallet is no longer up for deletion.
+                        $record->deletionRequest()->delete();
                         AuditLog::record('wallet.unfreeze', $record, [], 'Unfreeze wallet');
                         Notification::make()->title(__('staffsus/wallets.notifications.unfrozen'))->success()->send();
                     }),

@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\TransactionTypeController;
 use App\Http\Controllers\Api\TransferController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\WalletController;
+use App\Http\Controllers\Api\WalletDeletionRequestController;
 use App\Http\Resources\BaseResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -182,6 +183,8 @@ Route::controller(WalletController::class)->middleware(['auth:api', 'token.acces
     Route::middleware('wallet-admin')->group(function () {
         Route::put('wallet/{id}', 'update')->middleware('family.writable:wallet,versioned');
         Route::post('wallet/{id}/status', 'updateStatus')->middleware('family.writable:wallet');
+        Route::post('wallet/{id}/delete-request', [WalletDeletionRequestController::class, 'store'])
+            ->middleware('family.writable:wallet');
         Route::post('wallet/{id}/member', 'addMember');
         Route::get('wallet/{id}/family', 'getFamilyMember');
         Route::post('wallet/{id}/member/{userId}/revoke', 'revokeMember');

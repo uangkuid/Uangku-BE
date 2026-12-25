@@ -63,4 +63,15 @@ interface WalletRepository extends Repository
      * @return Collection<int, Wallet>
      */
     public function lockWallets(array $walletIds): Collection;
+
+    /**
+     * Whether any transaction that was not deleted is recorded in the wallet. A locking read.
+     */
+    public function hasTransactions(string $walletId): bool;
+
+    /**
+     * Permanently delete a wallet with its snapshots, deleted transactions, accesses and deletion
+     * request. Only for a wallet without transactions, inside the caller's transaction.
+     */
+    public function purgeWallet(string $walletId): void;
 }
