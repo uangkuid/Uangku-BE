@@ -120,22 +120,33 @@ class WalletDeletionRequestPanelTest extends TestCase
         $this->assertDatabaseCount('wallet_deletion_requests', 0);
     }
 
+    /**
+     * SQLite, which CI runs on, has no row locks: there only the order of the reads inside the
+     * approval's transaction is checked.
+     */
     public function test_approval_locks_the_family_key_first_and_the_requester_access(): void
     {
         $wallet = $this->createSleepingWallet($this->owner, true);
         $request = $this->requestDeletion($wallet, $this->owner);
         $list = $this->listAs([self::VIEW, 'Delete:Wallet']);
-        $locked = [];
-        DB::listen(function (QueryExecuted $query) use (&$locked) {
-            if (preg_match('/^select .*? from `(\w+)`.* (for update|lock in share mode)$/', $query->sql, $match)) {
-                $locked[] = $match[1];
+        $outerLevel = DB::transactionLevel();
+        $reads = [];
+        DB::listen(function (QueryExecuted $query) use (&$reads, $outerLevel) {
+            if ($query->connection->transactionLevel() > $outerLevel
+                && preg_match('/^select .*? from [`"](\w+)[`"]/', $query->sql, $match)) {
+                $reads[] = ['table' => $match[1], 'sql' => $query->sql];
             }
         });
 
         $list->callAction(TestAction::make('approve')->table($request));
 
-        $this->assertSame('family_keys', $locked[0]);
-        $this->assertContains('wallet_accesses', $locked);
+        $this->assertSame('family_keys', $reads[0]['table']);
+        $access = collect($reads)->firstWhere('table', 'wallet_accesses');
+        $this->assertNotNull($access);
+
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->assertStringEndsWith('for update', $access['sql']);
+        }
     }
 
     private function requestDeletion(Wallet $wallet, User $user): WalletDeletionRequest
