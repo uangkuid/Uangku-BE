@@ -5,6 +5,7 @@ namespace App\Repositories\Wallet;
 use App\Exceptions\GeneralException;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Wallet;
+use Illuminate\Database\Eloquent\Collection;
 use LaravelEasyRepository\Repository;
 
 interface WalletRepository extends Repository
@@ -54,4 +55,12 @@ interface WalletRepository extends Repository
         string $walletId,
         string $status
     ): void;
+
+    /**
+     * Lock wallets for update until the caller's transaction ends, always in the same order.
+     *
+     * @param  list<string>  $walletIds
+     * @return Collection<int, Wallet>
+     */
+    public function lockWallets(array $walletIds): Collection;
 }

@@ -10,6 +10,9 @@ class TransactionType extends Model
 {
     use HasFactory, HasUuids;
 
+    /** The type of both sides of a transfer; a migration adds it. */
+    public const TRANSFER_ID = '3f0c1a52-6d1e-4b57-9a43-7c2e5d8b1f60';
+
     protected $fillable = [
         'name',
     ];

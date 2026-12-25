@@ -22,7 +22,7 @@ use OpenApi\Attributes as OA;
 class TransactionController extends Controller
 {
     /** A calendar day; the lower bound keeps out years the databases cannot store. */
-    private const TRANSACTION_DATE_RULES = ['nullable', 'date_format:Y-m-d', 'after_or_equal:1970-01-01'];
+    public const TRANSACTION_DATE_RULES = ['nullable', 'date_format:Y-m-d', 'after_or_equal:1970-01-01'];
 
     protected TransactionService $transactionService;
 

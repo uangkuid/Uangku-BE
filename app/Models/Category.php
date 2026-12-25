@@ -12,6 +12,9 @@ class Category extends BaseModel
 {
     use HasFactory, HasUuids;
 
+    /** The category of both sides of a transfer; a migration adds it. */
+    public const TRANSFER_ID = '8b7d4e19-2c35-4f6a-b1d8-0e9a6c3f5247';
+
     protected $fillable = [
         'name',
         'transaction_types',

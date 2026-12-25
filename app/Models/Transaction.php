@@ -25,6 +25,8 @@ class Transaction extends BaseModel
         'note',
         'amount',
         'transaction_date',
+        'transfer_id',
+        'transfer_direction',
         'revision',
         'deleted_at',
     ];
@@ -38,6 +40,8 @@ class Transaction extends BaseModel
         'note',
         'amount',
         'transaction_date',
+        'transfer_id',
+        'transfer_direction',
         'revision',
         'created_at',
         'updated_at',

@@ -184,7 +184,7 @@ class TransactionDateTest extends TestCase
 
     private function category(): Category
     {
-        return Category::first() ?? Category::create([
+        return Category::firstWhere('name', 'Food') ?? Category::create([
             'name' => 'Food',
             'transaction_types' => TransactionType::create(['name' => 'Expense'])->id,
         ]);

@@ -2,6 +2,7 @@
 
 namespace App\Repositories\Transaction;
 
+use App\Enums\TransferDirection;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Transaction;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -21,7 +22,9 @@ interface TransactionRepository extends Repository
         ?string $family = null,
         ?string $subCategoryId = null,
         ?string $transactionId = null,
-        ?string $transactionDate = null
+        ?string $transactionDate = null,
+        ?string $transferId = null,
+        ?TransferDirection $transferDirection = null
     ): Transaction;
 
     /**
@@ -48,6 +51,11 @@ interface TransactionRepository extends Repository
      * Get a transaction by its ID.
      */
     public function getDetailTransaction(string $id): ?Transaction;
+
+    /**
+     * Check if a transaction is one side of a transfer.
+     */
+    public function isTransfer(string $id): bool;
 
     /**
      * Delete a transaction.

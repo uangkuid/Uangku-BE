@@ -2,6 +2,7 @@
 
 namespace App\Repositories\Transaction;
 
+use App\Enums\TransferDirection;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Transaction;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -35,7 +36,9 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
         ?string $family = null,
         ?string $subCategoryId = null,
         ?string $transactionId = null,
-        ?string $transactionDate = null
+        ?string $transactionDate = null,
+        ?string $transferId = null,
+        ?TransferDirection $transferDirection = null
     ): Transaction {
         $data = [
             'users' => $userId,
@@ -55,6 +58,11 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
 
         if ($transactionDate) {
             $data['transaction_date'] = $transactionDate;
+        }
+
+        if ($transferId) {
+            $data['transfer_id'] = $transferId;
+            $data['transfer_direction'] = $transferDirection?->value;
         }
 
         return $this->model->create($data);
@@ -120,6 +128,14 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
             ])
             ->where('id', $id)
             ->first();
+    }
+
+    /**
+     * Check if a transaction is one side of a transfer.
+     */
+    public function isTransfer(string $id): bool
+    {
+        return $this->model->whereKey($id)->whereNotNull('transfer_id')->exists();
     }
 
     /**

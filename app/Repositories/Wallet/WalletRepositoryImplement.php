@@ -6,6 +6,7 @@ use App\Enums\WalletType;
 use App\Exceptions\GeneralException;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Wallet;
+use Illuminate\Database\Eloquent\Collection;
 use LaravelEasyRepository\Implementations\Eloquent;
 
 class WalletRepositoryImplement extends Eloquent implements WalletRepository
@@ -141,5 +142,13 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
     {
         $this->model->where('id', $walletId)
             ->update(['status' => $status]);
+    }
+
+    /**
+     * Lock wallets for update until the caller's transaction ends, always in the same order.
+     */
+    public function lockWallets(array $walletIds): Collection
+    {
+        return $this->model->whereKey($walletIds)->orderBy('id')->lockForUpdate()->get();
     }
 }
