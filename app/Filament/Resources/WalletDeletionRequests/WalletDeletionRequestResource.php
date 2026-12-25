@@ -77,7 +77,8 @@ class WalletDeletionRequestResource extends Resource
             ->modifyQueryUsing(fn (Builder $query) => $query
                 ->with('targetWallet')
                 ->addSelect(['last_frozen_at' => AuditLog::select('created_at')
-                    ->whereColumn('target_id', 'wallet_deletion_requests.wallet')
+                    // target_id is text and wallet a uuid, which PostgreSQL does not compare uncast.
+                    ->whereRaw('target_id = CAST(wallet_deletion_requests.wallet AS CHAR(36))')
                     ->where('action', 'wallet.freeze')
                     ->latest()
                     ->limit(1)]))

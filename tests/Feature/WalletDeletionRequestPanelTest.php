@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Filament\Resources\WalletDeletionRequests\Pages\ListWalletDeletionRequests;
 use App\Filament\Resources\Wallets\Pages\ListWallets;
+use App\Models\AuditLog;
 use App\Models\StaffAccount;
 use App\Models\User;
 use App\Models\Wallet;
@@ -103,6 +104,16 @@ class WalletDeletionRequestPanelTest extends TestCase
 
         $this->assertDatabaseHas('wallets', ['id' => $wallet->id]);
         $this->assertDatabaseCount('wallet_deletion_requests', 1);
+    }
+
+    public function test_the_list_shows_when_the_wallet_was_last_frozen(): void
+    {
+        $wallet = $this->createSleepingWallet($this->owner);
+        $request = $this->requestDeletion($wallet, $this->owner);
+        $this->travelTo('2026-12-01 09:00:00', fn () => AuditLog::record('wallet.freeze', $wallet));
+
+        $this->listAs([self::VIEW])
+            ->assertTableColumnStateSet('last_frozen_at', '2026-12-01 09:00:00', $request);
     }
 
     public function test_unfreezing_a_wallet_takes_the_request_back(): void
