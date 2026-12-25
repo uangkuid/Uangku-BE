@@ -106,6 +106,8 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
      * - Access: the caller's own wallet access decides, not that of whoever recorded the transaction.
      * - Subcategory privacy: another member may have used a subcategory the caller has no access to.
      *   It is joined under the rule for using one, so neither the item nor the search gives it away.
+     * - Transfers: the other side is named only when the caller can use its wallet, so a family never
+     *   learns the id of a member's personal wallet.
      * - Key version: read in the same statement as the envelopes, so a rotation never pairs old
      *   ciphertext with the new version.
      */
@@ -134,6 +136,10 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                 'transactions.note',
                 'transactions.transaction_date',
                 'transactions.revision',
+                'transactions.transfer_id',
+                'transactions.transfer_direction',
+                'other_side.id as counterpart_transaction_id',
+                'other_entry.wallets as counterpart_wallet_id',
                 'sub_categories.id as sub_category_id',
                 'transactions.created_at',
                 'transactions.updated_at',
@@ -166,6 +172,19 @@ class WalletTransactionRepositoryImplement extends Eloquent implements WalletTra
                                 ->where('status', FamilyMemberStatus::Active)
                         );
                     });
+            })
+            ->leftJoin('transactions as other_side', function (JoinClause $join) {
+                $join->on('other_side.transfer_id', '=', 'transactions.transfer_id')
+                    ->on('other_side.id', '!=', 'transactions.id')
+                    ->whereNull('other_side.deleted_at');
+            })
+            ->leftJoin('wallet_transactions as other_entry', function (JoinClause $join) use ($userId) {
+                $join->on('other_entry.transaction_id', '=', 'other_side.id')
+                    ->whereNull('other_entry.deleted_at')
+                    ->whereIn(
+                        'other_entry.wallets',
+                        WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.wallets')
+                    );
             })
             ->leftJoin('transaction_types', 'transaction_types.id', '=', 'wallet_transactions.transaction_type')
             ->whereIn('wallet_transactions.wallets', WalletAccess::usable()->where('users', $userId)->select('wallet_accesses.wallets'))

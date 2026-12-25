@@ -2,8 +2,10 @@
 
 namespace App\Repositories\Transaction;
 
+use App\Enums\TransferDirection;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Transaction;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use LaravelEasyRepository\Repository;
 
@@ -21,7 +23,9 @@ interface TransactionRepository extends Repository
         ?string $family = null,
         ?string $subCategoryId = null,
         ?string $transactionId = null,
-        ?string $transactionDate = null
+        ?string $transactionDate = null,
+        ?string $transferId = null,
+        ?TransferDirection $transferDirection = null
     ): Transaction;
 
     /**
@@ -48,6 +52,19 @@ interface TransactionRepository extends Repository
      * Get a transaction by its ID.
      */
     public function getDetailTransaction(string $id): ?Transaction;
+
+    /**
+     * Check if a transaction is one side of a transfer.
+     */
+    public function isTransfer(string $id): bool;
+
+    /**
+     * Lock both sides of a transfer until the caller's transaction ends, keyed by direction and with
+     * their wallet transactions. Empty when it does not exist or was deleted.
+     *
+     * @return Collection<string, Transaction>
+     */
+    public function lockTransfer(string $transferId): Collection;
 
     /**
      * Delete a transaction.

@@ -30,6 +30,19 @@ class TransactionResource extends JsonResource
             $icon = app(S3Repository::class)->getData('category', $this->category_icon);
         }
 
+        $transfer = null;
+
+        if ($this->transfer_id) {
+            $transfer = [
+                'id' => $this->transfer_id,
+                'direction' => $this->transfer_direction,
+                'counterpart' => $this->counterpart_wallet_id === null ? null : [
+                    'transaction_id' => $this->counterpart_transaction_id,
+                    'wallet_id' => $this->counterpart_wallet_id,
+                ],
+            ];
+        }
+
         return [
             'id' => $this->id,
             'users' => $this->users,
@@ -48,6 +61,7 @@ class TransactionResource extends JsonResource
             'revision' => $this->revision,
             'note' => $this->note,
             'sub_categories' => $subCategory,
+            'transfer' => $transfer,
             'wallet' => [
                 'id' => $this->wallet_id,
                 'name' => $this->wallet_name,

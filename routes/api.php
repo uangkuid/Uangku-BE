@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\SubCategoryController;
 use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\TransactionTypeController;
+use App\Http\Controllers\Api\TransferController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\WalletController;
 use App\Http\Resources\BaseResponse;
@@ -194,5 +195,14 @@ Route::controller(TransactionController::class)->middleware(['auth:api', 'token.
         Route::post('transaction', 'store');
         Route::put('transaction/{id}', 'update');
         Route::delete('transaction/{id}', 'destroy');
+    });
+});
+
+// Transfer antar wallet: satu transaksi di tiap wallet, ditulis bersamaan.
+Route::controller(TransferController::class)->prefix('transaction/transfer')->middleware(['auth:api', 'token.access'])->group(function () {
+    Route::middleware(['transfer', 'family.writable:input-transfer,versioned'])->group(function () {
+        Route::post('/', 'store');
+        Route::put('{id}', 'update');
+        Route::delete('{id}', 'destroy');
     });
 });

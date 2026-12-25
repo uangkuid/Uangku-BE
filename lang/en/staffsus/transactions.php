@@ -13,6 +13,8 @@ return [
         'wallet_id' => 'Wallet ID',
         'family_id' => 'Family ID',
         'personal' => 'Personal',
+        'transfer_id' => 'Transfer ID',
+        'transfer_direction' => 'Transfer Side',
         'user_id' => 'User ID',
         'deleted_at' => 'Deleted At',
         'amount' => 'Amount',
@@ -25,6 +27,10 @@ return [
     'statuses' => [
         'deleted' => 'Deleted',
         'active' => 'Active',
+    ],
+    'transfer_directions' => [
+        'out' => 'Out (source wallet)',
+        'in' => 'In (destination wallet)',
     ],
     'filters' => [
         'type' => 'Type',

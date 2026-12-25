@@ -5,7 +5,9 @@ namespace App\Services\Transaction;
 use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
 use App\Http\Resources\Models\TransactionResource;
+use App\Models\Category;
 use App\Models\Transaction;
+use App\Models\TransactionType;
 use App\Repositories\FamilyKey\FamilyKeyRepository;
 use App\Repositories\FamilyMember\FamilyMemberRepository;
 use App\Repositories\SubCategory\SubCategoryRepository;
@@ -83,6 +85,12 @@ class TransactionServiceImplement extends Service implements TransactionService
         ?string $transactionId = null,
         ?string $transactionDate = null
     ): Transaction {
+        if (strcasecmp($transactionTypeId, TransactionType::TRANSFER_ID) === 0) {
+            throw new GeneralException('A transfer needs two wallets, use /transaction/transfer');
+        }
+
+        $this->refuseTransferCategory($categoryId);
+
         if ($family != null) {
             $isExist = $this->familyMemberRepository->isHasAccess(
                 userId: $userId,
@@ -153,6 +161,9 @@ class TransactionServiceImplement extends Service implements TransactionService
         ?string $transactionDate = null,
         bool $clearSubCategory = false,
     ): void {
+        $this->refuseTransfer($id);
+        $this->refuseTransferCategory($categoryId);
+
         /**
          * Validate Sub Category Access
          */
@@ -243,6 +254,30 @@ class TransactionServiceImplement extends Service implements TransactionService
     }
 
     /**
+     * Changing one side alone would leave the other wallet with an amount that no longer matches.
+     *
+     * @throws GeneralException
+     */
+    private function refuseTransfer(string $id): void
+    {
+        if ($this->mainRepository->isTransfer($id)) {
+            throw new GeneralException('A transfer cannot be changed or deleted one wallet at a time');
+        }
+    }
+
+    /**
+     * The Transfer category is only for the two sides of a transfer.
+     *
+     * @throws GeneralException
+     */
+    private function refuseTransferCategory(string $categoryId): void
+    {
+        if (strcasecmp($categoryId, Category::TRANSFER_ID) === 0) {
+            throw new GeneralException('The Transfer category is only for transfers, use /transaction/transfer');
+        }
+    }
+
+    /**
      * Get a transaction by its ID.
      */
     public function getDetailTransaction(string $id): ?Transaction
@@ -257,6 +292,8 @@ class TransactionServiceImplement extends Service implements TransactionService
      */
     public function deleteTransaction(string $id, string $walletId, string $snapshotId): void
     {
+        $this->refuseTransfer($id);
+
         $this->validateSnapshot(
             walletId: $walletId,
             snapshotId: $snapshotId,

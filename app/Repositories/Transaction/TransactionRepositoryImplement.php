@@ -2,8 +2,10 @@
 
 namespace App\Repositories\Transaction;
 
+use App\Enums\TransferDirection;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Transaction;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use LaravelEasyRepository\Implementations\Eloquent;
@@ -35,7 +37,9 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
         ?string $family = null,
         ?string $subCategoryId = null,
         ?string $transactionId = null,
-        ?string $transactionDate = null
+        ?string $transactionDate = null,
+        ?string $transferId = null,
+        ?TransferDirection $transferDirection = null
     ): Transaction {
         $data = [
             'users' => $userId,
@@ -55,6 +59,11 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
 
         if ($transactionDate) {
             $data['transaction_date'] = $transactionDate;
+        }
+
+        if ($transferId) {
+            $data['transfer_id'] = $transferId;
+            $data['transfer_direction'] = $transferDirection?->value;
         }
 
         return $this->model->create($data);
@@ -120,6 +129,27 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
             ])
             ->where('id', $id)
             ->first();
+    }
+
+    /**
+     * Check if a transaction is one side of a transfer.
+     */
+    public function isTransfer(string $id): bool
+    {
+        return $this->model->whereKey($id)->whereNotNull('transfer_id')->exists();
+    }
+
+    /**
+     * Lock both sides of a transfer until the caller's transaction ends.
+     */
+    public function lockTransfer(string $transferId): Collection
+    {
+        return $this->model
+            ->with('walletTransaction')
+            ->where('transfer_id', $transferId)
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('transfer_direction');
     }
 
     /**

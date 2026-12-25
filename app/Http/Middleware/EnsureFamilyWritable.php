@@ -19,7 +19,8 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Usage: `family.writable:{source}` or `family.writable:{source},versioned`, where the source names
  * where the family comes from: `family` (route `{id}` is the family), `wallet` (route `{id}` is a
- * wallet), `input-family` (`family_id` input), `input-wallet` (`wallet` input) or `invitation` (the
+ * wallet), `input-family` (`family_id` input), `input-wallet` (`wallet` input), `input-transfer` (the
+ * family of `out.wallet` or `in.wallet`; the service refuses two families) or `invitation` (the
  * family of a valid invitation in the input; an invalid one passes untouched and the join refuses
  * it). Requests about personal data pass untouched.
  *
@@ -130,6 +131,7 @@ class EnsureFamilyWritable
             'input-family' => $request->input('family_id'),
             'wallet' => $this->walletFamily($request->route('id')),
             'input-wallet' => $this->walletFamily($request->input('wallet')),
+            'input-transfer' => $this->walletFamily($request->input('out.wallet')) ?? $this->walletFamily($request->input('in.wallet')),
             // Only a request holding a valid invitation is told about the family it leads to.
             'invitation' => $this->familyService->invitationFamily($request->only(['invitation_id', 'family_id', 'code'])),
         };

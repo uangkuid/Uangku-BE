@@ -80,6 +80,23 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
     }
 
     /**
+     * Check if a user has access to all these wallets, and keep it from being revoked meanwhile.
+     */
+    public function lockAccess(string $userId, array $walletIds): bool
+    {
+        return $this->model
+            ->select('id', 'wallets')
+            ->usable()
+            ->where('users', $userId)
+            ->whereIn('wallets', $walletIds)
+            ->orderBy('id')
+            ->sharedLock()
+            ->get()
+            ->unique('wallets')
+            ->count() === count($walletIds);
+    }
+
+    /**
      * Get a list of users who have access to a specific wallet.
      */
     public function getAccessPaging(string $walletId, int $perPage = 10): LengthAwarePaginator

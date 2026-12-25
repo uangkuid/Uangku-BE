@@ -8,6 +8,7 @@ use App\Http\Middleware\FamilyAdminMiddleware;
 use App\Http\Middleware\FamilyMiddleware;
 use App\Http\Middleware\SecureAuthResponses;
 use App\Http\Middleware\TransactionMiddleware;
+use App\Http\Middleware\TransferMiddleware;
 use App\Http\Middleware\WalletAdminMiddleware;
 use App\Http\Middleware\WalletMiddleware;
 use App\Http\Resources\BaseResponse;
@@ -63,6 +64,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
         $middleware->appendToGroup('transaction', [
             TransactionMiddleware::class,
+        ]);
+        $middleware->appendToGroup('transfer', [
+            TransferMiddleware::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

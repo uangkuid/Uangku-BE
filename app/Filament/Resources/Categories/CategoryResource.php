@@ -150,6 +150,7 @@ class CategoryResource extends Resource
                 ViewAction::make(),
                 EditAction::make(),
             ])
+            ->checkIfRecordIsSelectableUsing(fn (Category $record): bool => $record->id !== Category::TRANSFER_ID)
             ->toolbarActions([
                 BulkActionGroup::make([
                     DeleteBulkAction::make(),

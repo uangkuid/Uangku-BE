@@ -108,6 +108,8 @@ erDiagram
         amount text
         note text
         transaction_date date
+        transfer_id uuid
+        transfer_direction string
         created_at timestamp
         updated_at timestamp
         deleted_at timestamp
@@ -459,6 +461,8 @@ transaction date, and timestamps. Supports soft deletes. Links to wallets indire
 | amount           | text      |       | Amount of the transaction, encrypted using RSA asymmetric encryption utilizing the raw public key from the `user_keys` table for personal wallets, or the `family_keys` table for family wallets              |
 | note             | text      |       | Note or description of the transaction, encrypted using RSA asymmetric encryption utilizing the raw public key from the `user_keys` table for personal wallets, or the `family_keys` table for family wallets |
 | transaction_date | date      |       | Calendar day the transaction happened (no timezone), chosen by the user; defaults to today in Asia/Jakarta. Plaintext, so the list can filter and sort on it                                                  |
+| transfer_id      | uuid      | UK    | Shared by the two sides of a transfer between wallets, null otherwise. Unique together with `transfer_direction`                                                                                              |
+| transfer_direction | string    | UK    | `out` (source wallet) or `in` (destination wallet), null unless it is a transfer                                                                                                                              |
 | created_at       | timestamp |       | Timestamp when the transaction was created                                                                                                                                                                    |
 | updated_at       | timestamp |       | Timestamp when the transaction was last updated                                                                                                                                                               |
 | deleted_at       | timestamp |       | Timestamp when the transaction was deleted, null if not deleted                                                                                                                                               |
