@@ -25,6 +25,11 @@ interface WalletAccessRepository extends Repository
     public function isHasAccess(string $userId, string $walletId): bool;
 
     /**
+     * Check if a user has admin access to a wallet, and keep it from being revoked meanwhile.
+     */
+    public function lockAdminAccess(string $userId, string $walletId): bool;
+
+    /**
      * Check if a user has access to all these wallets, and keep it from being revoked until the
      * caller's transaction ends.
      *

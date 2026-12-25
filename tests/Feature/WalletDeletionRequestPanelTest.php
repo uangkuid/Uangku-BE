@@ -3,13 +3,16 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\WalletDeletionRequests\Pages\ListWalletDeletionRequests;
+use App\Filament\Resources\Wallets\Pages\ListWallets;
 use App\Models\StaffAccount;
 use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletDeletionRequest;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -100,6 +103,39 @@ class WalletDeletionRequestPanelTest extends TestCase
 
         $this->assertDatabaseHas('wallets', ['id' => $wallet->id]);
         $this->assertDatabaseCount('wallet_deletion_requests', 1);
+    }
+
+    public function test_unfreezing_a_wallet_takes_the_request_back(): void
+    {
+        $wallet = $this->createSleepingWallet($this->owner);
+        $this->requestDeletion($wallet, $this->owner);
+        $this->actingAs($this->staff(['ViewAny:Wallet', 'Wallet:Freeze']), 'web');
+
+        Livewire::test(ListWallets::class)
+            ->loadTable()
+            ->callAction(TestAction::make('unfreeze')->table($wallet))
+            ->assertNotified(__('staffsus/wallets.notifications.unfrozen'));
+
+        $this->assertDatabaseHas('wallets', ['id' => $wallet->id, 'status' => 'active']);
+        $this->assertDatabaseCount('wallet_deletion_requests', 0);
+    }
+
+    public function test_approval_locks_the_family_key_first_and_the_requester_access(): void
+    {
+        $wallet = $this->createSleepingWallet($this->owner, true);
+        $request = $this->requestDeletion($wallet, $this->owner);
+        $list = $this->listAs([self::VIEW, 'Delete:Wallet']);
+        $locked = [];
+        DB::listen(function (QueryExecuted $query) use (&$locked) {
+            if (preg_match('/^select .*? from `(\w+)`.* (for update|lock in share mode)$/', $query->sql, $match)) {
+                $locked[] = $match[1];
+            }
+        });
+
+        $list->callAction(TestAction::make('approve')->table($request));
+
+        $this->assertSame('family_keys', $locked[0]);
+        $this->assertContains('wallet_accesses', $locked);
     }
 
     private function requestDeletion(Wallet $wallet, User $user): WalletDeletionRequest

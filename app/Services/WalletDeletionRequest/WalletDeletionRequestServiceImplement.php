@@ -40,9 +40,11 @@ class WalletDeletionRequestServiceImplement extends Service implements WalletDel
 
     public function approve(WalletDeletionRequest $request): void
     {
-        DB::transaction(function () use ($request) {
-            $familyId = Wallet::whereKey($request->wallet)->sharedLock()->value('families');
+        // A wallet never changes family, so this is read unlocked and before the transaction: inside
+        // it, a plain read would fix a snapshot older than the locks below.
+        $familyId = Wallet::whereKey($request->wallet)->value('families');
 
+        DB::transaction(function () use ($request, $familyId) {
             // Same lock order as the API writes: family key, wallet, request.
             if ($familyId !== null) {
                 $this->familyRotationService->assertWritable($familyId);
@@ -51,7 +53,7 @@ class WalletDeletionRequestServiceImplement extends Service implements WalletDel
             $wallet = $this->lockEligibleWallet($request->wallet);
             $this->lockRequest($request);
 
-            if (! $this->walletAccessRepository->isHasAdminAccess($request->requested_by, $request->wallet)) {
+            if (! $this->walletAccessRepository->lockAdminAccess($request->requested_by, $request->wallet)) {
                 throw new GeneralException('The requester is no longer an admin of this wallet');
             }
 

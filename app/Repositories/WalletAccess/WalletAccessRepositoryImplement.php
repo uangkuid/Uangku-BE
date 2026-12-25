@@ -68,6 +68,22 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
     }
 
     /**
+     * Check if a user has admin access to a wallet, and keep it from being revoked meanwhile. For
+     * update, since the caller may go on to delete the row.
+     */
+    public function lockAdminAccess(string $userId, string $walletId): bool
+    {
+        return $this->model
+            ->select('id')
+            ->usable()
+            ->where('users', $userId)
+            ->where('wallets', $walletId)
+            ->where('role', RoleWallet::Admin)
+            ->lockForUpdate()
+            ->first() !== null;
+    }
+
+    /**
      * Check if a user has access to a wallet.
      */
     public function isHasAccess(string $userId, string $walletId): bool
