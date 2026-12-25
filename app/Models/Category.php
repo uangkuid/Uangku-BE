@@ -40,6 +40,12 @@ class Category extends BaseModel
         return parent::newQueryWithoutScopes()->select($this->defaultSelect);
     }
 
+    protected static function booted(): void
+    {
+        // Every transfer is recorded under it.
+        static::deleting(fn (Category $category): ?bool => $category->id === self::TRANSFER_ID ? false : null);
+    }
+
     public function transactionTypes(): BelongsTo
     {
         return $this->belongsTo(TransactionType::class, 'transaction_types');

@@ -10,6 +10,7 @@ use App\Http\Resources\BaseResponse;
 use App\Rules\EnvelopeV3;
 use App\Services\Transfer\TransferService;
 use Exception;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -79,7 +80,7 @@ class TransferController extends Controller
         ),
         responses: [
             new OA\Response(response: 201, description: 'Transfer created successfully', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation or business error, e.g. the same wallet twice or an outdated snapshot. `data.transfer_id` means this transfer is already recorded.', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation or business error, e.g. the same wallet twice or an outdated snapshot. `data.transfer_id` only means that an id is taken, not that this transfer is recorded: look for it in `GET /transaction`.', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 403, description: 'No access to one of the wallets', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'Family wallet: '.self::KEY_VERSION_409_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 423, description: self::ROTATION_423_DOC, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -128,10 +129,12 @@ class TransferController extends Controller
 
             return response()->json(new BaseResponse(201, 'Transfer created successfully', $transfer), 201);
         } catch (UniqueConstraintViolationException) {
-            // The same request, sent twice at once: the other one passed the validation too.
+            // Taken since the validation, usually by the same request sent twice at once.
             return response()->json(new BaseResponse(400, 'Failed to create transfer', [
-                'transfer_id' => ['The transfer id has already been taken.'],
+                'transfer_id' => ['The transfer id or a transaction id has already been taken.'],
             ]), 400);
+        } catch (AuthorizationException $e) {
+            return response()->json(new BaseResponse(403, $e->getMessage()), 403);
         } catch (GeneralException $e) {
             return response()->json(new BaseResponse(400, $e->getMessage()), 400);
         } catch (Exception $e) {
@@ -202,6 +205,8 @@ class TransferController extends Controller
             return response()->json(new BaseResponse(200, 'Transfer updated successfully', $transfer), 200);
         } catch (TransferConflictException $e) {
             return response()->json(new BaseResponse(409, $e->getMessage(), ['revisions' => $e->currentRevisions]), 409);
+        } catch (AuthorizationException $e) {
+            return response()->json(new BaseResponse(403, $e->getMessage()), 403);
         } catch (GeneralException $e) {
             return response()->json(new BaseResponse(400, $e->getMessage()), 400);
         } catch (Exception $e) {
@@ -267,6 +272,8 @@ class TransferController extends Controller
             return response()->json(new BaseResponse(200, 'Transfer deleted successfully'), 200);
         } catch (TransferConflictException $e) {
             return response()->json(new BaseResponse(409, $e->getMessage(), ['revisions' => $e->currentRevisions]), 409);
+        } catch (AuthorizationException $e) {
+            return response()->json(new BaseResponse(403, $e->getMessage()), 403);
         } catch (GeneralException $e) {
             return response()->json(new BaseResponse(400, $e->getMessage()), 400);
         } catch (Exception $e) {

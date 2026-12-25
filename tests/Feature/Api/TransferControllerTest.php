@@ -3,11 +3,14 @@
 namespace Tests\Feature\Api;
 
 use App\Enums\RoleWallet;
+use App\Http\Middleware\TransferMiddleware;
 use App\Models\Category;
 use App\Models\FamilyKeyRotation;
+use App\Models\Transaction;
 use App\Models\TransactionType;
 use App\Models\User;
 use App\Models\Wallet;
+use App\Models\WalletAccess;
 use App\Models\WalletSnapshot;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -485,6 +488,89 @@ class TransferControllerTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.out.revision', 2)
             ->assertJsonPath('data.in.revision', 3);
+    }
+
+    public function test_the_transaction_endpoint_refuses_the_transfer_category_with_400(): void
+    {
+        $wallet = $this->walletOf($this->owner);
+        $spending = TransactionType::create(['name' => 'Spending']);
+        $food = Category::create(['name' => 'Food', 'transaction_types' => $spending->id]);
+        $write = [
+            'wallet' => $wallet->id,
+            'category' => $food->id,
+            'amount' => self::envelope($this->owner->id),
+            'balance' => self::envelope($this->owner->id),
+        ];
+        $id = self::clientId();
+        $new = $write + ['transaction_id' => $id, 'transaction_type' => $spending->id];
+        $message = 'The Transfer category is only for transfers, use /transaction/transfer';
+
+        $this->asUser($this->owner)->postJson('/api/transaction', ['category' => strtoupper(Category::TRANSFER_ID)] + $new)
+            ->assertBadRequest()->assertJsonPath('message', $message);
+        $snapshotId = $this->asUser($this->owner)->postJson('/api/transaction', $new)
+            ->assertSuccessful()->json('data.snapshot.id');
+        $this->asUser($this->owner)
+            ->putJson("/api/transaction/{$id}", ['category' => Category::TRANSFER_ID, 'snapshot_id' => $snapshotId, 'revision' => 2] + $write)
+            ->assertBadRequest()->assertJsonPath('message', $message);
+
+        $this->assertDatabaseMissing('transactions', ['categories' => Category::TRANSFER_ID]);
+    }
+
+    #[DataProvider('sides')]
+    public function test_a_wallet_id_that_is_not_a_uuid_returns_400(string $side): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $payload[$side]['wallet'] = 'not-a-uuid';
+
+        $this->transfer($payload)->assertBadRequest()->assertJsonPath('message', 'A valid Wallet ID is required!');
+    }
+
+    public function test_a_transfer_id_that_is_not_a_uuid_returns_400(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $created = $this->transfer($payload)->assertCreated();
+        $url = '/api/transaction/transfer/not-a-uuid';
+
+        $this->asUser($this->owner)->putJson($url, $this->change($payload, $created, 2))
+            ->assertBadRequest()->assertJsonPath('message', 'Transfer not found');
+        $this->asUser($this->owner)->deleteJson($url, $this->change($payload, $created, 1))
+            ->assertBadRequest()->assertJsonPath('message', 'Transfer not found');
+    }
+
+    public function test_both_sides_get_the_same_default_date_when_midnight_passes_in_between(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        unset($payload['transaction_date']);
+        $this->travelTo('2026-12-01 23:59:59 Asia/Jakarta');
+        Transaction::created(fn () => $this->travelTo('2026-12-02 00:00:01 Asia/Jakarta'));
+
+        $this->transfer($payload)->assertCreated()->assertJsonPath('data.transaction_date', '2026-12-01');
+
+        $this->assertSame(['2026-12-01', '2026-12-01'], Transaction::pluck('transaction_date')->all());
+    }
+
+    #[DataProvider('sides')]
+    public function test_access_revoked_after_the_route_check_still_stops_every_write(string $side): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $created = $this->transfer($payload)->assertCreated();
+        $next = $this->payload($from, $to);
+        $next['out']['snapshot_id'] = $created->json('data.out.snapshot.id');
+        $next['in']['snapshot_id'] = $created->json('data.in.snapshot.id');
+        // The route's check passed; the revocation lands before the service takes its locks.
+        $this->withoutMiddleware(TransferMiddleware::class);
+        WalletAccess::where('wallets', $payload[$side]['wallet'])->update(['is_active' => false]);
+
+        $this->transfer($next)->assertForbidden();
+        $this->asUser($this->owner)->putJson($this->url($payload), $this->change($payload, $created, 2))->assertForbidden();
+        $this->asUser($this->owner)->deleteJson($this->url($payload), $this->change($payload, $created, 1))->assertForbidden();
+
+        $this->assertDatabaseCount('transactions', 2);
+        $this->assertUntouched($payload);
     }
 
     private function url(array $payload): string

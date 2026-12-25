@@ -8,11 +8,15 @@ use App\Exceptions\TransferConflictException;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\TransactionType;
+use App\Models\Wallet;
 use App\Repositories\Transaction\TransactionRepository;
 use App\Repositories\Wallet\WalletRepository;
+use App\Repositories\WalletAccess\WalletAccessRepository;
 use App\Services\Wallet\WalletService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use LaravelEasyRepository\Service;
 
 class TransferServiceImplement extends Service implements TransferService
@@ -20,6 +24,7 @@ class TransferServiceImplement extends Service implements TransferService
     public function __construct(
         protected TransactionRepository $mainRepository,
         private readonly WalletRepository $walletRepository,
+        private readonly WalletAccessRepository $walletAccessRepository,
         private readonly WalletService $walletService,
     ) {}
 
@@ -31,8 +36,7 @@ class TransferServiceImplement extends Service implements TransferService
         ?string $transactionDate = null,
     ): array {
         return DB::transaction(function () use ($userId, $transferId, $out, $in, $transactionDate) {
-            // Both rows at once and in one order, so that A to B and B to A cannot deadlock.
-            $families = $this->walletRepository->lockWallets([$out['wallet'], $in['wallet']])
+            $families = $this->lockWallets($userId, $out, $in)
                 ->pluck('families')
                 ->filter()
                 ->unique();
@@ -43,7 +47,8 @@ class TransferServiceImplement extends Service implements TransferService
             }
 
             $sent = $this->recordSide($userId, $transferId, TransferDirection::Out, $out, $transactionDate);
-            $received = $this->recordSide($userId, $transferId, TransferDirection::In, $in, $transactionDate);
+            // The stored date, so that a defaulted one cannot differ when midnight passes in between.
+            $received = $this->recordSide($userId, $transferId, TransferDirection::In, $in, $sent['transaction']->transaction_date);
 
             return [
                 'transfer_id' => $transferId,
@@ -62,7 +67,7 @@ class TransferServiceImplement extends Service implements TransferService
         ?string $transactionDate = null,
     ): array {
         return DB::transaction(function () use ($userId, $transferId, $out, $in, $transactionDate) {
-            $stored = $this->lockSides($transferId, $out, $in, (int) $out['revision'] - 1, (int) $in['revision'] - 1);
+            $stored = $this->lockSides($userId, $transferId, $out, $in, (int) $out['revision'] - 1, (int) $in['revision'] - 1);
 
             $sides = [];
 
@@ -104,7 +109,7 @@ class TransferServiceImplement extends Service implements TransferService
     public function deleteTransfer(string $userId, string $transferId, array $out, array $in): void
     {
         DB::transaction(function () use ($userId, $transferId, $out, $in) {
-            $stored = $this->lockSides($transferId, $out, $in, (int) $out['revision'], (int) $in['revision']);
+            $stored = $this->lockSides($userId, $transferId, $out, $in, (int) $out['revision'], (int) $in['revision']);
 
             foreach (['out' => $out, 'in' => $in] as $direction => $side) {
                 $transaction = $stored[$direction];
@@ -122,6 +127,29 @@ class TransferServiceImplement extends Service implements TransferService
     }
 
     /**
+     * Lock both wallets, at once and in one order so that A to B and B to A cannot deadlock. The
+     * route's access check ran before any lock, so it is repeated here: access revoked since then
+     * must not let the write through.
+     *
+     * @param  array{wallet: string}  $out
+     * @param  array{wallet: string}  $in
+     * @return Collection<int, Wallet>
+     *
+     * @throws AuthorizationException
+     */
+    private function lockWallets(string $userId, array $out, array $in): Collection
+    {
+        $walletIds = [$out['wallet'], $in['wallet']];
+        $wallets = $this->walletRepository->lockWallets($walletIds);
+
+        if (! $this->walletAccessRepository->lockAccess($userId, $walletIds)) {
+            throw new AuthorizationException('You not authorized to do this action!');
+        }
+
+        return $wallets;
+    }
+
+    /**
      * Lock the wallets and then both sides, and check that they are what the caller built on. One
      * message for a transfer that does not exist and one of other wallets: they cannot be told apart.
      *
@@ -129,12 +157,18 @@ class TransferServiceImplement extends Service implements TransferService
      * @param  array{wallet: string}  $in
      * @return Collection<string, Transaction>
      *
+     * @throws AuthorizationException
      * @throws GeneralException
      * @throws TransferConflictException
      */
-    private function lockSides(string $transferId, array $out, array $in, int $outRevision, int $inRevision): Collection
+    private function lockSides(string $userId, string $transferId, array $out, array $in, int $outRevision, int $inRevision): Collection
     {
-        $this->walletRepository->lockWallets([$out['wallet'], $in['wallet']]);
+        // PostgreSQL rejects a query that compares a uuid column with anything else.
+        if (! Str::isUuid($transferId)) {
+            throw new GeneralException('Transfer not found');
+        }
+
+        $this->lockWallets($userId, $out, $in);
         $stored = $this->mainRepository->lockTransfer($transferId);
 
         if ($stored->get('out')?->walletTransaction?->wallets !== $out['wallet']

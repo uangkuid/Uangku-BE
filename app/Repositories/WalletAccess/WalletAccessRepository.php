@@ -25,6 +25,14 @@ interface WalletAccessRepository extends Repository
     public function isHasAccess(string $userId, string $walletId): bool;
 
     /**
+     * Check if a user has access to all these wallets, and keep it from being revoked until the
+     * caller's transaction ends.
+     *
+     * @param  list<string>  $walletIds  distinct ids
+     */
+    public function lockAccess(string $userId, array $walletIds): bool;
+
+    /**
      * Check if a user has access a wallet before.
      */
     public function isHasAccessBefore(string $userId, string $walletId): bool;
