@@ -73,6 +73,11 @@ class TransactionResource extends Resource
                 TextEntry::make('subCategory.name')->label(__('staffsus/transactions.fields.sub_category'))->placeholder(__('staffsus/transactions.fields.placeholder_empty')),
                 TextEntry::make('walletTransaction.wallets')->label(__('staffsus/transactions.fields.wallet_id'))->placeholder(__('staffsus/transactions.fields.placeholder_empty'))->copyable(),
                 TextEntry::make('walletTransaction.wallet.families')->label(__('staffsus/transactions.fields.family_id'))->placeholder(__('staffsus/transactions.fields.personal'))->copyable(),
+                TextEntry::make('transfer_id')->label(__('staffsus/transactions.fields.transfer_id'))->placeholder(__('staffsus/transactions.fields.placeholder_empty'))->copyable(),
+                TextEntry::make('transfer_direction')
+                    ->label(__('staffsus/transactions.fields.transfer_direction'))
+                    ->placeholder(__('staffsus/transactions.fields.placeholder_empty'))
+                    ->formatStateUsing(fn (string $state): string => __("staffsus/transactions.transfer_directions.{$state}")),
                 TextEntry::make('users')->label(__('staffsus/transactions.fields.user_id'))->copyable(),
                 TextEntry::make('deleted_at')->label(__('staffsus/transactions.fields.deleted_at'))->dateTime()->placeholder(__('staffsus/transactions.fields.placeholder_empty')),
                 TextEntry::make('amount')
@@ -115,6 +120,11 @@ class TransactionResource extends Resource
                     ->label(__('staffsus/transactions.fields.family_id'))
                     ->placeholder(__('staffsus/transactions.fields.personal'))
                     ->toggleable(),
+                TextColumn::make('transfer_id')
+                    ->label(__('staffsus/transactions.fields.transfer_id'))
+                    ->placeholder(__('staffsus/transactions.fields.placeholder_empty'))
+                    ->searchable()
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('amount')
                     ->label(__('staffsus/transactions.fields.amount'))
                     ->badge()

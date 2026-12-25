@@ -606,6 +606,15 @@ menambahkan snapshot dengan nomor terakhir + 1; `snapshot_id` yang bukan terakhi
 **Catatan transaksi.** Update transaksi selalu mengganti `note`: mengirim `description` kosong/null menghapus
 catatan (dulu catatan lama dipertahankan, padahal ia disegel untuk revisi lama dan tidak akan lolos verifikasi).
 
+**Transfer antar wallet.** Satu transfer adalah **dua transaksi** yang berbagi `transfer_id`: sisi `out` di wallet asal
+dan sisi `in` di wallet tujuan. Setiap sisi punya id, `amount`, `note`, revisi, dan snapshot sendiri, dengan konteks §4.3
+biasa untuk wallet-nya, dan disegel ke public key pemilik wallet itu. Karena itu transfer antara wallet personal dan
+family memakai dua kunci. `amount` disegel positif di kedua sisi; arahnya dari `transfer_direction`. Klien wajib menyegel
+nominal yang sama, karena server tidak bisa memeriksanya. Kedua sisi ditulis, diubah, dan dihapus bersamaan lewat
+`/transaction/transfer`; `PUT`/`DELETE /transaction/{id}` menolak satu sisi saja (`400`). Revisi kedua sisi bisa berbeda,
+karena rotasi family key hanya menyegel ulang sisi family. `transfer_id` dan `transfer_direction` disimpan plaintext dan
+tidak ikut dalam konteks envelope.
+
 **Tanggal transaksi.** `transactions.transaction_date` disimpan plaintext, seperti kategori dan `created_at`: server
 memakainya untuk filter dan urutan `GET /transaction`. Tanggal ini tidak ikut dalam konteks envelope, jadi tanda tangan
 penulis tidak melindunginya.
@@ -809,6 +818,7 @@ membuat data tidak terbaca.
 **Kunci tulis.** Selama rotasi aktif, penulisan data family dijawab `423` dengan `data.expires_at`:
 
 - `POST /transaction`, `PUT /transaction/{id}`, `DELETE /transaction/{id}` untuk wallet family;
+- `POST /transaction/transfer` serta `PUT` dan `DELETE /transaction/transfer/{id}` kalau salah satu wallet-nya wallet family;
 - `POST /wallet` dengan `family_id`, `PUT /wallet/{id}`, dan `POST /wallet/{id}/status` untuk wallet family;
 - `PUT /family/{id}`, `PUT /family/{id}/profile`, `POST /family/{id}/invite`, `POST /family/{id}/member-key`,
   `POST /family/{id}/my-key`, dan `PUT /family/{id}/secret`;
@@ -1089,10 +1099,13 @@ flowchart LR
 | `POST /wallet`                          | `{ id, name (env), amount (env), family_id?, key_version? }`                                                                                 | wallet + `revision: 1`                                                        |
 | `GET /wallet`                           | `?family_id=` (hanya wallet family itu; tanpa = wallet personal)                                                               | item + `family_id`, `key_version` (null untuk personal), `role`; `meta.total_page` = jumlah halaman |
 | `PUT /wallet/{id}` (admin wallet)       | `{ name (env), amount (env), revision, key_version? }` — keduanya disegel untuk revisi baru                                                  | `{ id, revision }`; `409` + `data.revision`                                   |
-| `GET /transaction`                      | `?start_date, end_date, family_id?, wallet_id?, per_page ≤ 100, page, ...` — tanpa `family_id` = yang dicatat pemanggil; dengan `family_id` = yang dicatat siapa pun di wallet family itu yang bisa diakses pemanggil | item + `recorded_by` (pencatat), `users` (yang terakhir membuat/mengubah; rotasi key tidak mengubahnya, jadi penanda tangan envelope dibaca dari `kid`), `sub_categories` (null juga bila pemanggil tidak punya akses ke subkategori itu), `wallet: { id, name, family_id, key_version }` (dua terakhir null untuk personal) |
+| `GET /transaction`                      | `?start_date, end_date, family_id?, wallet_id?, per_page ≤ 100, page, ...` — tanpa `family_id` = yang dicatat pemanggil; dengan `family_id` = yang dicatat siapa pun di wallet family itu yang bisa diakses pemanggil | item + `recorded_by` (pencatat), `users` (yang terakhir membuat/mengubah; rotasi key tidak mengubahnya, jadi penanda tangan envelope dibaca dari `kid`), `sub_categories` (null juga bila pemanggil tidak punya akses ke subkategori itu), `wallet: { id, name, family_id, key_version }` (dua terakhir null untuk personal), `transfer` (null, atau `{ id, direction, counterpart: { transaction_id, wallet_id } }`; `counterpart` null bila pemanggil tidak punya akses ke wallet lawannya) |
 | `POST /transaction`                     | `{ transaction_id, wallet, category, amount (env), description? (env), balance (env), snapshot_id, transaction_date?, ... }` — `transaction_date` (`YYYY-MM-DD`, default hari ini WIB); `snapshot_id` (snapshot terakhir wallet) boleh dikosongkan hanya bila wallet belum punya snapshot | transaksi + `revision: 1` + `snapshot: { id, revision }`                      |
 | `PUT /transaction/{id}`                 | `{ wallet, category, amount (env), description? (env, kosong = hapus), balance (env), snapshot_id, revision, transaction_date? (kosong = tetap), sub_category_id? (tidak dikirim = tetap, `null` = hapus), ... }` | transaksi; `409` + `data.revision`                                            |
 | `DELETE /transaction/{id}`              | `{ wallet, snapshot_id, balance (env) }`                                                                                       | ok                                                                            |
+| `POST /transaction/transfer`            | `{ transfer_id, transaction_date?, key_version?, out, in }`, tiap sisi `{ transaction_id, wallet, amount (env), description? (env), snapshot_id, balance (env) }` | `{ transfer_id, transaction_date, out, in }`, tiap sisi `{ transaction_id, wallet, revision, snapshot: { id, revision } }`; `400` + `data.transfer_id` bila sudah tercatat |
+| `PUT /transaction/transfer/{id}`        | `{ transaction_date? (kosong = tetap), key_version?, out, in }`, tiap sisi `{ wallet, amount (env), description? (env, kosong = hapus), revision, snapshot_id, balance (env) }` — `revision` = tersimpan + 1 untuk sisi itu; wallet tidak bisa diganti | seperti `POST`; `409` + `data.revisions: { out, in }` |
+| `DELETE /transaction/transfer/{id}`     | `{ key_version?, out, in }`, tiap sisi `{ wallet, revision, snapshot_id, balance (env) }` — `revision` = yang tersimpan, **bukan** + 1 | ok; `409` + `data.revisions: { out, in }` |
 | `POST /auth/pin/init`                   | (auth)                                                                                                                         | mulai sesi OTP                                                                |
 | `POST /auth/pin`                        | `{ pin, pin_confirmation, otp, uuid }` (throttle 5/menit)                                                                      | ok                                                                            |
 | `POST /auth/pin/verify`                 | `{ pin }` (throttle 5/menit)                                                                                                   | ok                                                                            |

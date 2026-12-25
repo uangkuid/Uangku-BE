@@ -5,6 +5,7 @@ namespace App\Repositories\Transaction;
 use App\Enums\TransferDirection;
 use App\Exceptions\RevisionConflictException;
 use App\Models\Transaction;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use LaravelEasyRepository\Implementations\Eloquent;
@@ -136,6 +137,19 @@ class TransactionRepositoryImplement extends Eloquent implements TransactionRepo
     public function isTransfer(string $id): bool
     {
         return $this->model->whereKey($id)->whereNotNull('transfer_id')->exists();
+    }
+
+    /**
+     * Lock both sides of a transfer until the caller's transaction ends.
+     */
+    public function lockTransfer(string $transferId): Collection
+    {
+        return $this->model
+            ->with('walletTransaction')
+            ->where('transfer_id', $transferId)
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('transfer_direction');
     }
 
     /**

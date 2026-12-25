@@ -202,5 +202,7 @@ Route::controller(TransactionController::class)->middleware(['auth:api', 'token.
 Route::controller(TransferController::class)->prefix('transaction/transfer')->middleware(['auth:api', 'token.access'])->group(function () {
     Route::middleware(['transfer', 'family.writable:input-transfer,versioned'])->group(function () {
         Route::post('/', 'store');
+        Route::put('{id}', 'update');
+        Route::delete('{id}', 'destroy');
     });
 });

@@ -4,12 +4,14 @@ namespace App\Services\Transfer;
 
 use App\Enums\TransferDirection;
 use App\Exceptions\GeneralException;
+use App\Exceptions\TransferConflictException;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\TransactionType;
 use App\Repositories\Transaction\TransactionRepository;
 use App\Repositories\Wallet\WalletRepository;
 use App\Services\Wallet\WalletService;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
 
@@ -52,6 +54,103 @@ class TransferServiceImplement extends Service implements TransferService
         });
     }
 
+    public function updateTransfer(
+        string $userId,
+        string $transferId,
+        array $out,
+        array $in,
+        ?string $transactionDate = null,
+    ): array {
+        return DB::transaction(function () use ($userId, $transferId, $out, $in, $transactionDate) {
+            $stored = $this->lockSides($transferId, $out, $in, (int) $out['revision'] - 1, (int) $in['revision'] - 1);
+
+            $sides = [];
+
+            foreach (['out' => $out, 'in' => $in] as $direction => $side) {
+                $transaction = $stored[$direction];
+
+                $this->mainRepository->updateTransaction(
+                    id: $transaction->id,
+                    userId: $userId,
+                    categoryId: Category::TRANSFER_ID,
+                    amount: $side['amount'],
+                    revision: (int) $side['revision'],
+                    description: $side['description'] ?? null,
+                    transactionDate: $transactionDate,
+                );
+
+                $this->walletService->updateWalletTransaction(
+                    id: $transaction->walletTransaction->id,
+                    amount: $side['amount'],
+                    userId: $userId,
+                );
+
+                $sides[$direction] = $this->sideWithSnapshot(
+                    $transaction->id,
+                    $transaction->walletTransaction->id,
+                    (int) $side['revision'],
+                    $side,
+                );
+            }
+
+            return [
+                'transfer_id' => $transferId,
+                'transaction_date' => $transactionDate ?? $stored['out']->transaction_date,
+                ...$sides,
+            ];
+        });
+    }
+
+    public function deleteTransfer(string $userId, string $transferId, array $out, array $in): void
+    {
+        DB::transaction(function () use ($userId, $transferId, $out, $in) {
+            $stored = $this->lockSides($transferId, $out, $in, (int) $out['revision'], (int) $in['revision']);
+
+            foreach (['out' => $out, 'in' => $in] as $direction => $side) {
+                $transaction = $stored[$direction];
+
+                $this->mainRepository->deleteTransaction($transaction->id);
+                $this->walletService->deleteWalletTransaction(id: $transaction->walletTransaction->id, userId: $userId);
+                $this->walletService->createWalletSnapshot(
+                    wallet: $side['wallet'],
+                    walletTransaction: $transaction->walletTransaction->id,
+                    balance: $side['balance'],
+                    snapshotId: $side['snapshot_id'],
+                );
+            }
+        });
+    }
+
+    /**
+     * Lock the wallets and then both sides, and check that they are what the caller built on. One
+     * message for a transfer that does not exist and one of other wallets: they cannot be told apart.
+     *
+     * @param  array{wallet: string}  $out
+     * @param  array{wallet: string}  $in
+     * @return Collection<string, Transaction>
+     *
+     * @throws GeneralException
+     * @throws TransferConflictException
+     */
+    private function lockSides(string $transferId, array $out, array $in, int $outRevision, int $inRevision): Collection
+    {
+        $this->walletRepository->lockWallets([$out['wallet'], $in['wallet']]);
+        $stored = $this->mainRepository->lockTransfer($transferId);
+
+        if ($stored->get('out')?->walletTransaction?->wallets !== $out['wallet']
+            || $stored->get('in')?->walletTransaction?->wallets !== $in['wallet']) {
+            throw new GeneralException('Transfer not found');
+        }
+
+        $revisions = ['out' => (int) $stored['out']->revision, 'in' => (int) $stored['in']->revision];
+
+        if ($revisions !== ['out' => $outRevision, 'in' => $inRevision]) {
+            throw new TransferConflictException($revisions);
+        }
+
+        return $stored;
+    }
+
     /**
      * @param  array{transaction_id: string, wallet: string, amount: string, description?: ?string, snapshot_id?: ?string, balance: string}  $side
      * @return array{transaction: Transaction, side: array<string, mixed>}
@@ -85,21 +184,34 @@ class TransferServiceImplement extends Service implements TransferService
             transactionId: $transaction->id,
         );
 
+        return [
+            'transaction' => $transaction,
+            'side' => $this->sideWithSnapshot($transaction->id, $walletTransaction->id, 1, $side),
+        ];
+    }
+
+    /**
+     * Add the wallet's next balance snapshot and describe the written side for the response.
+     *
+     * @param  array{wallet: string, balance: string, snapshot_id?: ?string}  $side
+     * @return array{transaction_id: string, wallet: string, revision: int, snapshot: array{id: string, revision: int}}
+     *
+     * @throws GeneralException
+     */
+    private function sideWithSnapshot(string $transactionId, string $walletTransactionId, int $revision, array $side): array
+    {
         $snapshot = $this->walletService->createWalletSnapshot(
             wallet: $side['wallet'],
-            walletTransaction: $walletTransaction->id,
+            walletTransaction: $walletTransactionId,
             balance: $side['balance'],
             snapshotId: $side['snapshot_id'] ?? null,
         );
 
         return [
-            'transaction' => $transaction,
-            'side' => [
-                'transaction_id' => $transaction->id,
-                'wallet' => $side['wallet'],
-                'revision' => 1,
-                'snapshot' => ['id' => $snapshot->id, 'revision' => $snapshot->revision],
-            ],
+            'transaction_id' => $transactionId,
+            'wallet' => $side['wallet'],
+            'revision' => $revision,
+            'snapshot' => ['id' => $snapshot->id, 'revision' => $snapshot->revision],
         ];
     }
 }

@@ -48,6 +48,8 @@ berlaku untuk:
 
 - middleware `wallet`, `wallet-admin`, dan `transaction` (403; yang terakhir menjaga `POST /transaction` serta
   `PUT`/`DELETE /transaction/{id}`);
+- middleware `transfer` (403), yang menjaga `/transaction/transfer`: akses ke **kedua** wallet wajib. Transfer yang salah
+  satu wallet-nya tidak lagi bisa diakses karena itu tidak bisa diubah atau dihapus;
 - daftar `GET /wallet`, `GET /wallet/{id}/member`, dan `GET /transaction`;
 - pemeriksaan "berbagi workspace" di `GET /user/{id}/keys`.
 

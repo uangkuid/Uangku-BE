@@ -271,6 +271,268 @@ class TransferControllerTest extends TestCase
         $this->assertSame(2, WalletSnapshot::count());
     }
 
+    public function test_the_list_names_the_other_side_of_a_transfer(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to, ['transaction_date' => '2026-12-01']);
+        $this->transfer($payload)->assertCreated();
+
+        $items = $this->listed($this->owner);
+
+        $this->assertCount(2, $items);
+        $this->assertSame([
+            'id' => $payload['transfer_id'],
+            'direction' => 'out',
+            'counterpart' => ['transaction_id' => $payload['in']['transaction_id'], 'wallet_id' => $to->id],
+        ], $items[$payload['out']['transaction_id']]['transfer']);
+        $this->assertSame([
+            'id' => $payload['transfer_id'],
+            'direction' => 'in',
+            'counterpart' => ['transaction_id' => $payload['out']['transaction_id'], 'wallet_id' => $from->id],
+        ], $items[$payload['in']['transaction_id']]['transfer']);
+    }
+
+    public function test_the_list_hides_a_personal_wallet_from_other_family_members(): void
+    {
+        $personal = $this->walletOf($this->owner);
+        $shared = $this->walletOf($this->owner, true);
+        $this->giveWalletAccess($this->member, $shared);
+        $payload = $this->payload($personal, $shared, ['transaction_date' => '2026-12-01', 'key_version' => 1]);
+        $this->transfer($payload)->assertCreated();
+
+        $items = $this->listed($this->member, ['family_id' => $this->family->id]);
+
+        $this->assertSame([$payload['in']['transaction_id']], array_keys($items));
+        $this->assertSame(
+            ['id' => $payload['transfer_id'], 'direction' => 'in', 'counterpart' => null],
+            $items[$payload['in']['transaction_id']]['transfer'],
+        );
+    }
+
+    public function test_an_update_changes_both_sides_and_adds_a_snapshot_to_each_wallet(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to, ['transaction_date' => '2026-12-01']);
+        $created = $this->transfer($payload)->assertCreated();
+        $change = $this->change($payload, $created, 2) + ['transaction_date' => '2026-12-02'];
+
+        $this->asUser($this->owner)->putJson($this->url($payload), $change)
+            ->assertOk()
+            ->assertJsonPath('data.transaction_date', '2026-12-02')
+            ->assertJsonPath('data.out.revision', 2)
+            ->assertJsonPath('data.in.snapshot.revision', 2);
+
+        foreach (['out', 'in'] as $side) {
+            $id = $payload[$side]['transaction_id'];
+            $this->assertDatabaseHas('transactions', [
+                'id' => $id,
+                'amount' => $change[$side]['amount'],
+                'transaction_date' => '2026-12-02',
+                'categories' => Category::TRANSFER_ID,
+                'revision' => 2,
+            ]);
+            $this->assertDatabaseHas('wallet_transactions', ['transaction_id' => $id, 'amount' => $change[$side]['amount']]);
+            $this->assertDatabaseHas('wallet_snapshots', [
+                'wallet' => $payload[$side]['wallet'],
+                'balance' => $change[$side]['balance'],
+                'revision' => 2,
+            ]);
+        }
+    }
+
+    public function test_an_update_without_a_date_keeps_the_stored_one(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to, ['transaction_date' => '2026-12-01']);
+        $created = $this->transfer($payload)->assertCreated();
+
+        $this->asUser($this->owner)->putJson($this->url($payload), $this->change($payload, $created, 2))
+            ->assertOk()
+            ->assertJsonPath('data.transaction_date', '2026-12-01');
+
+        $this->assertDatabaseHas('transactions', ['id' => $payload['in']['transaction_id'], 'transaction_date' => '2026-12-01']);
+    }
+
+    #[DataProvider('sides')]
+    public function test_a_wrong_revision_on_either_side_changes_nothing_and_returns_409(string $side): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $created = $this->transfer($payload)->assertCreated();
+        $change = $this->change($payload, $created, 2);
+        $change[$side]['revision'] = 3;
+        $removal = $this->change($payload, $created, 1);
+        $removal[$side]['revision'] = 2;
+
+        $this->asUser($this->owner)->putJson($this->url($payload), $change)
+            ->assertConflict()
+            ->assertJsonPath('data.revisions', ['out' => 1, 'in' => 1]);
+        $this->asUser($this->owner)->deleteJson($this->url($payload), $removal)
+            ->assertConflict()
+            ->assertJsonPath('data.revisions', ['out' => 1, 'in' => 1]);
+
+        $this->assertUntouched($payload);
+    }
+
+    public function test_a_delete_removes_both_sides_and_adds_a_snapshot_to_each_wallet(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to, ['transaction_date' => '2026-12-01']);
+        $created = $this->transfer($payload)->assertCreated();
+        $removal = $this->change($payload, $created, 1);
+
+        $this->asUser($this->owner)->deleteJson($this->url($payload), $removal)->assertOk();
+
+        foreach (['out', 'in'] as $side) {
+            $this->assertSoftDeleted('transactions', ['id' => $payload[$side]['transaction_id']]);
+            $this->assertSoftDeleted('wallet_transactions', [
+                'transaction_id' => $payload[$side]['transaction_id'],
+                'deleted_by' => $this->owner->id,
+            ]);
+            $this->assertDatabaseHas('wallet_snapshots', [
+                'wallet' => $payload[$side]['wallet'],
+                'balance' => $removal[$side]['balance'],
+                'revision' => 2,
+            ]);
+        }
+        $this->assertSame([], $this->listed($this->owner));
+        $this->transfer($payload)->assertBadRequest()->assertJsonStructure(['data' => ['transfer_id']]);
+    }
+
+    #[DataProvider('sides')]
+    public function test_an_outdated_snapshot_on_either_side_leaves_a_transfer_as_it_was(string $side): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $created = $this->transfer($payload)->assertCreated();
+        $change = $this->change($payload, $created, 2);
+        $change[$side]['snapshot_id'] = self::clientId();
+        $removal = $this->change($payload, $created, 1);
+        $removal[$side]['snapshot_id'] = self::clientId();
+        $message = 'Snapshot not found or does not match the last snapshot';
+
+        $this->asUser($this->owner)->putJson($this->url($payload), $change)
+            ->assertBadRequest()->assertJsonPath('message', $message);
+        $this->asUser($this->owner)->deleteJson($this->url($payload), $removal)
+            ->assertBadRequest()->assertJsonPath('message', $message);
+
+        $this->assertUntouched($payload);
+    }
+
+    public function test_naming_other_wallets_than_those_of_the_transfer_returns_400(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $created = $this->transfer($payload)->assertCreated();
+        $swapped = fn (int $revision): array => [
+            'out' => $this->change($payload, $created, $revision)['in'],
+            'in' => $this->change($payload, $created, $revision)['out'],
+        ];
+
+        $this->asUser($this->owner)->putJson($this->url($payload), $swapped(2))
+            ->assertBadRequest()->assertJsonPath('message', 'Transfer not found');
+        $this->asUser($this->owner)->deleteJson($this->url($payload), $swapped(1))
+            ->assertBadRequest()->assertJsonPath('message', 'Transfer not found');
+
+        $this->assertUntouched($payload);
+    }
+
+    public function test_someone_without_access_to_the_personal_side_cannot_change_or_delete_a_transfer(): void
+    {
+        $personal = $this->walletOf($this->owner);
+        $shared = $this->walletOf($this->owner, true);
+        $this->giveWalletAccess($this->member, $shared);
+        $payload = $this->payload($personal, $shared, ['key_version' => 1]);
+        $created = $this->transfer($payload)->assertCreated();
+
+        $this->asUser($this->member)
+            ->putJson($this->url($payload), ['key_version' => 1] + $this->change($payload, $created, 2))
+            ->assertForbidden();
+        $this->asUser($this->member)
+            ->deleteJson($this->url($payload), ['key_version' => 1] + $this->change($payload, $created, 1))
+            ->assertForbidden();
+
+        $this->assertUntouched($payload);
+    }
+
+    public function test_a_key_rotation_re_seals_only_the_family_side_and_the_transfer_can_still_be_changed(): void
+    {
+        $personal = $this->walletOf($this->owner);
+        $shared = $this->walletOf($this->owner, true);
+        $payload = $this->payload($personal, $shared, ['key_version' => 1]);
+        $created = $this->transfer($payload)->assertCreated();
+
+        $this->rotateFamilyKey($this->owner, $this->family, [[
+            'user_id' => $this->owner->id,
+            'wrapped_private_key' => self::envelope($this->owner->id),
+            'recipient_public_key' => $this->recipientKey($this->owner),
+        ]], self::rsaPublicKey('b'))->assertOk();
+
+        $this->assertDatabaseHas('transactions', [
+            'id' => $payload['out']['transaction_id'], 'amount' => $payload['out']['amount'], 'revision' => 1,
+        ]);
+        $this->assertDatabaseHas('wallet_transactions', [
+            'transaction_id' => $payload['out']['transaction_id'], 'amount' => $payload['out']['amount'],
+        ]);
+        $this->assertDatabaseHas('transactions', ['id' => $payload['in']['transaction_id'], 'revision' => 2]);
+        $this->assertDatabaseMissing('transactions', ['amount' => $payload['in']['amount']]);
+
+        $change = $this->change($payload, $created, 2);
+        $change['in']['revision'] = 3;
+        $change['in']['snapshot_id'] = WalletSnapshot::where('wallet', $shared->id)->where('revision', 2)->value('id');
+
+        $this->asUser($this->owner)->putJson($this->url($payload), ['key_version' => 2] + $change)
+            ->assertOk()
+            ->assertJsonPath('data.out.revision', 2)
+            ->assertJsonPath('data.in.revision', 3);
+    }
+
+    private function url(array $payload): string
+    {
+        return "/api/transaction/transfer/{$payload['transfer_id']}";
+    }
+
+    /**
+     * The body of the next write to a recorded transfer, with new envelopes and $revision on both sides.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function change(array $payload, TestResponse $created, int $revision): array
+    {
+        $side = fn (string $side): array => [
+            'wallet' => $payload[$side]['wallet'],
+            'amount' => self::envelope($this->owner->id, '30000'),
+            'balance' => self::envelope($this->owner->id, '70000'),
+            'snapshot_id' => $created->json("data.{$side}.snapshot.id"),
+            'revision' => $revision,
+        ];
+
+        return ['out' => $side('out'), 'in' => $side('in')];
+    }
+
+    /** @return array<string, array<string, mixed>> the listed transactions of December 1st, by id */
+    private function listed(User $user, array $query = []): array
+    {
+        return $this->asUser($user)
+            ->getJson('/api/transaction?'.http_build_query(['start_date' => '2026-12-01', 'end_date' => '2026-12-01'] + $query))
+            ->assertOk()
+            ->collect('data')
+            ->keyBy('id')
+            ->all();
+    }
+
+    /** Both sides are stored as they were recorded, and no wallet got another snapshot. */
+    private function assertUntouched(array $payload): void
+    {
+        foreach (['out', 'in'] as $side) {
+            $stored = ['amount' => $payload[$side]['amount'], 'deleted_at' => null];
+            $this->assertDatabaseHas('transactions', $stored + ['id' => $payload[$side]['transaction_id'], 'revision' => 1]);
+            $this->assertDatabaseHas('wallet_transactions', $stored + ['transaction_id' => $payload[$side]['transaction_id']]);
+        }
+
+        $this->assertSame(2, WalletSnapshot::count());
+    }
+
     private function walletOf(User $user, bool $shared = false): Wallet
     {
         $wallet = $this->createWallet($user, $shared ? $this->family : null);

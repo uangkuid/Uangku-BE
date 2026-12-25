@@ -13,6 +13,8 @@ return [
         'wallet_id' => 'ID Wallet',
         'family_id' => 'ID Family',
         'personal' => 'Personal',
+        'transfer_id' => 'ID Transfer',
+        'transfer_direction' => 'Sisi Transfer',
         'user_id' => 'ID Pengguna',
         'deleted_at' => 'Dihapus Pada',
         'amount' => 'Jumlah',
@@ -25,6 +27,10 @@ return [
     'statuses' => [
         'deleted' => 'Dihapus',
         'active' => 'Aktif',
+    ],
+    'transfer_directions' => [
+        'out' => 'Keluar (wallet asal)',
+        'in' => 'Masuk (wallet tujuan)',
     ],
     'filters' => [
         'type' => 'Tipe',
