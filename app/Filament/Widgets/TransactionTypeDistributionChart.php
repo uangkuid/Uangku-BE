@@ -28,6 +28,11 @@ class TransactionTypeDistributionChart extends ChartWidget
         return __('staffsus/dashboard.transaction_type_distribution.heading');
     }
 
+    public function getDescription(): string|Htmlable|null
+    {
+        return filled($this->getCachedData()['labels']) ? null : __('staffsus/dashboard.transaction_type_distribution.empty');
+    }
+
     protected function getData(): array
     {
         // Query builder langsung (bukan model Transaction) supaya tidak bentrok
@@ -44,7 +49,7 @@ class TransactionTypeDistributionChart extends ChartWidget
                 [
                     'label' => __('staffsus/dashboard.transaction_type_distribution.series'),
                     'data' => $rows->values()->all(),
-                    'backgroundColor' => ['#3b82f6', '#ef4444', '#f59e0b', '#10b981'],
+                    'backgroundColor' => ['#276389', '#65597b', '#88511e', '#306a42'],
                 ],
             ],
             'labels' => $rows->keys()->all(),

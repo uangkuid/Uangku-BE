@@ -21,8 +21,8 @@ return [
         'note' => 'Catatan',
         'status' => 'Status',
         'placeholder_empty' => '—',
-        'encrypted_zero_knowledge' => '🔒 Terenkripsi (zero-knowledge)',
-        'encrypted_short' => '🔒 terenkripsi',
+        'encrypted_zero_knowledge' => 'Terenkripsi (zero-knowledge)',
+        'encrypted_short' => 'terenkripsi',
     ],
     'statuses' => [
         'deleted' => 'Dihapus',
@@ -39,4 +39,5 @@ return [
         'from' => 'Dari',
         'until' => 'Sampai',
     ],
+    'empty_description' => 'Transaksi muncul di sini setelah pengguna mencatatnya di aplikasi. Longgarkan filter jika Anda mengharapkan ada data.',
 ];

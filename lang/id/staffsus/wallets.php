@@ -18,7 +18,7 @@ return [
         'updated_at' => 'Terakhir Diubah',
         'name' => 'Nama',
         'amount' => 'Jumlah',
-        'encrypted_zero_knowledge' => '🔒 Terenkripsi (zero-knowledge)',
+        'encrypted_zero_knowledge' => 'Terenkripsi (zero-knowledge)',
     ],
     'filters' => [
         'type_personal' => 'Personal',

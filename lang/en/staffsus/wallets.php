@@ -18,7 +18,7 @@ return [
         'updated_at' => 'Last Modified',
         'name' => 'Name',
         'amount' => 'Amount',
-        'encrypted_zero_knowledge' => '🔒 Encrypted (zero-knowledge)',
+        'encrypted_zero_knowledge' => 'Encrypted (zero-knowledge)',
     ],
     'filters' => [
         'type_personal' => 'Personal',

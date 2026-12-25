@@ -13,7 +13,7 @@ return [
         'created_at' => 'Dibuat Pada',
         'updated_at' => 'Terakhir Diubah',
         'name' => 'Nama',
-        'encrypted_zero_knowledge' => '🔒 Terenkripsi (zero-knowledge)',
+        'encrypted_zero_knowledge' => 'Terenkripsi (zero-knowledge)',
     ],
     'members' => [
         'fields' => [

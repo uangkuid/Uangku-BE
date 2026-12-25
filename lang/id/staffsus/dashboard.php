@@ -19,5 +19,6 @@ return [
     'transaction_type_distribution' => [
         'heading' => 'Distribusi Transaksi per Tipe (30 Hari Terakhir)',
         'series' => 'Jumlah Transaksi',
+        'empty' => 'Belum ada transaksi dalam 30 hari terakhir.',
     ],
 ];

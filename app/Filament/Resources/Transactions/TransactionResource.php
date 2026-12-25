@@ -95,6 +95,7 @@ class TransactionResource extends Resource
     {
         return $table
             ->defaultSort('created_at', 'desc')
+            ->emptyStateDescription(__('staffsus/transactions.empty_description'))
             ->modifyQueryUsing(fn (Builder $query) => $query->with(['walletTransaction.wallet']))
             ->columns([
                 TextColumn::make('created_at')

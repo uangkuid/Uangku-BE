@@ -19,5 +19,6 @@ return [
     'transaction_type_distribution' => [
         'heading' => 'Transaction Distribution by Type (Last 30 Days)',
         'series' => 'Number of Transactions',
+        'empty' => 'No transactions in the last 30 days.',
     ],
 ];

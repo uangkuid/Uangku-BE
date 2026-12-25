@@ -84,12 +84,12 @@
 
     /* Label/Medium; wraps between words only, never inside one. */
     .uk-rail-label {
-        max-width: 88px;
-        padding-inline: 4px;
+        max-width: 100%;
+        padding-inline: 2px;
         font-size: 12px;
         line-height: 16px;
         font-weight: 500;
-        letter-spacing: 0.1px;
+        letter-spacing: 0;
         text-wrap: balance;
     }
 

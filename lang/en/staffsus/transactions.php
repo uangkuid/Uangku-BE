@@ -21,8 +21,8 @@ return [
         'note' => 'Note',
         'status' => 'Status',
         'placeholder_empty' => '—',
-        'encrypted_zero_knowledge' => '🔒 Encrypted (zero-knowledge)',
-        'encrypted_short' => '🔒 encrypted',
+        'encrypted_zero_knowledge' => 'Encrypted (zero-knowledge)',
+        'encrypted_short' => 'encrypted',
     ],
     'statuses' => [
         'deleted' => 'Deleted',
@@ -39,4 +39,5 @@ return [
         'from' => 'From',
         'until' => 'Until',
     ],
+    'empty_description' => 'Transactions appear here once users record them in the app. Widen the filters if you expected some.',
 ];

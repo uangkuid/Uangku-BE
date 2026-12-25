@@ -57,6 +57,7 @@ class SystemConfigResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->emptyStateDescription(__('staffsus/system_configs.empty_description'))
             ->columns([
                 TextColumn::make('id')
                     ->label(__('staffsus/system_configs.fields.id'))

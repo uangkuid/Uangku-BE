@@ -13,7 +13,7 @@ return [
         'created_at' => 'Created At',
         'updated_at' => 'Last Modified',
         'name' => 'Name',
-        'encrypted_zero_knowledge' => '🔒 Encrypted (zero-knowledge)',
+        'encrypted_zero_knowledge' => 'Encrypted (zero-knowledge)',
     ],
     'members' => [
         'fields' => [

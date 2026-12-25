@@ -4,8 +4,6 @@ namespace App\Providers\Filament;
 
 use App\Filament\Pages\Auth\EditStaffProfile;
 use App\Filament\Pages\Dashboard;
-use App\Filament\Widgets\AccountWidget;
-use App\Filament\Widgets\FilamentInfoWidget;
 use App\Livewire\StaffsusSidebar;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
@@ -70,10 +68,6 @@ class StaffsusPanelProvider extends PanelProvider
                 Dashboard::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
-            ->widgets([
-                AccountWidget::class,
-                FilamentInfoWidget::class,
-            ])
             ->middleware([
                 EncryptCookies::class,
                 AddQueuedCookiesToResponse::class,

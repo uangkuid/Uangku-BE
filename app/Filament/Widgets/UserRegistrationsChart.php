@@ -61,8 +61,8 @@ class UserRegistrationsChart extends ChartWidget
                 [
                     'label' => __('staffsus/dashboard.user_registrations.series'),
                     'data' => $values,
-                    'borderColor' => '#3b82f6',
-                    'backgroundColor' => 'rgba(59, 130, 246, 0.1)',
+                    'borderColor' => '#276389',
+                    'backgroundColor' => 'rgba(39, 99, 137, 0.1)',
                     'fill' => true,
                 ],
             ],

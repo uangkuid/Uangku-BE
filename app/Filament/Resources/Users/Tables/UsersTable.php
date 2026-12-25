@@ -31,6 +31,7 @@ class UsersTable
                 TextColumn::make('id')
                     ->label(__('staffsus/users.fields.id'))
                     ->searchable()
+                    ->visibleFrom('md')
                     ->toggleable(),
                 ImageColumn::make('avatar')
                     ->disk('minio')
