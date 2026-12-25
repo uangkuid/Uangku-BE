@@ -167,6 +167,36 @@ class TransferControllerTest extends TestCase
         $this->assertDatabaseCount('transactions', 2);
     }
 
+    public function test_using_the_same_transaction_id_for_both_sides_returns_400(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $payload['in']['transaction_id'] = $payload['out']['transaction_id'];
+
+        $this->transfer($payload)
+            ->assertBadRequest()
+            ->assertJsonStructure(['data' => ['in.transaction_id']]);
+
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertDatabaseCount('wallet_snapshots', 0);
+    }
+
+    public function test_wallets_in_different_families_return_400_even_when_the_caller_can_access_both(): void
+    {
+        $from = $this->walletOf($this->owner, true);
+        $otherFamily = $this->createFamily($this->owner);
+        $to = $this->createWallet($this->owner, $otherFamily);
+
+        $this->transfer($this->payload($from, $to, ['key_version' => 1]))
+            ->assertBadRequest()
+            ->assertJsonPath('message', 'Both family wallets must belong to the same family');
+
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertDatabaseCount('wallet_snapshots', 0);
+    }
+
     public function test_missing_fields_return_400_naming_both_sides(): void
     {
         [$from, $to] = $this->personalWallets();
@@ -295,6 +325,21 @@ class TransferControllerTest extends TestCase
         ], $items[$payload['in']['transaction_id']]['transfer']);
     }
 
+    public function test_filtering_the_list_by_wallet_still_names_the_accessible_counterpart(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to, ['transaction_date' => '2026-12-01']);
+        $this->transfer($payload)->assertCreated();
+
+        $items = $this->listed($this->owner, ['wallet_id' => $from->id]);
+
+        $this->assertSame([$payload['out']['transaction_id']], array_keys($items));
+        $this->assertSame(
+            ['transaction_id' => $payload['in']['transaction_id'], 'wallet_id' => $to->id],
+            $items[$payload['out']['transaction_id']]['transfer']['counterpart'],
+        );
+    }
+
     public function test_the_list_hides_a_personal_wallet_from_other_family_members(): void
     {
         $personal = $this->walletOf($this->owner);
@@ -377,6 +422,31 @@ class TransferControllerTest extends TestCase
         $this->assertUntouched($payload);
     }
 
+    /** @return array<string, array{string, int, int}> */
+    public static function revisionsBelowMinimum(): array
+    {
+        return [
+            'update with stored revision' => ['PUT', 2, 1],
+            'delete with revision zero' => ['DELETE', 1, 0],
+        ];
+    }
+
+    #[DataProvider('revisionsBelowMinimum')]
+    public function test_a_revision_below_the_minimum_returns_400(string $method, int $validRevision, int $invalidRevision): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $created = $this->transfer($payload)->assertCreated();
+        $change = $this->change($payload, $created, $validRevision);
+        $change['in']['revision'] = $invalidRevision;
+
+        $this->asUser($this->owner)->json($method, $this->url($payload), $change)
+            ->assertBadRequest()
+            ->assertJsonStructure(['data' => ['in.revision']]);
+
+        $this->assertUntouched($payload);
+    }
+
     public function test_a_delete_removes_both_sides_and_adds_a_snapshot_to_each_wallet(): void
     {
         [$from, $to] = $this->personalWallets();
@@ -400,6 +470,25 @@ class TransferControllerTest extends TestCase
         }
         $this->assertSame([], $this->listed($this->owner));
         $this->transfer($payload)->assertBadRequest()->assertJsonStructure(['data' => ['transfer_id']]);
+    }
+
+    public function test_a_second_delete_returns_400_without_adding_any_snapshots(): void
+    {
+        [$from, $to] = $this->personalWallets();
+        $payload = $this->payload($from, $to);
+        $created = $this->transfer($payload)->assertCreated();
+        $removal = $this->change($payload, $created, 1);
+        $this->asUser($this->owner)->deleteJson($this->url($payload), $removal)->assertOk();
+
+        foreach (['out' => $from, 'in' => $to] as $side => $wallet) {
+            $removal[$side]['snapshot_id'] = WalletSnapshot::where('wallet', $wallet->id)->where('revision', 2)->sole()->id;
+        }
+
+        $this->asUser($this->owner)->deleteJson($this->url($payload), $removal)
+            ->assertBadRequest()
+            ->assertJsonPath('message', 'Transfer not found');
+
+        $this->assertSame(4, WalletSnapshot::count());
     }
 
     #[DataProvider('sides')]
