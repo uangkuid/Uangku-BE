@@ -43,7 +43,9 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
                 $familyId !== null ? $query->where('families', $familyId) : $query->whereNull('families');
             })
             ->with([
-                'wallet:id,name,amount,revision,type,status,families,created_at,updated_at',
+                'wallet' => fn ($wallet) => $wallet
+                    ->select('id', 'name', 'amount', 'revision', 'type', 'status', 'families', 'created_at', 'updated_at')
+                    ->withExists(['walletTransactions as has_transactions', 'deletionRequest as delete_requested']),
                 'wallet.familyKey:id,family,key_version',
             ])
             ->orderBy('created_at')
@@ -63,6 +65,22 @@ class WalletAccessRepositoryImplement extends Eloquent implements WalletAccessRe
             ->where('role', RoleWallet::Admin)
             ->limit(1)
             ->exists();
+    }
+
+    /**
+     * Check if a user has admin access to a wallet, and keep it from being revoked meanwhile. For
+     * update, since the caller may go on to delete the row.
+     */
+    public function lockAdminAccess(string $userId, string $walletId): bool
+    {
+        return $this->model
+            ->select('id')
+            ->usable()
+            ->where('users', $userId)
+            ->where('wallets', $walletId)
+            ->where('role', RoleWallet::Admin)
+            ->lockForUpdate()
+            ->first() !== null;
     }
 
     /**

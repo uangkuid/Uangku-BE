@@ -5,7 +5,12 @@ namespace App\Repositories\Wallet;
 use App\Enums\WalletType;
 use App\Exceptions\GeneralException;
 use App\Exceptions\RevisionConflictException;
+use App\Models\Transaction;
 use App\Models\Wallet;
+use App\Models\WalletAccess;
+use App\Models\WalletDeletionRequest;
+use App\Models\WalletSnapshot;
+use App\Models\WalletTransaction;
 use Illuminate\Database\Eloquent\Collection;
 use LaravelEasyRepository\Implementations\Eloquent;
 
@@ -150,5 +155,23 @@ class WalletRepositoryImplement extends Eloquent implements WalletRepository
     public function lockWallets(array $walletIds): Collection
     {
         return $this->model->whereKey($walletIds)->orderBy('id')->lockForUpdate()->get();
+    }
+
+    public function hasTransactions(string $walletId): bool
+    {
+        return WalletTransaction::where('wallets', $walletId)->lockForUpdate()->value('id') !== null;
+    }
+
+    public function purgeWallet(string $walletId): void
+    {
+        $transactionIds = WalletTransaction::withTrashed()->where('wallets', $walletId)->pluck('transaction_id');
+
+        // Children first: snapshots point at the wallet transactions, those at the rest.
+        WalletSnapshot::where('wallet', $walletId)->delete();
+        WalletTransaction::withTrashed()->where('wallets', $walletId)->forceDelete();
+        Transaction::withTrashed()->whereKey($transactionIds)->forceDelete();
+        WalletAccess::where('wallets', $walletId)->delete();
+        WalletDeletionRequest::where('wallet', $walletId)->delete();
+        $this->model->whereKey($walletId)->delete();
     }
 }

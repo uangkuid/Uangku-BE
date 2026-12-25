@@ -7,6 +7,7 @@ use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
 use App\Exceptions\RevisionConflictException;
 use App\Exceptions\UserException;
+use App\Exceptions\WalletDeletionRequestedException;
 use App\Models\WalletAccess;
 use App\Models\WalletSnapshot;
 use App\Models\WalletTransaction;
@@ -120,6 +121,8 @@ interface WalletService extends BaseService
 
     /**
      * Create a new wallet transaction.
+     *
+     * @throws WalletDeletionRequestedException
      */
     public function createWalletTransaction(
         string $userId,

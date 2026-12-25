@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
 use App\Exceptions\RevisionConflictException;
+use App\Exceptions\WalletDeletionRequestedException;
 use App\Helpers\EncryptionHelper;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
@@ -201,6 +202,10 @@ class TransactionController extends Controller
                 'revision' => 1,
                 'snapshot' => ['id' => $snapshot->id, 'revision' => $snapshot->revision],
             ]), 201);
+        } catch (WalletDeletionRequestedException $e) {
+            DB::rollBack();
+
+            return response()->json(new BaseResponse(409, $e->getMessage()), 409);
         } catch (FamilyException|GeneralException $e) {
             DB::rollBack();
 

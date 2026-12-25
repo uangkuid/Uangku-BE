@@ -45,6 +45,11 @@ class Wallet extends Model
         return $this->hasMany(Transaction::class, 'wallets');
     }
 
+    public function deletionRequest(): HasOne
+    {
+        return $this->hasOne(WalletDeletionRequest::class, 'wallet');
+    }
+
     public function walletTransactions(): HasMany
     {
         return $this->hasMany(WalletTransaction::class, 'wallets');

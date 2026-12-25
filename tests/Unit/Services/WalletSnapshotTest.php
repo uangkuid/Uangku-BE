@@ -9,6 +9,7 @@ use App\Repositories\FamilyMember\FamilyMemberRepository;
 use App\Repositories\User\UserRepository;
 use App\Repositories\Wallet\WalletRepository;
 use App\Repositories\WalletAccess\WalletAccessRepository;
+use App\Repositories\WalletDeletionRequest\WalletDeletionRequestRepository;
 use App\Repositories\WalletSnapshot\WalletSnapshotRepository;
 use App\Repositories\WalletTransaction\WalletTransactionRepository;
 use App\Services\Wallet\WalletServiceImplement;
@@ -123,6 +124,7 @@ class WalletSnapshotTest extends TestCase
             $this->createStub(UserRepository::class),
             $this->createStub(WalletTransactionRepository::class),
             $repository,
+            $this->createStub(WalletDeletionRequestRepository::class),
         );
     }
 }

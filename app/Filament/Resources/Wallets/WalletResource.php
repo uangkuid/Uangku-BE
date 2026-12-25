@@ -6,6 +6,7 @@ use App\Filament\Resources\Wallets\Pages\ListWallets;
 use App\Filament\Resources\Wallets\Pages\ViewWallet;
 use App\Models\AuditLog;
 use App\Models\Wallet;
+use App\Services\Wallet\WalletService;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Facades\Filament;
@@ -153,7 +154,8 @@ class WalletResource extends Resource
                     ->visible(fn (Wallet $record) => self::staffCan('Wallet:Freeze') && $record->status === 'inactive')
                     ->requiresConfirmation()
                     ->action(function (Wallet $record) {
-                        $record->update(['status' => 'active']);
+                        // Same path as the user waking it, which also takes back a deletion request.
+                        app(WalletService::class)->updateWalletStatus($record->id, 'active');
                         AuditLog::record('wallet.unfreeze', $record, [], 'Unfreeze wallet');
                         Notification::make()->title(__('staffsus/wallets.notifications.unfrozen'))->success()->send();
                     }),

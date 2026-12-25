@@ -4,10 +4,12 @@ namespace App\Services\Wallet;
 
 use App\Enums\RoleFamily;
 use App\Enums\RoleWallet;
+use App\Enums\WalletStatus;
 use App\Exceptions\FamilyException;
 use App\Exceptions\GeneralException;
 use App\Exceptions\RevisionConflictException;
 use App\Exceptions\UserException;
+use App\Exceptions\WalletDeletionRequestedException;
 use App\Http\Resources\Models\FamilyMemberResource;
 use App\Http\Resources\Models\WalletMemberResource;
 use App\Http\Resources\Models\WalletResource;
@@ -19,10 +21,12 @@ use App\Repositories\FamilyMember\FamilyMemberRepository;
 use App\Repositories\User\UserRepository;
 use App\Repositories\Wallet\WalletRepository;
 use App\Repositories\WalletAccess\WalletAccessRepository;
+use App\Repositories\WalletDeletionRequest\WalletDeletionRequestRepository;
 use App\Repositories\WalletSnapshot\WalletSnapshotRepository;
 use App\Repositories\WalletTransaction\WalletTransactionRepository;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
 
 class WalletServiceImplement extends Service implements WalletService
@@ -45,6 +49,8 @@ class WalletServiceImplement extends Service implements WalletService
 
     protected WalletSnapshotRepository $walletSnapshotRepository;
 
+    protected WalletDeletionRequestRepository $walletDeletionRequestRepository;
+
     public function __construct(
         WalletRepository $mainRepository,
         WalletAccessRepository $access,
@@ -52,7 +58,8 @@ class WalletServiceImplement extends Service implements WalletService
         FamilyMemberRepository $familyMemberRepository,
         UserRepository $userRepository,
         WalletTransactionRepository $walletTransactionRepository,
-        WalletSnapshotRepository $walletSnapshotRepository
+        WalletSnapshotRepository $walletSnapshotRepository,
+        WalletDeletionRequestRepository $walletDeletionRequestRepository
     ) {
         $this->mainRepository = $mainRepository;
         $this->access = $access;
@@ -61,6 +68,7 @@ class WalletServiceImplement extends Service implements WalletService
         $this->userRepository = $userRepository;
         $this->walletTransactionRepository = $walletTransactionRepository;
         $this->walletSnapshotRepository = $walletSnapshotRepository;
+        $this->walletDeletionRequestRepository = $walletDeletionRequestRepository;
     }
 
     /**
@@ -238,10 +246,18 @@ class WalletServiceImplement extends Service implements WalletService
      */
     public function updateWalletStatus(string $walletId, string $status): void
     {
-        $this->mainRepository->updateWalletStatus(
-            walletId: $walletId,
-            status: $status
-        );
+        DB::transaction(function () use ($walletId, $status) {
+            $this->mainRepository->lockWallets([$walletId]);
+            $this->mainRepository->updateWalletStatus(
+                walletId: $walletId,
+                status: $status
+            );
+
+            // Waking a wallet takes back the request to delete it.
+            if ($status === WalletStatus::Active->value) {
+                $this->walletDeletionRequestRepository->deleteByWallet($walletId);
+            }
+        });
     }
 
     /**
@@ -372,6 +388,13 @@ class WalletServiceImplement extends Service implements WalletService
 
         if ($walletAccess == null) {
             throw new GeneralException("You don't have access to this wallet");
+        }
+
+        // Locked against a deletion request being made while this transaction is recorded.
+        $this->mainRepository->lockWallets([$walletId]);
+
+        if ($this->walletDeletionRequestRepository->lockByWallet($walletId) !== null) {
+            throw new WalletDeletionRequestedException;
         }
 
         return $this->walletTransactionRepository->createTransaction(

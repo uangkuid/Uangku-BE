@@ -30,6 +30,7 @@ class ShieldRoleSeeder extends Seeder
                 'User:Suspend', 'User:Ban', 'User:VerifyEmail', 'User:ResetPin', 'User:ForceLogout',
                 'ViewAny:Transaction', 'View:Transaction',
                 'ViewAny:Wallet', 'View:Wallet',
+                'ViewAny:WalletDeletionRequest', 'View:WalletDeletionRequest',
                 'ViewAny:Family', 'View:Family',
                 'View:UserRegistrationsChart', 'View:OperationsStatsOverview',
                 'View:TransactionsPerDayChart', 'View:TransactionTypeDistributionChart',
@@ -38,7 +39,8 @@ class ShieldRoleSeeder extends Seeder
             'finance' => [
                 'ViewAny:User', 'View:User',
                 'ViewAny:Transaction', 'View:Transaction',
-                'ViewAny:Wallet', 'View:Wallet', 'Wallet:Freeze',
+                'ViewAny:Wallet', 'View:Wallet',
+                'ViewAny:WalletDeletionRequest', 'View:WalletDeletionRequest', 'Wallet:Freeze',
                 'ViewAny:Family', 'View:Family',
                 'View:UserRegistrationsChart', 'View:OperationsStatsOverview',
                 'View:TransactionsPerDayChart', 'View:TransactionTypeDistributionChart',
