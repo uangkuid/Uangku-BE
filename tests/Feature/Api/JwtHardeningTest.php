@@ -231,6 +231,63 @@ class JwtHardeningTest extends TestCase
         $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
     }
 
+    public function test_retries_replace_only_the_missed_session_for_each_device(): void
+    {
+        $this->freezeTime();
+        $user = User::factory()->create();
+        $firstDevice = $this->issueSession($user);
+        $secondDevice = $this->issueSession($user);
+        $firstMissed = $this->refresh($firstDevice)->assertStatus(200)->json('data.refresh_token');
+        $secondMissed = $this->refresh($secondDevice)->assertStatus(200)->json('data.refresh_token');
+
+        $secondReplacement = $this->refresh($secondDevice)->assertStatus(200)->json('data.refresh_token');
+
+        $this->assertDatabaseHas('user_seasons', [
+            'users' => $user->id,
+            'refresh_token_hash' => hash('sha256', $firstMissed),
+        ]);
+        $this->assertDatabaseMissing('user_seasons', [
+            'users' => $user->id,
+            'refresh_token_hash' => hash('sha256', $secondMissed),
+        ]);
+        $this->refresh($secondReplacement)->assertStatus(200);
+        $this->refresh($firstDevice)->assertStatus(200);
+        $this->assertSame(2, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_a_retry_at_the_configured_grace_cutoff_replaces_the_missed_session(): void
+    {
+        config(['jwt.refresh_token_grace_seconds' => 10]);
+        $this->travelTo(now()->startOfSecond());
+        $user = User::factory()->create();
+        $original = $this->issueSession($user);
+        $missed = $this->refresh($original)->assertStatus(200)->json('data.refresh_token');
+        $this->travel(10)->seconds();
+
+        $replacement = $this->refresh($original)->assertStatus(200)->json('data.refresh_token');
+
+        $this->assertNotSame($missed, $replacement);
+        $this->assertSame(
+            [hash('sha256', $replacement)],
+            UserSeasons::where('users', $user->id)->pluck('refresh_token_hash')->all(),
+        );
+    }
+
+    public function test_a_retry_one_second_past_the_configured_grace_cutoff_returns_401(): void
+    {
+        config(['jwt.refresh_token_grace_seconds' => 10]);
+        $this->travelTo(now()->startOfSecond());
+        $user = User::factory()->create();
+        $original = $this->issueSession($user);
+        $this->issueSession($user);
+        $this->refresh($original)->assertStatus(200);
+        $this->travel(11)->seconds();
+
+        $this->refresh($original)->assertStatus(401);
+
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
     public function test_a_rotated_token_is_reuse_as_soon_as_its_successor_was_used(): void
     {
         $user = User::factory()->create();
@@ -509,10 +566,13 @@ class JwtHardeningTest extends TestCase
 
         $this->assertFalse(Schema::hasColumn('user_seasons', 'refresh_token'));
         $this->assertSame([hash('sha256', $login)], DB::table('user_seasons')->pluck('refresh_token_hash')->all());
+        $this->assertNull(DB::table('user_seasons')->value('previous_refresh_token_hash'));
 
         $rotated = $this->refresh($login)->assertStatus(200)->json('data.refresh_token');
 
         $this->assertSame([hash('sha256', $rotated)], DB::table('user_seasons')->pluck('refresh_token_hash')->all());
+        $this->assertSame(hash('sha256', $login), DB::table('user_seasons')->value('previous_refresh_token_hash'));
+        $this->assertStringNotContainsString($login, json_encode(DB::table('user_seasons')->get()));
         $this->assertStringNotContainsString($rotated, json_encode(DB::table('user_seasons')->get()));
     }
 
