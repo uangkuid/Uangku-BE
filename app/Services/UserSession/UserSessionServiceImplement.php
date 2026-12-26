@@ -149,13 +149,14 @@ class UserSessionServiceImplement extends Service implements UserSessionService
                 // later is found out as reuse.
                 $successor = $this->findUnusedSuccessor($user, $refreshToken);
 
-                if (! $successor) {
+                // Signing out does not take the users lock, so the successor can also go between
+                // the read and the delete: that session must not come back as a new one.
+                if (! $successor || ! $this->mainRepository->deleteSession($successor)) {
                     return null;
                 }
 
                 // Kept, so that trying again does not extend the grace period.
                 $rotatedAt = $successor->rotated_at;
-                $successor->delete();
                 Log::info('Refresh token presented again within its grace period', ['user_id' => $user->id]);
             }
 

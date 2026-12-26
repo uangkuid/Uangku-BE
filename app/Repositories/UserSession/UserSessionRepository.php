@@ -33,6 +33,12 @@ interface UserSessionRepository extends Repository
     ): ?UserSeasons;
 
     /**
+     * Atomically consume a session read before. Returns false when it no longer exists,
+     * e.g. because the user signed out of it in the meantime.
+     */
+    public function deleteSession(UserSeasons $session): bool;
+
+    /**
      * Delete all sessions for a user.
      */
     public function deleteAllSession(string $userId): bool;

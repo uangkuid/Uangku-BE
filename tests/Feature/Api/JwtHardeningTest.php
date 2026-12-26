@@ -12,6 +12,7 @@ use App\Repositories\UserSession\UserSessionRepository;
 use App\Repositories\UserSession\UserSessionRepositoryImplement;
 use App\Services\UserSession\UserSessionService;
 use App\Services\UserSession\UserSessionServiceImplement;
+use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
@@ -269,6 +270,43 @@ class JwtHardeningTest extends TestCase
         $this->logout($tokens['token'], $tokens['refresh_token'])->assertStatus(200);
 
         $this->refresh($old)->assertStatus(401);
+    }
+
+    public function test_a_sign_out_racing_a_repeated_refresh_leaves_no_session(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+
+        // The sign-out lands right after the repeated refresh has read the successor.
+        $this->app->instance(UserSessionRepository::class, new class(new UserSeasons) extends UserSessionRepositoryImplement
+        {
+            public function findUnusedSuccessor(string $userId, string $refreshToken, CarbonInterface $since): ?UserSeasons
+            {
+                $successor = parent::findUnusedSuccessor($userId, $refreshToken, $since);
+
+                if (DB::transactionLevel() > 1) {
+                    UserSeasons::whereKey($successor?->getKey())->delete();
+                }
+
+                return $successor;
+            }
+        });
+
+        $this->refresh($old)->assertStatus(200);
+        $this->refresh($old)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_the_grace_period_is_not_cut_short_by_whole_second_timestamps(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+
+        $this->travelTo(now()->startOfSecond()->addMilliseconds(900));
+        $this->refresh($old)->assertStatus(200);
+        $this->travel(config('jwt.refresh_token_grace_seconds') * 1000 - 500)->milliseconds();
+
+        $this->refresh($old)->assertStatus(200);
     }
 
     public function test_the_grace_period_does_not_outlive_a_credential_change(): void

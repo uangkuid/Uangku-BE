@@ -68,8 +68,14 @@ class UserSessionRepositoryImplement extends Eloquent implements UserSessionRepo
         return $this->model
             ->where('users', $userId)
             ->where('previous_refresh_token_hash', $this->hash($refreshToken))
-            ->where('rotated_at', '>', $since)
+            ->where('rotated_at', '>=', $since)
             ->first();
+    }
+
+    public function deleteSession(UserSeasons $session): bool
+    {
+        // Not $session->delete(), which returns true even when the row is already gone.
+        return $this->model->whereKey($session->getKey())->delete() > 0;
     }
 
     /**

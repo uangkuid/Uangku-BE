@@ -416,8 +416,9 @@ class AuthController extends Controller
             .'token of the same user is sent in the Authorization header it is blacklisted too. Each refresh token '
             .'works once: presenting an already used one revokes ALL sessions of the user, so clients must '
             .'not run refreshes in parallel and must always store the newest token. Only a client that missed the '
-            .'answer may send the same token again, within 60 seconds and before the new one was used; it gets '
-            .'another pair and the missed one stops working. Rate limited to 20 requests/min. '
+            .'answer may send the same token again, within the grace period set on the server (60 seconds by '
+            .'default, 0 turns it off) and before the new one was used; it gets another pair and the missed one '
+            .'stops working. Rate limited to 20 requests/min. '
             .'Mobile clients send the token in the body and get both tokens back. With X-Client-Type: web it is read '
             .'from the cookie only, the Origin header must be allowlisted, the new refresh token is set as a cookie, '
             .'and a 401 or an account 403 clears the cookie.',
