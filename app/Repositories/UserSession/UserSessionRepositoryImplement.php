@@ -3,6 +3,7 @@
 namespace App\Repositories\UserSession;
 
 use App\Models\UserSeasons;
+use Carbon\CarbonInterface;
 use LaravelEasyRepository\Implementations\Eloquent;
 use SensitiveParameter;
 
@@ -22,14 +23,17 @@ class UserSessionRepositoryImplement extends Eloquent implements UserSessionRepo
     }
 
     /**
-     * Callers pass the plaintext `refresh_token`; only its SHA-256 hash is
-     * stored, so a DB leak does not hand out usable tokens.
+     * Callers pass the plaintext `refresh_token`, and the `previous_refresh_token` it
+     * replaces if any; only their SHA-256 hashes are stored, so a DB leak does not hand
+     * out usable tokens.
      */
     public function create($data)
     {
-        if (isset($data['refresh_token'])) {
-            $data['refresh_token_hash'] = $this->hash($data['refresh_token']);
-            unset($data['refresh_token']);
+        foreach (['refresh_token', 'previous_refresh_token'] as $token) {
+            if (isset($data[$token])) {
+                $data["{$token}_hash"] = $this->hash($data[$token]);
+                unset($data[$token]);
+            }
         }
 
         return $this->model->create($data);
@@ -54,6 +58,18 @@ class UserSessionRepositoryImplement extends Eloquent implements UserSessionRepo
             ->where('users', $userId)
             ->where('refresh_token_hash', $this->hash($refreshToken))
             ->delete() > 0;
+    }
+
+    public function findUnusedSuccessor(
+        string $userId,
+        #[SensitiveParameter] string $refreshToken,
+        CarbonInterface $since
+    ): ?UserSeasons {
+        return $this->model
+            ->where('users', $userId)
+            ->where('previous_refresh_token_hash', $this->hash($refreshToken))
+            ->where('rotated_at', '>', $since)
+            ->first();
     }
 
     /**

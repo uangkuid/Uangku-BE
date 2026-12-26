@@ -9,6 +9,7 @@ use App\Exceptions\SessionException;
 use App\Exceptions\SessionOwnershipException;
 use App\Helpers\TokenHelper;
 use App\Models\User;
+use App\Models\UserSeasons;
 use App\Repositories\User\UserRepository;
 use App\Repositories\UserSession\UserSessionRepository;
 use Illuminate\Support\Facades\DB;
@@ -108,11 +109,16 @@ class UserSessionServiceImplement extends Service implements UserSessionService
 
         // Must run before the blacklist check: a rotated token is both
         // blacklisted and gone from the database.
+        $isRetry = false;
         if (! $this->mainRepository->isRefreshTokenExist($refreshToken)) {
-            $this->rejectReusedToken($user, $tokenVersion);
+            $isRetry = $this->findUnusedSuccessor($user, $refreshToken) !== null;
+
+            if (! $isRetry) {
+                $this->rejectReusedToken($user, $tokenVersion);
+            }
         }
 
-        if (TokenHelper::isBlacklisted($payload)) {
+        if (! $isRetry && TokenHelper::isBlacklisted($payload)) {
             throw new SessionException('Invalid refresh token');
         }
 
@@ -135,8 +141,22 @@ class UserSessionServiceImplement extends Service implements UserSessionService
                 return false;
             }
 
+            $rotatedAt = now();
             if (! $this->mainRepository->deleteByUserIdAndRefreshToken($user->id, $refreshToken)) {
-                return null;
+                // Rotated before, maybe by a request that came in at the same time. The client
+                // that never got the answer starts over from here, and the session it missed
+                // goes: only one of the two stays alive, so whoever presents the other one
+                // later is found out as reuse.
+                $successor = $this->findUnusedSuccessor($user, $refreshToken);
+
+                if (! $successor) {
+                    return null;
+                }
+
+                // Kept, so that trying again does not extend the grace period.
+                $rotatedAt = $successor->rotated_at;
+                $successor->delete();
+                Log::info('Refresh token presented again within its grace period', ['user_id' => $user->id]);
             }
 
             $tokens = [
@@ -147,6 +167,8 @@ class UserSessionServiceImplement extends Service implements UserSessionService
             $this->mainRepository->create([
                 'users' => $user->id,
                 'refresh_token' => $tokens['refresh_token'],
+                'previous_refresh_token' => $refreshToken,
+                'rotated_at' => $rotatedAt,
             ]);
 
             return $tokens;
@@ -166,6 +188,22 @@ class UserSessionServiceImplement extends Service implements UserSessionService
         $this->invalidateOwnAccessToken($user, $accessToken);
 
         return $tokens;
+    }
+
+    /**
+     * The session a rotated token was exchanged for, while the token may still be presented again:
+     * shortly after the rotation, and only until that session is used, which proves that the client
+     * got the answer. Null means the token was reused.
+     */
+    private function findUnusedSuccessor(User $user, #[SensitiveParameter] string $refreshToken): ?UserSeasons
+    {
+        $gracePeriod = (int) config('jwt.refresh_token_grace_seconds');
+
+        if ($gracePeriod <= 0) {
+            return null;
+        }
+
+        return $this->mainRepository->findUnusedSuccessor($user->id, $refreshToken, now()->subSeconds($gracePeriod));
     }
 
     /**

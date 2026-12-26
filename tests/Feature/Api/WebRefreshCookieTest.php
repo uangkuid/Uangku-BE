@@ -216,12 +216,24 @@ class WebRefreshCookieTest extends TestCase
         $this->issueSession($user);
 
         $this->webRefresh($old)->assertStatus(200);
+        $this->travel(config('jwt.refresh_token_grace_seconds') + 1)->seconds();
 
         $response = $this->webRefresh($old);
 
         $response->assertStatus(401);
         $this->assertRefreshCookieCleared($response);
         $this->assertSessions($user, []);
+    }
+
+    public function test_a_browser_that_missed_the_new_cookie_can_refresh_again(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $this->webRefresh($old)->assertStatus(200);
+
+        $new = $this->webRefresh($old)->assertStatus(200)->getCookie(self::COOKIE, decrypt: false)->getValue();
+
+        $this->assertSessions($user, [$new]);
     }
 
     public function test_web_refresh_without_a_cookie_is_unauthenticated(): void
