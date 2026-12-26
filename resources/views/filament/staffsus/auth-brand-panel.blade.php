@@ -4,7 +4,7 @@
     @include('filament.staffsus.partials.shape-clover', ['class' => 'uk-auth-brand-shape uk-auth-brand-shape-clover'])
 
     <div class="uk-auth-brand-head">
-        <img src="{{ asset('images/logo.svg') }}" alt="Uangku" width="144" height="36" class="uk-auth-brand-logo">
+        <img src="{{ asset('images/logo.svg') }}" alt="Orata" width="94" height="36" class="uk-auth-brand-logo">
         <span class="uk-staff-tag">{{ __('staffsus/brand.staff_tag') }}</span>
     </div>
 

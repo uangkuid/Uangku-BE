@@ -9,7 +9,7 @@ return [
     'documentations' => [
         'default' => [
             'api' => [
-                'title' => 'Uangku API Documentation',
+                'title' => 'Orata API Documentation',
             ],
 
             'routes' => [

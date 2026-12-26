@@ -9,7 +9,7 @@
 | with credentials, so no browser can send the refresh cookie cross-origin.
 |
 | CORS_ALLOWED_ORIGINS lists the web clients served on another origin of the
-| same site (for example https://app.uangku.id calling https://uangku.id/api,
+| same site (for example https://app.orata.id calling https://orata.id/api,
 | or http://localhost:5173 calling http://localhost:8000). Only those exact
 | origins may then send credentials. See docs/web-auth.md §7.
 |

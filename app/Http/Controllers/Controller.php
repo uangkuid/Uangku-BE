@@ -6,11 +6,11 @@ use OpenApi\Attributes as OA;
 
 #[OA\Info(
     version: '1.0.0',
-    description: 'REST API for Uangku, a personal finance management app with end-to-end (zero-knowledge) encryption. '
+    description: 'REST API for Orata, a personal finance management app with end-to-end (zero-knowledge) encryption. '
         .'Sensitive fields (secret keys, private keys, transaction amounts/descriptions) are encrypted client-side; '
         .'the server never sees plaintext for those fields.',
-    title: 'Uangku API',
-    contact: new OA\Contact(name: 'Uangku'),
+    title: 'Orata API',
+    contact: new OA\Contact(name: 'Orata'),
 )]
 #[OA\Server(url: L5_SWAGGER_CONST_HOST, description: 'API server')]
 #[OA\SecurityScheme(
