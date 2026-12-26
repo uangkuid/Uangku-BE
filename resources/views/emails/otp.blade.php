@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Your Uangku Verification Code</title>
+    <title>Your Orata Verification Code</title>
     <!-- Load Poppins from Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
     <style>
@@ -53,14 +53,14 @@
 <body>
 <div class="container">
     <h2>Hey there 👋</h2>
-    <p>Here’s your <strong>Uangku</strong> verification code. Enter this code in the app to continue. It’s valid for <strong>5 minutes</strong> only:</p>
+    <p>Here’s your <strong>Orata</strong> verification code. Enter this code in the app to continue. It’s valid for <strong>5 minutes</strong> only:</p>
 
     <div class="otp-code">{{ $otp }}</div>
 
     <p>If you didn’t request this, feel free to ignore this email. We’ve got your back.</p>
 
     <div class="footer">
-        &copy; {{ now()->year }} Uangku. All rights reserved.
+        &copy; {{ now()->year }} Orata. All rights reserved.
     </div>
 </div>
 </body>

@@ -28,7 +28,7 @@ class UserController extends Controller
     }
 
     /**
-     * Rotating the password and/or the UANGKU-XXXX secret key are the same
+     * Rotating the password and/or the Secret Key are the same
      * operation from the server's perspective (both just swap salt/verifier/
      * wrapped-private-key) — see AuthController::preChangePassword /
      * AuthController::changePassword.

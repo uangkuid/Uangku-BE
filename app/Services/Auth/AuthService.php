@@ -14,7 +14,7 @@ use Random\RandomException;
 
 /**
  * Zero-Knowledge auth contract. The server never receives a raw password or
- * the user's UANGKU-XXXX secret key — only the client-derived authKey (proof
+ * the user's Secret Key — only the client-derived authKey (proof
  * of both factors via 2SKD) and opaque, client-encrypted key material.
  * See docs/encryption.md for the full derivation clients must implement.
  */

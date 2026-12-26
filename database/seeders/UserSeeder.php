@@ -34,7 +34,7 @@ class UserSeeder extends Seeder
 
         DB::transaction(function () use ($userConfigService, $authService, $userSessionService, $walletService) {
             $password = 'Password123';
-            $secretKey = env('ADMIN_SECRET_KEY', 'UANGKU-SEEDED-ADMIN0-00000-00000-00000');
+            $secretKey = env('ADMIN_SECRET_KEY', 'ORATA-SEEDED-ADMIN0-00000-00000-00000');
             $salt = random_bytes(16);
 
             // --- Simulated client-side 2SKD + keygen (see docs/encryption.md) ---
@@ -64,7 +64,7 @@ class UserSeeder extends Seeder
 
             $registerResult = $authService->register(
                 name: 'Administrator',
-                email: 'admin@uangku.com',
+                email: 'admin@orata.id',
                 authKey: $authKey,
                 salt: base64_encode($salt),
                 publicKey: base64_encode($publicKeyPem),

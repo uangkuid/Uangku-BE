@@ -15,7 +15,7 @@ class OtpRepositoryImplement extends Eloquent implements OtpRepository
      */
     public function sendEmail(string $email, string $subject, string $content)
     {
-        $senderName = env('MAIL_FROM_NAME') ?? 'Uangku';
+        $senderName = env('MAIL_FROM_NAME') ?? 'Orata';
         $senderEmail = env('MAIL_FROM_ADDRESS') ?? 'oratakashi.com';
 
         Resend::emails()->send([

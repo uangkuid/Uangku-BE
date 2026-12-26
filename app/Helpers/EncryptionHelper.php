@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Hash;
  * All key generation, key derivation (2SKD: password + secret key), and
  * encryption of financial data (wallet/transaction fields, private keys)
  * happens on the CLIENT. The server never receives a raw password, the
- * user's UANGKU-XXXX secret key, or a private key in plaintext.
+ * user's Secret Key, or a private key in plaintext.
  *
  * The only primitives that remain here are the ones the server legitimately
  * needs: verifying proof of the client-derived authKey, and encrypting the
@@ -457,7 +457,7 @@ class EncryptionHelper
     public const SEALED_BLOB_MAX_BYTES = 8192;
 
     /**
-     * KEK = HKDF-SHA256(ikm = the Family Secret Key exactly as formatted, `UANGKU-…` with its dashes,
+     * KEK = HKDF-SHA256(ikm = the Family Secret Key exactly as formatted, `ORATA-…` (or the older `UANGKU-…`) with its dashes,
      * salt = the 16 raw bytes of the family id, info = INFO_FAMILY_SECRET, 32 bytes).
      */
     public static function familySecretKek(string $formattedSecretKey, string $familyId): string

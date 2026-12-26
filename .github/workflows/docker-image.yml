@@ -143,8 +143,8 @@ jobs:
             ${{ env.DOCKERHUB_IMAGE }}
             ${{ env.GHCR_IMAGE }}
           labels: |
-            org.opencontainers.image.title=Uangku Backend
-            org.opencontainers.image.description=Laravel-based backend API for Uangku application
+            org.opencontainers.image.title=Orata Backend
+            org.opencontainers.image.description=Laravel-based backend API for Orata application
 
       - name: Build and push by digest (Docker Hub)
         id: build-dockerhub

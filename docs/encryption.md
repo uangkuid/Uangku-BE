@@ -1,4 +1,4 @@
-# Uangku Zero-Knowledge Encryption — Technical Specification
+# Orata Zero-Knowledge Encryption — Technical Specification
 
 **Status:** Shipped on `main` — this document reflects the current backend contract, not a proposal
 **Audience:** Backend (Laravel), Client KMP (Android/iOS), Client Web (Vue JS), Security reviewer
@@ -12,10 +12,10 @@ Dokumen ini penuh istilah kriptografi. Kalau baru pertama kali baca, mulai dari 
 | Istilah | Penjelasan Awam |
 |---|---|
 | **Zero-Knowledge (ZK)** | Desain sistem di mana pihak server **secara fisik tidak bisa** membaca data kamu, walau mau — karena kuncinya memang tidak pernah dipegang server. Bukan sekadar janji "kami tidak akan mengintip", tapi memang tidak mungkin. |
-| **End-to-End Encryption (E2EE)** | Data dikunci di device kamu, dan hanya bisa dibuka lagi di device tujuan. Semua yang di tengah — termasuk server Uangku — cuma meneruskan data yang terkunci, tanpa bisa membacanya. |
+| **End-to-End Encryption (E2EE)** | Data dikunci di device kamu, dan hanya bisa dibuka lagi di device tujuan. Semua yang di tengah — termasuk server Orata — cuma meneruskan data yang terkunci, tanpa bisa membacanya. |
 | **Plaintext vs Ciphertext** | *Plaintext* = data asli yang bisa dibaca (mis. "Rp500.000"). *Ciphertext* = versi acak/terkunci dari data itu setelah dienkripsi — kelihatannya seperti karakter acak tak bermakna. |
 | **Encryption key (kunci enkripsi)** | Ibarat kunci fisik untuk gembok — deretan data rahasia yang dipakai untuk mengunci (enkripsi) dan membuka (dekripsi) data. |
-| **Password vs Secret Key** | *Password* = yang diketik user saat login, seperti biasa. *Secret Key* (`UANGKU-XXXX...`) = kode acak panjang yang digenerate otomatis saat daftar, semacam "kode cadangan" yang **wajib disimpan sendiri** — hilang salah satu dari keduanya, data tidak bisa dibuka lagi. |
+| **Password vs Secret Key** | *Password* = yang diketik user saat login, seperti biasa. *Secret Key* (`ORATA-XXXX...`, atau `UANGKU-XXXX...` kalau dibuat sebelum rebrand) = kode acak panjang yang digenerate otomatis saat daftar, semacam "kode cadangan" yang **wajib disimpan sendiri** — hilang salah satu dari keduanya, data tidak bisa dibuka lagi. |
 | **2SKD (Two-Secret-Key Derivation)** | Proses menggabungkan password + Secret Key jadi satu kunci enkripsi yang sesungguhnya. Analoginya seperti brankas bank yang butuh **dua kunci berbeda** dari dua pihak sebelum bisa dibuka — satu saja tidak cukup. |
 | **Salt** | Data acak tambahan yang dicampur ke password sebelum diproses, supaya dua orang dengan password sama tetap menghasilkan kunci yang berbeda. Mencegah penyerang memakai tabel hasil hitung-hitungan siap pakai (*rainbow table*). |
 | **PBKDF2 ("password stretching")** | Algoritma yang **sengaja dibuat lambat** saat mengubah password jadi kunci enkripsi (diulang 600.000 kali). Tujuannya: kalau data bocor, penyerang butuh waktu sangat lama untuk mencoba menebak-nebak password. |
@@ -41,15 +41,28 @@ Dokumen ini penuh istilah kriptografi. Kalau baru pertama kali baca, mulai dari 
 
 ## 1. Tujuan & Prinsip
 
-Uangku bergerak dari model *server-assisted encryption* menuju **Zero-Knowledge (ZK) / End-to-End Encryption (E2EE)**
+Orata (dulu Uangku) bergerak dari model *server-assisted encryption* menuju **Zero-Knowledge (ZK) / End-to-End Encryption (E2EE)**
 dengan **dua faktor** ala 1Password:
 
 > Server hanya menyimpan **blob terenkripsi** dan memverifikasi bukti kepemilikan kredensial. Server **tidak pernah**
-> memegang password, secret key (`UANGKU-XXXX`), private key plaintext, atau data finansial yang bisa dibaca.
+> memegang password, secret key, private key plaintext, atau data finansial yang bisa dibaca.
 
-**Ciri khas produk dipertahankan:** setiap akun punya **Secret Key** berformat `UANGKU-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX`,
+**Ciri khas produk dipertahankan:** setiap akun punya **Secret Key** berformat `ORATA-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX`,
 digenerate **di klien**. Data dienkripsi dengan kunci yang hanya bisa diturunkan dari **password DAN secret key
 sekaligus** (Two-Secret-Key Derivation / 2SKD) — kehilangan salah satu faktor membuat data tidak bisa dibuka lagi.
+
+**Prefix sejak rebrand Uangku → Orata (WAJIB, semua klien):**
+
+- Ada dua prefix yang sah: `ORATA-` (key baru) dan `UANGKU-` (key yang sudah terbit). Grup sesudahnya sama.
+- Prefix adalah bagian dari input HKDF. Key `UANGKU-` dipakai persis apa adanya: **jangan pernah** diubah jadi
+  `ORATA-`, dinormalisasi, atau prefix-nya dibuang. Sekali berubah, akun dan data tidak bisa dibuka.
+- Panjang string berbeda satu karakter (`ORATA` 5 huruf, `UANGKU` 6). Validasi panjang, termasuk blob tersegel
+  berisi Secret Key, harus menerima keduanya.
+- Semua klien harus bisa **membaca** `ORATA-` sebelum ada klien yang **membuatnya**.
+- Label kripto berawalan `uangku-` (HKDF `info`, AAD, domain tanda tangan, `type` QR) **tidak ikut diganti**.
+  Label itu sudah tertanam di data yang ada.
+- Server tidak pernah menerima Secret Key, jadi tidak ada migrasi data. User yang ingin pindah ke key `ORATA-`
+  memakai ganti kredensial (§7.1).
 
 **Satu pengecualian eksplisit:** **email** dienkripsi dengan kunci milik sistem agar admin/customer-support dapat
 membacanya. **Isi** field finansial dan kunci (nama wallet, saldo, jumlah & catatan transaksi, nama family,
@@ -70,7 +83,7 @@ perubahan kontrak tersendiri (kategori dienkripsi klien, filter dipindah ke klie
 
 ### Perbandingan dengan referensi industri
 
-| Aspek                 | Internxt                                | 1Password                        | Uangku (implementasi)            |
+| Aspek                 | Internxt                                | 1Password                        | Orata (implementasi)             |
 |-----------------------|-----------------------------------------|----------------------------------|----------------------------------|
 | Lokasi kripto         | Klien                                   | Klien                            | Klien                            |
 | Faktor derivasi kunci | Password saja (+ mnemonic device-bound) | **Password + Secret Key (2SKD)** | **Password + Secret Key (2SKD)** |
@@ -125,7 +138,7 @@ flowchart TD
     SALT["Salt acak per-user (16B RAW, disimpan server, dibagikan via /auth/salt)"] --> PBKDF2
     SALT --> HKDFSECRET
     PBKDF2 --> KDFPASS["kdfPass (32B)"]
-    SECRET["Secret Key client-generated: UANGKU-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX<br/>(TIDAK PERNAH dikirim ke server)"] --> HKDFSECRET["HKDF-SHA256(secretKey, salt=SAME 16B raw salt, info=uangku-secretkey-v1)"]
+    SECRET["Secret Key client-generated: ORATA-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX<br/>(TIDAK PERNAH dikirim ke server)"] --> HKDFSECRET["HKDF-SHA256(secretKey, salt=SAME 16B raw salt, info=uangku-secretkey-v1)"]
     HKDFSECRET --> KDFSECRET["kdfSecret (32B)"]
     KDFPASS --> XOR["unlockKey = kdfPass XOR kdfSecret"]
     KDFSECRET --> XOR
@@ -353,7 +366,7 @@ sequenceDiagram
     C ->> S: POST /auth/pre-register { email }
     S ->> C: OTP dikirim via email
     Note over C: Generate SEMUA kunci lokal
-    C ->> C: secretKey = generate UANGKU-XXXXXX-...
+    C ->> C: secretKey = generate ORATA-XXXXXX-...
     C ->> C: salt = random(16)
     C ->> C: unlockKey, authKey = deriveKeys(password, secretKey, salt)
     C ->> C: (pub, priv) = RSA-OAEP-4096 keypair
@@ -881,11 +894,12 @@ terpengaruh.
 ### 9.2 Family Secret Key (anggota membuka family key sendiri)
 
 Rahasia bersama yang dibuat klien saat family dibuat dan ditampilkan di Family Kit. Formatnya sama dengan Secret Key
-pengguna (`UANGKU-` + grup 6-6-5-5-5 Crockford base32, `UangkuSecretKey.generate`). Anggota yang memegangnya membuka
+pengguna (`ORATA-`, atau `UANGKU-` untuk yang dibuat sebelum rebrand, + grup 6-6-5-5-5 Crockford base32,
+`UangkuSecretKey.generate`; aturan prefix di §1 berlaku juga di sini). Anggota yang memegangnya membuka
 family private key tanpa menunggu admin. Server tidak pernah melihat Secret Key maupun kunci turunannya.
 
 ```
-KEK  = HKDF-SHA256(ikm = Secret Key persis seperti diformat ("UANGKU-…", dengan tanda hubung),
+KEK  = HKDF-SHA256(ikm = Secret Key persis seperti diformat ("ORATA-…" atau "UANGKU-…", dengan tanda hubung),
                    salt = 16 byte mentah id family (UUID tanpa tanda hubung, hex → byte),
                    info = "uangku-family-secret-v1", L = 32)
 AAD  = "uangku-fsk-v1|<family id>|<key_version>|<secret_generation>"
@@ -1178,7 +1192,7 @@ Semua field kripto dikirim sebagai string base64, dengan dua pengecualian:
 | Data                                 | Bentuk di server                                        | Server bisa baca?                            |
 |--------------------------------------|---------------------------------------------------------|----------------------------------------------|
 | Password                             | — (tak pernah dikirim)                                  | ❌                                            |
-| Secret Key (`UANGKU-XXXX`)           | — (tak pernah dikirim)                                  | ❌                                            |
+| Secret Key (`ORATA-` / `UANGKU-`)    | — (tak pernah dikirim)                                  | ❌                                            |
 | authKey                              | `bcrypt(authKey)` di `users.password`                   | ❌                                            |
 | unlockKey                            | — (tak pernah keluar device)                            | ❌                                            |
 | private_key                          | `wrapped_private_key` (AES-GCM client-side)             | ❌                                            |

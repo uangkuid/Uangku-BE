@@ -160,6 +160,29 @@ class EncryptionHelperTest extends TestCase
         $this->assertNotEquals($wrongPassword, $wrongSecret);
     }
 
+    /**
+     * Pinned from docs/test-vectors/kdf-vectors.json Set A. A change that alters these bytes (a
+     * renamed `info` label, a rewritten prefix) locks out every account that holds such a key.
+     */
+    #[DataProvider('secretKeysOfBothPrefixes')]
+    public function test_auth_key_of_a_secret_key_never_changes(string $secretKey, string $expectedAuthKey): void
+    {
+        $authKey = EncryptionHelper::deriveAuthKey('CorrectHorse123!', $secretKey, hex2bin('496521b2a9f8f171b29a966a24bb501c'));
+
+        $this->assertSame($expectedAuthKey, $authKey);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function secretKeysOfBothPrefixes(): array
+    {
+        return [
+            'issued before the rebrand' => ['UANGKU-ABC123-DEF456-GHI78-JKL90-MNO12', 'cMW8WnwMr6O5rYL1MSolmZa+j8GsAq3OuRVJ1bZksBU='],
+            'issued after the rebrand' => ['ORATA-ABC123-DEF456-GHI78-JKL90-MNO12', 'ohEbGvCTB4KqoHpMKOjfZJLu/6wrGDupgcWC6vIJTG8='],
+        ];
+    }
+
     public function test_hash_and_validate_secret_round_trip(): void
     {
         $authKey = base64_encode(random_bytes(32));

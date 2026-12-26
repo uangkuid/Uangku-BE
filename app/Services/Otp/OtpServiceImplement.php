@@ -87,7 +87,7 @@ class OtpServiceImplement extends Service implements OtpService
             defer(function () use ($repository, $email, $subject, $otp) {
                 $repository->sendEmail(
                     email: $email,
-                    subject: "Uangku: $subject",
+                    subject: "Orata: $subject",
                     content: view('emails.otp', ['otp' => $otp])->render(),
                 );
             });

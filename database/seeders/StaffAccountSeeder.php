@@ -21,7 +21,7 @@ class StaffAccountSeeder extends Seeder
         DB::transaction(function () use ($staffService) {
             $staff = $staffService->register(
                 name: 'Administrator',
-                email: 'admin@uangku.com',
+                email: 'admin@orata.id',
                 password: 'Password123',
             );
 

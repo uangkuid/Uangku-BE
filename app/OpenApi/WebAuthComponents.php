@@ -25,7 +25,7 @@ use OpenApi\Attributes as OA;
     description: 'Web only, required there: must be listed in AUTH_WEB_ALLOWED_ORIGINS. Browsers set it themselves.',
     in: 'header',
     required: false,
-    schema: new OA\Schema(type: 'string', example: 'https://app.uangku.id')
+    schema: new OA\Schema(type: 'string', example: 'https://app.orata.id')
 )]
 #[OA\Parameter(
     parameter: 'RefreshCookie',

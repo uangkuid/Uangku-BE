@@ -36,7 +36,7 @@ class StaffsusPanelProvider extends PanelProvider
     {
         return $panel
             ->default()
-            ->brandName('Uangku')
+            ->brandName('Orata')
             ->brandLogo(asset('images/logo.svg'))
             ->brandLogoHeight('2.25rem')
             ->favicon(asset('favicon.svg'))

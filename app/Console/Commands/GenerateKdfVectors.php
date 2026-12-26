@@ -63,7 +63,9 @@ class GenerateKdfVectors extends Command
      */
     private function buildSetA(int $iterations): array
     {
-        $secretKey = 'UANGKU-ABC123-DEF456-GHI78-JKL90-MNO12';
+        // Secret Keys issued before the rebrand start with UANGKU- and must keep deriving the same
+        // bytes. The prefix is part of the HKDF input, so it is never normalised.
+        $legacySecretKey = 'UANGKU-ABC123-DEF456-GHI78-JKL90-MNO12';
         $salt = random_bytes(16);
 
         $cases = [
@@ -72,10 +74,12 @@ class GenerateKdfVectors extends Command
             ['label' => 'nfd_cafe', 'password' => "cafe\u{0301}", 'proves' => 'café, decomposed NFD form (e + combining acute U+0301) — how macOS often encodes this password. Must derive the SAME auth_key as nfc_cafe if the client normalizes to NFC per §13.3; if PHP here does NOT normalize, this row will legitimately differ — that IS the point of shipping both.'],
             ['label' => 'emoji_padded', 'password' => " \u{1F510}pass ", 'proves' => 'Leading/trailing whitespace and a non-BMP emoji are NOT trimmed or stripped anywhere in the pipeline.'],
             ['label' => 'long_200_chars', 'password' => str_repeat('a', 200), 'proves' => 'No truncation at any step for long passwords.'],
+            ['label' => 'orata_prefix', 'password' => 'CorrectHorse123!', 'secret_key' => 'ORATA-ABC123-DEF456-GHI78-JKL90-MNO12', 'proves' => 'Same password, salt and groups as ascii_baseline under the ORATA- prefix. The auth_key differs: the prefix is part of the key, so a client must never swap one prefix for the other.'],
         ];
 
-        return array_map(function (array $case) use ($secretKey, $salt, $iterations) {
+        return array_map(function (array $case) use ($legacySecretKey, $salt, $iterations) {
             $password = $case['password'];
+            $secretKey = $case['secret_key'] ?? $legacySecretKey;
             $kdfPass = EncryptionHelper::pbkdf2($password, $salt, $iterations, 32);
             $kdfSecret = EncryptionHelper::hkdf($secretKey, EncryptionHelper::INFO_SECRET_KEY, 32, $salt);
             $unlockKey = $kdfPass ^ $kdfSecret;

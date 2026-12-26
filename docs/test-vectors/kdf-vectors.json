@@ -81,6 +81,22 @@
             "kdf_secret_hex": "05fcccede5cf2f1b6caa65a5a9eb58266e14830c736ae546012db4df371d847f",
             "unlock_key_hex": "11f48d67f988076974a86865b1d7d8e66f2740b7dc035f06b47706be62884f0a",
             "auth_key": "1Lp4aXiL6R1KR05cGvCqTMiNIMvyWzkU2d9hSvM/C2I="
+        },
+        {
+            "label": "orata_prefix",
+            "proves": "Same password, salt and groups as ascii_baseline under the ORATA- prefix. The auth_key differs: the prefix is part of the key, so a client must never swap one prefix for the other.",
+            "password": "CorrectHorse123!",
+            "password_hex": "436f7272656374486f72736531323321",
+            "secret_key": "ORATA-ABC123-DEF456-GHI78-JKL90-MNO12",
+            "hkdf_ikm_hex": "4f524154412d4142433132332d4445463435362d47484937382d4a4b4c39302d4d4e4f3132",
+            "hkdf_salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "salt_b64": "SWUhsqn48XGympZqJLtQHA==",
+            "salt_hex": "496521b2a9f8f171b29a966a24bb501c",
+            "iterations": 600000,
+            "kdf_pass_hex": "ca1909e51f95fc70eb8cd1d895f24fd87649aa8a1b947e27dcd136c03c9c920c",
+            "kdf_secret_hex": "e821c61d47469eb214c39d97e1a4b622fcd11487416804cde70bfeb5f04e77a9",
+            "unlock_key_hex": "2238cff858d362c2ff4f4c4f7456f9fa8a98be0d5afc7aea3bdac875ccd2e5a5",
+            "auth_key": "ohEbGvCTB4KqoHpMKOjfZJLu/6wrGDupgcWC6vIJTG8="
         }
     ],
     "setB_hkdf_salt_isolation": {
