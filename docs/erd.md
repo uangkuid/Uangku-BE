@@ -47,6 +47,8 @@ erDiagram
         id uuid PK
         users uuid FK
         refresh_token_hash char
+        previous_refresh_token_hash char
+        rotated_at timestamp
         created_at timestamp
         updated_at timestamp
     }

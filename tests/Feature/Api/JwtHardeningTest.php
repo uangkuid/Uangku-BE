@@ -12,6 +12,7 @@ use App\Repositories\UserSession\UserSessionRepository;
 use App\Repositories\UserSession\UserSessionRepositoryImplement;
 use App\Services\UserSession\UserSessionService;
 use App\Services\UserSession\UserSessionServiceImplement;
+use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
@@ -189,6 +190,7 @@ class JwtHardeningTest extends TestCase
         $this->issueSession($bystander);
 
         $rotated = $this->refresh($stolen)->assertStatus(200)->json('data.refresh_token');
+        $this->travel(config('jwt.refresh_token_grace_seconds') + 1)->seconds();
 
         $this->refresh($stolen)->assertStatus(401);
 
@@ -196,6 +198,209 @@ class JwtHardeningTest extends TestCase
         $this->assertSame(1, UserSeasons::where('users', $bystander->id)->count());
         $this->refresh($rotated)->assertStatus(401);
         $this->refresh($otherDevice)->assertStatus(401);
+    }
+
+    public function test_a_client_that_missed_the_answer_can_refresh_again(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $otherDevice = $this->issueSession($user);
+
+        $this->refresh($old)->assertStatus(200);
+        $this->travel(50)->seconds();
+        $second = $this->refresh($old)->assertStatus(200);
+
+        // The session that was missed is replaced, not joined, by the new one.
+        $this->assertSame(2, UserSeasons::where('users', $user->id)->count());
+        $this->send('GET', '/api/user', bearer: $second->json('data.token'))->assertStatus(200);
+        $this->refresh($second->json('data.refresh_token'))->assertStatus(200);
+        $this->refresh($otherDevice)->assertStatus(200);
+    }
+
+    public function test_refreshing_again_does_not_extend_the_grace_period(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+
+        $this->refresh($old)->assertStatus(200);
+        $this->travel(40)->seconds();
+        $this->refresh($old)->assertStatus(200);
+        $this->travel(40)->seconds();
+
+        $this->refresh($old)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_retries_replace_only_the_missed_session_for_each_device(): void
+    {
+        $this->freezeTime();
+        $user = User::factory()->create();
+        $firstDevice = $this->issueSession($user);
+        $secondDevice = $this->issueSession($user);
+        $firstMissed = $this->refresh($firstDevice)->assertStatus(200)->json('data.refresh_token');
+        $secondMissed = $this->refresh($secondDevice)->assertStatus(200)->json('data.refresh_token');
+
+        $secondReplacement = $this->refresh($secondDevice)->assertStatus(200)->json('data.refresh_token');
+
+        $this->assertDatabaseHas('user_seasons', [
+            'users' => $user->id,
+            'refresh_token_hash' => hash('sha256', $firstMissed),
+        ]);
+        $this->assertDatabaseMissing('user_seasons', [
+            'users' => $user->id,
+            'refresh_token_hash' => hash('sha256', $secondMissed),
+        ]);
+        $this->refresh($secondReplacement)->assertStatus(200);
+        $this->refresh($firstDevice)->assertStatus(200);
+        $this->assertSame(2, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_a_retry_at_the_configured_grace_cutoff_replaces_the_missed_session(): void
+    {
+        config(['jwt.refresh_token_grace_seconds' => 10]);
+        $this->travelTo(now()->startOfSecond());
+        $user = User::factory()->create();
+        $original = $this->issueSession($user);
+        $missed = $this->refresh($original)->assertStatus(200)->json('data.refresh_token');
+        $this->travel(10)->seconds();
+
+        $replacement = $this->refresh($original)->assertStatus(200)->json('data.refresh_token');
+
+        $this->assertNotSame($missed, $replacement);
+        $this->assertSame(
+            [hash('sha256', $replacement)],
+            UserSeasons::where('users', $user->id)->pluck('refresh_token_hash')->all(),
+        );
+    }
+
+    public function test_a_retry_one_second_past_the_configured_grace_cutoff_returns_401(): void
+    {
+        config(['jwt.refresh_token_grace_seconds' => 10]);
+        $this->travelTo(now()->startOfSecond());
+        $user = User::factory()->create();
+        $original = $this->issueSession($user);
+        $this->issueSession($user);
+        $this->refresh($original)->assertStatus(200);
+        $this->travel(11)->seconds();
+
+        $this->refresh($original)->assertStatus(401);
+
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_a_rotated_token_is_reuse_as_soon_as_its_successor_was_used(): void
+    {
+        $user = User::factory()->create();
+        $stolen = $this->issueSession($user);
+        $this->issueSession($user);
+
+        $rotated = $this->refresh($stolen)->assertStatus(200)->json('data.refresh_token');
+        $this->refresh($rotated)->assertStatus(200);
+
+        $this->refresh($stolen)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    /**
+     * Someone else presents the stolen token within the grace period. The owner holds the session
+     * that this replaced, and their next refresh gives the thief away, however late it comes.
+     */
+    public function test_a_theft_within_the_grace_period_is_found_out_by_the_owner(): void
+    {
+        $user = User::factory()->create();
+        $stolen = $this->issueSession($user);
+
+        $owner = $this->refresh($stolen)->assertStatus(200)->json('data.refresh_token');
+        $thief = $this->refresh($stolen)->assertStatus(200)->json('data.refresh_token');
+
+        $this->refresh($owner)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+        $this->refresh($thief)->assertStatus(401);
+    }
+
+    public function test_the_grace_period_does_not_bring_back_a_session_that_was_signed_out(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $tokens = $this->refresh($old)->assertStatus(200)->json('data');
+
+        $this->logout($tokens['token'], $tokens['refresh_token'])->assertStatus(200);
+
+        $this->refresh($old)->assertStatus(401);
+    }
+
+    public function test_a_sign_out_racing_a_repeated_refresh_leaves_no_session(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+
+        // The sign-out lands right after the repeated refresh has read the successor.
+        $this->app->instance(UserSessionRepository::class, new class(new UserSeasons) extends UserSessionRepositoryImplement
+        {
+            public function findUnusedSuccessor(string $userId, string $refreshToken, CarbonInterface $since): ?UserSeasons
+            {
+                $successor = parent::findUnusedSuccessor($userId, $refreshToken, $since);
+
+                if (DB::transactionLevel() > 1) {
+                    UserSeasons::whereKey($successor?->getKey())->delete();
+                }
+
+                return $successor;
+            }
+        });
+
+        $this->refresh($old)->assertStatus(200);
+        $this->refresh($old)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_the_grace_period_is_not_cut_short_by_whole_second_timestamps(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+
+        $this->travelTo(now()->startOfSecond()->addMilliseconds(900));
+        $this->refresh($old)->assertStatus(200);
+        $this->travel(config('jwt.refresh_token_grace_seconds') * 1000 - 500)->milliseconds();
+
+        $this->refresh($old)->assertStatus(200);
+    }
+
+    public function test_the_grace_period_does_not_outlive_a_credential_change(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $this->refresh($old)->assertStatus(200);
+        $user->revokeAccessTokens();
+        $current = $this->issueSession($user);
+
+        $this->refresh($old)->assertStatus(401);
+
+        $this->refresh($current)->assertStatus(200);
+    }
+
+    public function test_a_suspended_user_cannot_use_the_grace_period(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $this->refresh($old)->assertStatus(200);
+        $user->update(['status' => UserStatus::Suspended]);
+
+        $this->refresh($old)->assertStatus(403);
+
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_the_grace_period_can_be_turned_off(): void
+    {
+        config(['jwt.refresh_token_grace_seconds' => 0]);
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+
+        $this->refresh($old)->assertStatus(200);
+
+        $this->refresh($old)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
     }
 
     public function test_refresh_token_issued_before_a_credential_change_is_rejected(): void
@@ -361,10 +566,13 @@ class JwtHardeningTest extends TestCase
 
         $this->assertFalse(Schema::hasColumn('user_seasons', 'refresh_token'));
         $this->assertSame([hash('sha256', $login)], DB::table('user_seasons')->pluck('refresh_token_hash')->all());
+        $this->assertNull(DB::table('user_seasons')->value('previous_refresh_token_hash'));
 
         $rotated = $this->refresh($login)->assertStatus(200)->json('data.refresh_token');
 
         $this->assertSame([hash('sha256', $rotated)], DB::table('user_seasons')->pluck('refresh_token_hash')->all());
+        $this->assertSame(hash('sha256', $login), DB::table('user_seasons')->value('previous_refresh_token_hash'));
+        $this->assertStringNotContainsString($login, json_encode(DB::table('user_seasons')->get()));
         $this->assertStringNotContainsString($rotated, json_encode(DB::table('user_seasons')->get()));
     }
 

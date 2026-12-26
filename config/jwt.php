@@ -130,6 +130,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Refresh Token Grace Period (seconds)
+    |--------------------------------------------------------------------------
+    |
+    | How long a rotated refresh token may be presented again by a client that
+    | never got the answer, as long as the token it was exchanged for was not
+    | used. Outside of that it counts as stolen and every session of the user
+    | is revoked. 0 turns the grace period off.
+    |
+    */
+
+    'refresh_token_grace_seconds' => (int) env('JWT_REFRESH_TOKEN_GRACE_SECONDS', 60),
+
+    /*
+    |--------------------------------------------------------------------------
     | JWT hashing algorithm
     |--------------------------------------------------------------------------
     |
