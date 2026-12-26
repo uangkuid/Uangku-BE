@@ -148,6 +148,13 @@ Setiap refresh token hanya berlaku **satu kali**. Dua refresh yang membawa cooki
 yang sama dianggap pencurian token: server mencabut **semua** sesi user, termasuk
 sesi di HP-nya.
 
+Satu pengecualian, untuk response yang hilang di jalan: selama 60 detik setelah rotasi,
+dan selama token penggantinya belum pernah dipakai, cookie lama masih diterima. Server
+menerbitkan token baru lagi dan membuang pengganti yang tidak sampai itu. Ini jaring
+pengaman untuk mengulang refresh yang gagal, bukan izin menjalankan refresh paralel:
+kalau browser akhirnya menyimpan token yang sudah dibuang, refresh berikutnya tetap
+dianggap pencurian.
+
 Karena itu:
 
 1. Di dalam satu tab, banyak request yang kena `401` berbarengan harus menunggu
@@ -307,9 +314,10 @@ proxy, tambahkan juga `CORS_ALLOWED_ORIGINS=http://localhost:5173`.
 ## 10. Keterbatasan yang perlu diketahui
 
 - **Response refresh yang hilang** (reload atau koneksi putus setelah server
-  merotasi token, sebelum browser menerima cookie baru) membuat refresh berikutnya
-  terdeteksi sebagai pemakaian ulang, dan semua sesi dicabut. Jangan membatalkan
-  request refresh yang sedang berjalan.
+  merotasi token, sebelum browser menerima cookie baru) masih bisa diulang dengan
+  cookie lama selama 60 detik (`JWT_REFRESH_TOKEN_GRACE_SECONDS`, §6.2). Lewat dari
+  itu, refresh berikutnya terdeteksi sebagai pemakaian ulang dan semua sesi dicabut.
+  Jangan membatalkan request refresh yang sedang berjalan.
 - Rate limit refresh dihitung per IP (per user jika access token ikut dikirim).
   Banyak user di balik satu NAT bisa mendapat `429`.
 - Cookie tidak melindungi dari XSS yang sedang aktif: script tersebut tidak bisa

@@ -12,6 +12,12 @@ class UserSeasons extends Model
 
     protected $fillable = [
         'refresh_token_hash',
+        'previous_refresh_token_hash',
+        'rotated_at',
         'users',
+    ];
+
+    protected $casts = [
+        'rotated_at' => 'datetime',
     ];
 }

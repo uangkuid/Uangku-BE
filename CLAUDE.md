@@ -77,7 +77,7 @@ JWT via `php-open-source-saver/jwt-auth` (HS256). Login/register return an acces
 - **Token type (`typ` claim)** — both tokens are signed with the same secret and told apart only by `typ`: `access` (default, from `User::getJWTCustomClaims()`) or `refresh` (`TokenHelper::generateRefreshToken()`). Tokens without `typ` are rejected.
 - **Protected routes** — always use `['auth:api', 'token.access']` together. `auth:api` alone accepts a refresh token; `JwtHardeningTest` fails if a route lacks `token.access`.
 - **Token source** — `Authorization: Bearer` only (parser chain set in `AppServiceProvider`). Query string, body, route params and cookies are ignored. `logout`/`refresh-token` take `refresh_token` from the request body (mobile) or from the refresh cookie (web, see below). **Never add the `Cookies` parser to the chain.**
-- **Refresh** — `POST /api/auth/refresh-token` is deliberately outside `auth:api` (throttled), the Bearer token is optional. Tokens rotate on every use; a correctly signed refresh token with no session revokes **all** sessions of that user. Because the guard is bypassed, `UserSessionService::rotateSession()` checks suspended/banned status itself.
+- **Refresh** — `POST /api/auth/refresh-token` is deliberately outside `auth:api` (throttled), the Bearer token is optional. Tokens rotate on every use; a correctly signed refresh token with no session revokes **all** sessions of that user. Exception, for a client that missed the answer: within `jwt.refresh_token_grace_seconds` (60) of the rotation, and only while the session that replaced it was never used, the old token works again; that session is then deleted, so one live session remains and reuse is still detected (`user_seasons.previous_refresh_token_hash`, `rotated_at`). Because the guard is bypassed, `UserSessionService::rotateSession()` checks suspended/banned status itself.
 - **Logout** — requires an access token; the refresh token's `sub` must match it (403 otherwise).
 - **At rest** — `user_seasons.refresh_token_hash` holds SHA-256 of the refresh token. Pass plaintext to the repository (it hashes); never store or log it.
 - `JWTAuth::claims()` is sticky on the instance: reset it (`JWTAuth::claims([])`) after issuing a token with inline claims.
@@ -129,6 +129,7 @@ Tests use a real database (not SQLite in-memory — the `<!-- <env name="DB_DATA
 | `MAIN_SYSTEM_KEY` | Server key for the one deliberate ZK exception: email (AES-256-GCM) |
 | `MAIN_BLIND_INDEX_KEY` | HMAC key for the email blind index (lookup without decrypting) |
 | `JWT_SECRET` | JWT signing secret |
+| `JWT_REFRESH_TOKEN_GRACE_SECONDS` | How long a rotated refresh token still works for a client that missed the answer (default 60, 0 = off) |
 | `AUTH_WEB_COOKIE_NAME` | Web refresh cookie name (default `__Host-uangku_rt`) |
 | `AUTH_WEB_COOKIE_SECURE` | `Secure` flag of that cookie (default `true`) |
 | `AUTH_WEB_ALLOWED_ORIGINS` | CSV of web client origins allowed to refresh/logout (default empty = none) |

@@ -189,6 +189,7 @@ class JwtHardeningTest extends TestCase
         $this->issueSession($bystander);
 
         $rotated = $this->refresh($stolen)->assertStatus(200)->json('data.refresh_token');
+        $this->travel(config('jwt.refresh_token_grace_seconds') + 1)->seconds();
 
         $this->refresh($stolen)->assertStatus(401);
 
@@ -196,6 +197,115 @@ class JwtHardeningTest extends TestCase
         $this->assertSame(1, UserSeasons::where('users', $bystander->id)->count());
         $this->refresh($rotated)->assertStatus(401);
         $this->refresh($otherDevice)->assertStatus(401);
+    }
+
+    public function test_a_client_that_missed_the_answer_can_refresh_again(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $otherDevice = $this->issueSession($user);
+
+        $this->refresh($old)->assertStatus(200);
+        $this->travel(50)->seconds();
+        $second = $this->refresh($old)->assertStatus(200);
+
+        // The session that was missed is replaced, not joined, by the new one.
+        $this->assertSame(2, UserSeasons::where('users', $user->id)->count());
+        $this->send('GET', '/api/user', bearer: $second->json('data.token'))->assertStatus(200);
+        $this->refresh($second->json('data.refresh_token'))->assertStatus(200);
+        $this->refresh($otherDevice)->assertStatus(200);
+    }
+
+    public function test_refreshing_again_does_not_extend_the_grace_period(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+
+        $this->refresh($old)->assertStatus(200);
+        $this->travel(40)->seconds();
+        $this->refresh($old)->assertStatus(200);
+        $this->travel(40)->seconds();
+
+        $this->refresh($old)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_a_rotated_token_is_reuse_as_soon_as_its_successor_was_used(): void
+    {
+        $user = User::factory()->create();
+        $stolen = $this->issueSession($user);
+        $this->issueSession($user);
+
+        $rotated = $this->refresh($stolen)->assertStatus(200)->json('data.refresh_token');
+        $this->refresh($rotated)->assertStatus(200);
+
+        $this->refresh($stolen)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    /**
+     * Someone else presents the stolen token within the grace period. The owner holds the session
+     * that this replaced, and their next refresh gives the thief away, however late it comes.
+     */
+    public function test_a_theft_within_the_grace_period_is_found_out_by_the_owner(): void
+    {
+        $user = User::factory()->create();
+        $stolen = $this->issueSession($user);
+
+        $owner = $this->refresh($stolen)->assertStatus(200)->json('data.refresh_token');
+        $thief = $this->refresh($stolen)->assertStatus(200)->json('data.refresh_token');
+
+        $this->refresh($owner)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+        $this->refresh($thief)->assertStatus(401);
+    }
+
+    public function test_the_grace_period_does_not_bring_back_a_session_that_was_signed_out(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $tokens = $this->refresh($old)->assertStatus(200)->json('data');
+
+        $this->logout($tokens['token'], $tokens['refresh_token'])->assertStatus(200);
+
+        $this->refresh($old)->assertStatus(401);
+    }
+
+    public function test_the_grace_period_does_not_outlive_a_credential_change(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $this->refresh($old)->assertStatus(200);
+        $user->revokeAccessTokens();
+        $current = $this->issueSession($user);
+
+        $this->refresh($old)->assertStatus(401);
+
+        $this->refresh($current)->assertStatus(200);
+    }
+
+    public function test_a_suspended_user_cannot_use_the_grace_period(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+        $this->refresh($old)->assertStatus(200);
+        $user->update(['status' => UserStatus::Suspended]);
+
+        $this->refresh($old)->assertStatus(403);
+
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+    }
+
+    public function test_the_grace_period_can_be_turned_off(): void
+    {
+        config(['jwt.refresh_token_grace_seconds' => 0]);
+        $user = User::factory()->create();
+        $old = $this->issueSession($user);
+
+        $this->refresh($old)->assertStatus(200);
+
+        $this->refresh($old)->assertStatus(401);
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
     }
 
     public function test_refresh_token_issued_before_a_credential_change_is_rejected(): void
