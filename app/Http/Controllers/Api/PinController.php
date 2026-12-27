@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Exceptions\AuthException;
 use App\Exceptions\PinException;
+use App\Exceptions\PinRejectedException;
+use App\Exceptions\PinUnlockGoneException;
 use App\Exceptions\SecurityException;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
@@ -165,6 +167,8 @@ class PinController extends Controller
             );
 
             return response()->json(new BaseResponse(200, 'Delete PIN success'), 200);
+        } catch (PinRejectedException $e) {
+            return $this->pinRejected($e);
         } catch (AuthException|SecurityException $e) {
             Log::error('Failed delete PIN '.$e->getMessage());
 
@@ -295,7 +299,7 @@ class PinController extends Controller
     #[OA\Post(
         path: '/auth/pin/verify',
         summary: 'Verify PIN',
-        description: 'Verifies the given PIN against the authenticated user\'s stored PIN. Rate limited to 5 requests/min, shared with DELETE /auth/pin.',
+        description: 'Verifies the given PIN against the authenticated user\'s stored PIN. Five wrong PINs in a row, counted over every PIN endpoint, block the PIN until the next password login. Rate limited to 5 requests/min, shared with DELETE /auth/pin.',
         security: [['bearerAuth' => []]],
         tags: ['PIN'],
         requestBody: new OA\RequestBody(
@@ -307,7 +311,7 @@ class PinController extends Controller
         ),
         responses: [
             new OA\Response(response: 200, description: 'Verify PIN success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
-            new OA\Response(response: 400, description: 'Validation failed / PIN disabled / incorrect PIN', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / PIN disabled / incorrect PIN (data.reason: invalid_pin with data.attempts_left, or pin_blocked)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -334,6 +338,8 @@ class PinController extends Controller
             );
 
             return response()->json(new BaseResponse(200, 'Verify PIN success'), 200);
+        } catch (PinRejectedException $e) {
+            return $this->pinRejected($e);
         } catch (AuthException|SecurityException $e) {
             Log::error('Failed verify PIN '.$e->getMessage());
 
@@ -343,5 +349,151 @@ class PinController extends Controller
 
             return response()->json(new BaseResponse(500, 'Failed verify PIN', $e->getMessage()), 500);
         }
+    }
+
+    #[OA\Post(
+        path: '/auth/pin/devices',
+        summary: 'Enrol a device for PIN unlock',
+        description: 'Returns the server half of the key that seals the unlockKey on this device. Call it only right after a password login or after setting the PIN. Expires after 30 days. Rate limited to 10 requests/min.',
+        security: [['bearerAuth' => []]],
+        tags: ['PIN'],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['pin'],
+                properties: [new OA\Property(property: 'pin', type: 'string', example: '123456')]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: '{ id, secret, expires_at }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / PIN disabled / incorrect PIN (data.reason: invalid_pin with data.attempts_left, or pin_blocked)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
+            new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function registerDevice(Request $request): JsonResponse
+    {
+        $validator = validator($request->all(), [
+            'pin' => 'required|numeric|digits:6',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(new BaseResponse(400, 'Failed enable PIN unlock', $validator->errors()), 400);
+        }
+
+        try {
+            if (! $this->pinService->isPinEnable($request->bearerToken())) {
+                return response()->json(new BaseResponse(400, 'PIN is currently disabled'), 400);
+            }
+
+            $device = $this->pinService->registerPinUnlock($request->user(), $request->pin);
+
+            return response()->json(new BaseResponse(200, 'Enable PIN unlock success', $device), 200);
+        } catch (PinRejectedException $e) {
+            return $this->pinRejected($e);
+        } catch (AuthException $e) {
+            Log::error('Failed enable PIN unlock '.$e->getMessage());
+
+            return response()->json(new BaseResponse(400, $e->getMessage()), 400);
+        } catch (Exception $e) {
+            Log::error('Failed enable PIN unlock '.$e->getMessage());
+
+            return response()->json(new BaseResponse(500, 'Failed enable PIN unlock'), 500);
+        }
+    }
+
+    #[OA\Post(
+        path: '/auth/pin/devices/{id}/unlock',
+        summary: 'Unlock with the PIN on an enrolled device',
+        description: 'For a correct PIN, returns the device secret and the wrapped keys a login returns. On 410 the client deletes its sealed unlockKey and asks for the password. Rate limited to 10 requests/min.',
+        security: [['bearerAuth' => []]],
+        tags: ['PIN'],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string', format: 'uuid'))],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['pin'],
+                properties: [new OA\Property(property: 'pin', type: 'string', example: '123456')]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: '{ secret, public_key, wrapped_private_key, sign_public_key, wrapped_sign_private_key }', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 400, description: 'Validation failed / incorrect PIN (data.reason: invalid_pin, data.attempts_left)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 410, description: 'Use the password: too many wrong PINs (data.reason: pin_blocked), or the device is unknown, expired or revoked (data.reason: device_gone)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Too many attempts'),
+            new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function unlockDevice(Request $request, string $id): JsonResponse
+    {
+        $validator = validator($request->all(), [
+            'pin' => 'required|numeric|digits:6',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(new BaseResponse(400, 'Failed unlock with PIN', $validator->errors()), 400);
+        }
+
+        try {
+            $result = $this->pinService->unlockWithPin($request->user(), $id, $request->pin);
+            $userKey = $result['user_key'];
+
+            return response()->json(new BaseResponse(200, 'Unlock with PIN success', [
+                'secret' => $result['secret'],
+                'public_key' => $userKey->public_key,
+                'wrapped_private_key' => $userKey->private_key,
+                'sign_public_key' => $userKey->sign_public_key,
+                'wrapped_sign_private_key' => $userKey->wrapped_sign_private_key,
+            ]), 200);
+        } catch (PinRejectedException $e) {
+            return $this->pinRejected($e, blockedStatus: 410);
+        } catch (PinUnlockGoneException $e) {
+            return response()->json(new BaseResponse(410, $e->getMessage(), ['reason' => 'device_gone']), 410);
+        } catch (AuthException $e) {
+            Log::error('Failed unlock with PIN '.$e->getMessage());
+
+            return response()->json(new BaseResponse(400, $e->getMessage()), 400);
+        } catch (Exception $e) {
+            Log::error('Failed unlock with PIN '.$e->getMessage());
+
+            return response()->json(new BaseResponse(500, 'Failed unlock with PIN'), 500);
+        }
+    }
+
+    #[OA\Delete(
+        path: '/auth/pin/devices/{id}',
+        summary: 'Stop a device from unlocking with the PIN',
+        description: 'Call it when signing out. Succeeds when the device is already gone.',
+        security: [['bearerAuth' => []]],
+        tags: ['PIN'],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string', format: 'uuid'))],
+        responses: [
+            new OA\Response(response: 200, description: 'Disable PIN unlock success', content: new OA\JsonContent(ref: '#/components/schemas/BaseResponse')),
+            new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function removeDevice(Request $request, string $id): JsonResponse
+    {
+        try {
+            $this->pinService->removePinUnlock($request->user(), $id);
+
+            return response()->json(new BaseResponse(200, 'Disable PIN unlock success'), 200);
+        } catch (Exception $e) {
+            Log::error('Failed disable PIN unlock '.$e->getMessage());
+
+            return response()->json(new BaseResponse(500, 'Failed disable PIN unlock'), 500);
+        }
+    }
+
+    private function pinRejected(PinRejectedException $e, int $blockedStatus = 400): JsonResponse
+    {
+        Log::warning('PIN rejected: '.$e->getMessage());
+
+        $status = $e->isBlocked() ? $blockedStatus : 400;
+
+        return response()->json(new BaseResponse($status, $e->getMessage(), [
+            'reason' => $e->isBlocked() ? 'pin_blocked' : 'invalid_pin',
+            'attempts_left' => $e->attemptsLeft,
+        ]), $status);
     }
 }

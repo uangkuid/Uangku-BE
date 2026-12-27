@@ -4,20 +4,34 @@ namespace App\Services\Pin;
 
 use App\Enums\OtpType;
 use App\Exceptions\AuthException;
+use App\Exceptions\EncryptionException;
 use App\Exceptions\PinException;
+use App\Exceptions\PinRejectedException;
+use App\Exceptions\PinUnlockGoneException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\OtpAttempts;
+use App\Models\PinUnlock;
 use App\Models\User;
+use App\Models\UserConfig;
+use App\Models\UserKey;
 use App\Repositories\Pin\PinRepository;
+use App\Repositories\PinUnlock\PinUnlockRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\User\UserRepository;
 use App\Repositories\UserConfig\UserConfigRepository;
+use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
 use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
+use SensitiveParameter;
 
 class PinServiceImplement extends Service implements PinService
 {
+    /** Wrong PINs in a row, over every endpoint and device of the account, before it is blocked. */
+    public const MAX_PIN_FAILURES = 5;
+
+    private const UNLOCK_SECRET_BYTES = 32;
+
     /**
      * don't change $this->mainRepository variable name
      * because used in extends service class
@@ -30,16 +44,20 @@ class PinServiceImplement extends Service implements PinService
 
     private UserRepository $userRepository;
 
+    private PinUnlockRepository $pinUnlockRepository;
+
     public function __construct(
         PinRepository $mainRepository,
         UserConfigRepository $userConfigRepository,
         RedisRepository $redisRepository,
-        UserRepository $userRepository
+        UserRepository $userRepository,
+        PinUnlockRepository $pinUnlockRepository
     ) {
         $this->mainRepository = $mainRepository;
         $this->userConfigRepository = $userConfigRepository;
         $this->redisRepository = $redisRepository;
         $this->userRepository = $userRepository;
+        $this->pinUnlockRepository = $pinUnlockRepository;
     }
 
     /**
@@ -127,11 +145,7 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException('User Config not found');
         }
 
-        $userKey->hashed_pin = EncryptionHelper::hashSecret($pin);
-        $userKey->save();
-
-        $userConfig->is_pin_enabled = true;
-        $userConfig->save();
+        $this->replacePin($user->id, EncryptionHelper::hashSecret($pin), isEnabled: true);
     }
 
     /**
@@ -141,7 +155,8 @@ class PinServiceImplement extends Service implements PinService
      * The PIN is only evaluated once the OTP is valid, and the OTP session is
      * only consumed on success so a mistyped PIN can be retried with the same
      * OTP. PIN guesses are bounded per session (OtpAttempts::KIND_PIN) and do
-     * not use up the OTP guess budget.
+     * not use up the OTP guess budget. They also count towards the account's PIN
+     * budget (attemptPin()).
      *
      * @throws AuthException|SecurityException
      */
@@ -186,28 +201,28 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException(OtpAttempts::PIN_BURNED_MESSAGE);
         }
 
-        // The flag can be on without a hash on accounts reset by an older admin "Reset PIN".
-        if ($userKey->hashed_pin === null || ! EncryptionHelper::validateSecret($pin, $userKey->hashed_pin)) {
+        try {
+            $this->attemptPin($user->id, $pin);
+        } catch (AuthException $e) {
             // The OTP was right: hand its slot back, so correcting a mistyped PIN never eats
             // the OTP budget. The PIN failure is charged to the PIN budget instead.
             OtpAttempts::release($this->redisRepository, $sessionKey, $isExist);
 
-            if (OtpAttempts::recordFailure($this->redisRepository, $sessionKey, $isExist, $pinSlot, OtpAttempts::KIND_PIN)) {
+            $isBurned = OtpAttempts::recordFailure($this->redisRepository, $sessionKey, $isExist, $pinSlot, OtpAttempts::KIND_PIN);
+
+            // A new OTP does not help a blocked account, so that answer goes first.
+            if ($isBurned && ! ($e instanceof PinRejectedException && $e->isBlocked())) {
                 throw new AuthException(OtpAttempts::PIN_BURNED_MESSAGE);
             }
 
-            throw new AuthException('Invalid PIN');
+            throw $e;
         }
 
         if (! OtpAttempts::consume($this->redisRepository, "{$otpKey->value}:$email", $isExist)) {
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 
-        $userConfig->is_pin_enabled = false;
-        $userConfig->save();
-
-        $userKey->hashed_pin = null;
-        $userKey->save();
+        $this->replacePin($user->id, null, isEnabled: false);
     }
 
     /**
@@ -271,10 +286,7 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 
-        $userKey = $this->userRepository->getUserKey($user->id);
-
-        $userKey->hashed_pin = EncryptionHelper::hashSecret($pin);
-        $userKey->save();
+        $this->replacePin($user->id, EncryptionHelper::hashSecret($pin), isEnabled: true);
     }
 
     /**
@@ -331,15 +343,147 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException('User not found');
         }
 
-        $userKey = $this->userRepository->getUserKey($user->id);
+        $this->attemptPin($user->id, $pin);
+    }
 
-        if ($userKey == null) {
-            throw new AuthException('User Key not found');
+    /**
+     * Let a device unlock with the PIN. The secret is the server's half of the key that seals the
+     * unlockKey on that device; the server never sees the sealed unlockKey (docs/encryption.md §11.1).
+     *
+     * @return array{id: string, secret: string, expires_at: string}
+     *
+     * @throws AuthException|EncryptionException
+     */
+    public function registerPinUnlock(User $user, #[SensitiveParameter] string $pin): array
+    {
+        return $this->attemptPin($user->id, $pin, function (UserKey $userKey, int $tokenVersion) use ($user): array {
+            // A credential change since this request was let in dropped every device; a new one
+            // would be sealed around the old unlockKey.
+            if ($tokenVersion !== (int) $user->token_version) {
+                throw new AuthException('Credentials changed, please log in again');
+            }
+
+            $this->pinUnlockRepository->deleteExpiredForUser($user->id);
+
+            $secret = base64_encode(random_bytes(self::UNLOCK_SECRET_BYTES));
+            $device = $this->pinUnlockRepository->create([
+                'users' => $user->id,
+                'secret' => EncryptionHelper::encryptSystem($secret),
+                'expires_at' => now()->addDays(PinUnlock::LIFETIME_DAYS),
+            ]);
+
+            return [
+                'id' => $device->id,
+                'secret' => $secret,
+                'expires_at' => $device->expires_at->toIso8601String(),
+            ];
+        });
+    }
+
+    /**
+     * Hand the device its secret back for a correct PIN, with the wrapped keys a login returns.
+     *
+     * @return array{secret: string, user_key: UserKey}
+     *
+     * @throws AuthException|PinUnlockGoneException|SecurityException|EncryptionException
+     */
+    public function unlockWithPin(User $user, string $deviceId, #[SensitiveParameter] string $pin): array
+    {
+        // Checked first, so a device that is gone never costs the user a PIN guess.
+        if ($this->pinUnlockRepository->findActive($deviceId, $user->id) === null) {
+            throw new PinUnlockGoneException;
         }
 
-        // The flag can be on without a hash on accounts reset by an older admin "Reset PIN".
-        if ($userKey->hashed_pin === null || ! EncryptionHelper::validateSecret($pin, $userKey->hashed_pin)) {
-            throw new AuthException('Invalid PIN');
+        return $this->attemptPin($user->id, $pin, function (UserKey $userKey) use ($user, $deviceId): array {
+            // Again under the lock: the device may have been revoked in the meantime.
+            $device = $this->pinUnlockRepository->findActive($deviceId, $user->id);
+
+            if ($device === null) {
+                throw new PinUnlockGoneException;
+            }
+
+            return [
+                'secret' => EncryptionHelper::decryptSystem($device->secret),
+                'user_key' => $userKey,
+            ];
+        });
+    }
+
+    public function removePinUnlock(User $user, string $deviceId): void
+    {
+        $this->pinUnlockRepository->deleteForUser($deviceId, $user->id);
+    }
+
+    /**
+     * The only place a PIN is compared. Guesses of one account run one at a time under its row
+     * locks, so parallel requests cannot get more than MAX_PIN_FAILURES wrong PINs evaluated. The
+     * last one drops every PIN unlock device, and no PIN is looked at again until a password login
+     * or a new PIN (replacePin()) clears the counter.
+     *
+     * @template T
+     *
+     * @param  (callable(UserKey, int): T)|null  $onCorrect  runs under the same locks; gets the key row and users.token_version
+     * @return T|null
+     *
+     * @throws AuthException
+     */
+    private function attemptPin(string $userId, #[SensitiveParameter] string $pin, ?callable $onCorrect = null): mixed
+    {
+        [$rejected, $result] = DB::transaction(function () use ($userId, $pin, $onCorrect): array {
+            // Lock order users -> user_keys, as in AuthServiceImplement::changeCredentials().
+            $tokenVersion = (int) DB::table('users')->where('id', $userId)->lockForUpdate()->value('token_version');
+            $userKey = UserKey::where('users', $userId)->lockForUpdate()->first();
+
+            if ($userKey === null) {
+                throw new AuthException('User Key not found');
+            }
+
+            // The flag can be on without a hash on accounts reset by an older admin "Reset PIN".
+            if ($userKey->hashed_pin === null) {
+                throw new AuthException('Invalid PIN');
+            }
+
+            if ($userKey->pin_failed_attempts >= self::MAX_PIN_FAILURES) {
+                return [new PinRejectedException(0), null];
+            }
+
+            if (! EncryptionHelper::validateSecret($pin, $userKey->hashed_pin)) {
+                $userKey->pin_failed_attempts++;
+                $userKey->save();
+
+                $attemptsLeft = self::MAX_PIN_FAILURES - $userKey->pin_failed_attempts;
+                if ($attemptsLeft <= 0) {
+                    $this->pinUnlockRepository->deleteAllForUser($userId);
+                }
+
+                // Returned, not thrown: throwing here would roll the count back.
+                return [new PinRejectedException($attemptsLeft), null];
+            }
+
+            $userKey->pin_failed_attempts = 0;
+            $userKey->save();
+
+            return [null, $onCorrect ? $onCorrect($userKey, $tokenVersion) : null];
+        });
+
+        if ($rejected !== null) {
+            throw $rejected;
         }
+
+        return $result;
+    }
+
+    /**
+     * Set or clear the PIN. Every device enrolled with the old one stops unlocking, and the
+     * account gets a fresh set of guesses.
+     */
+    private function replacePin(string $userId, ?string $hashedPin, bool $isEnabled): void
+    {
+        DB::transaction(function () use ($userId, $hashedPin, $isEnabled) {
+            // Queries, not a loaded model: its stale counter would look unchanged and not be saved.
+            UserKey::where('users', $userId)->update(['hashed_pin' => $hashedPin, 'pin_failed_attempts' => 0]);
+            UserConfig::where('users', $userId)->update(['is_pin_enabled' => $isEnabled]);
+            $this->pinUnlockRepository->deleteAllForUser($userId);
+        });
     }
 }

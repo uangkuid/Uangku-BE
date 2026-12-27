@@ -14,6 +14,7 @@ use App\Helpers\TokenHelper;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Repositories\FamilyMemberKey\FamilyMemberKeyRepository;
+use App\Repositories\PinUnlock\PinUnlockRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\S3\S3Repository;
 use App\Repositories\User\UserRepository;
@@ -42,13 +43,17 @@ class AuthServiceImplement extends Service implements AuthService
 
     protected UserSessionRepository $userSessionRepository;
 
+    protected PinUnlockRepository $pinUnlockRepository;
+
     public function __construct(
         UserRepository $mainRepository,
         RedisRepository $redisRepository,
         S3Repository $s3Repository,
         FamilyMemberKeyRepository $familyMemberKeyRepository,
-        UserSessionRepository $userSessionRepository
+        UserSessionRepository $userSessionRepository,
+        PinUnlockRepository $pinUnlockRepository
     ) {
+        $this->pinUnlockRepository = $pinUnlockRepository;
         $this->userSessionRepository = $userSessionRepository;
         $this->mainRepository = $mainRepository;
         $this->redisRepository = $redisRepository;
@@ -228,6 +233,11 @@ class AuthServiceImplement extends Service implements AuthService
             throw new AuthException('User key not found!');
         }
 
+        // The password lifts the block that too many wrong PINs put on the account.
+        if ($userKey->pin_failed_attempts > 0) {
+            $userKey->update(['pin_failed_attempts' => 0]);
+        }
+
         $token = JWTAuth::fromUser($user);
         $refreshToken = TokenHelper::generateRefreshToken($user);
 
@@ -339,6 +349,9 @@ class AuthServiceImplement extends Service implements AuthService
             $userKey->wrapped_sign_private_key = $newWrappedSignPrivateKey;
             $userKey->save();
 
+            // They hold the old unlockKey, which no longer opens the private keys.
+            $this->pinUnlockRepository->deleteAllForUser($user->id);
+
             // Every access token issued so far, on every device, stops working now, and every
             // session ends. Both under the users row lock: a login that stores its session
             // (UserSessionService::create() takes the same lock) lands either before, and is
@@ -433,6 +446,7 @@ class AuthServiceImplement extends Service implements AuthService
             // admin has to wrap the family key again for the NEW public key, and
             // the admin's client sees the key change (fingerprint) before it does.
             $this->familyMemberKeyRepository->deleteAllForUser($user->id);
+            $this->pinUnlockRepository->deleteAllForUser($user->id);
 
             // Access tokens of every device stop working now, not at expiry, and every session
             // ends, under the users row lock (see changeCredentials()).

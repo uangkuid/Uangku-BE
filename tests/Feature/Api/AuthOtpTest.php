@@ -5,6 +5,7 @@ namespace Tests\Feature\Api;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\OtpAttempts;
 use App\Helpers\TokenHelper;
+use App\Models\PinUnlock;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Repositories\Otp\OtpRepository;
@@ -447,12 +448,15 @@ class AuthOtpTest extends TestCase
     {
         $sessions = [$this->issueSession(), $this->issueSession()];
         $otherDevice = auth('api')->login($this->user);
+        PinUnlock::create(['users' => $this->user->id, 'secret' => 'sealed', 'expires_at' => now()->addDay()]);
         $this->withCleanAuth()->withToken($otherDevice)->getJson('/api/user')->assertOk();
         $this->seedOtpSession($endpoint);
 
         $this->withCleanAuth()->submit($endpoint)->assertStatus(200);
 
         $this->assertDatabaseMissing('user_seasons', ['users' => $this->user->id]);
+        // PIN unlock holds the old unlockKey, so it goes too.
+        $this->assertDatabaseMissing('pin_unlocks', ['users' => $this->user->id]);
 
         // Another device's access token, still within its lifetime, stops working at once.
         $this->withCleanAuth()->withToken($otherDevice)->getJson('/api/user')->assertStatus(401);

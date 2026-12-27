@@ -1126,6 +1126,9 @@ flowchart LR
 | `POST /auth/pin/forgot`                 | `{ auth_key }`                                                                                                                 | mulai sesi OTP                                                                |
 | `POST /auth/pin/reset`                  | `{ pin, pin_confirmation, otp, uuid }` (throttle 5/menit)                                                                      | ok                                                                            |
 | `DELETE /auth/pin`                      | `{ pin, otp, uuid }` (throttle 5/menit)                                                                                        | ok                                                                            |
+| `POST /auth/pin/devices`                | `{ pin }` (throttle 10/menit, §11.1)                                                                                           | `{ id, secret, expires_at }`                                                  |
+| `POST /auth/pin/devices/{id}/unlock`    | `{ pin }` (throttle 10/menit, §11.1)                                                                                           | `{ secret, public_key, wrapped_private_key, sign_public_key, wrapped_sign_private_key }`; `410` = pakai password |
+| `DELETE /auth/pin/devices/{id}`         | — (§11.1)                                                                                                                      | ok, juga bila perangkat sudah tidak ada                                       |
 
 **Membuat dan me-reset PIN** mewajibkan OTP email:
 
@@ -1142,9 +1145,20 @@ Urutannya: `POST /auth/pin/init` → `POST /otp/send/pin` (mengembalikan `uuid`)
 - OTP salah, `uuid` salah, PIN salah, sesi kedaluwarsa (5 menit), atau field kosong → `400`, PIN tetap aktif.
 - PIN baru diperiksa setelah OTP dan `uuid` valid. Sesi OTP baru dihapus setelah berhasil, jadi PIN yang salah ketik bisa
   dicoba ulang dengan OTP yang sama. Tebakan PIN punya batas sendiri per sesi OTP (5 kali; tebakan PIN salah ke-5 →
-  `400 Too many invalid PIN attempts, please request a new OTP!`, sesi dihanguskan), dan OTP yang benar tidak memakan
-  jatah tebakan OTP.
+  sesi dihanguskan), dan OTP yang benar tidak memakan jatah tebakan OTP. Tebakan itu juga dihitung ke batas PIN akun di
+  bawah.
 - Batas 5 request/menit dihitung per user dan **berbagi kuota** dengan `POST /auth/pin/verify` (lebih dari itu → `429`).
+
+**Batas PIN salah per akun.** Lima PIN salah berturut-turut memblokir PIN akun itu. Hitungannya
+(`user_keys.pin_failed_attempts`) mencakup semua perangkat dan semua endpoint yang memeriksa PIN: `POST /auth/pin/verify`,
+`DELETE /auth/pin`, dan `/auth/pin/devices*`. Tebakan satu akun diperiksa bergantian di bawah lock baris, jadi request
+paralel tidak bisa melewati batas.
+
+- PIN salah → `400 Invalid PIN` dengan `data: { reason: "invalid_pin", attempts_left }`.
+- Diblokir → PIN tidak diperiksa lagi, walau benar: `data: { reason: "pin_blocked", attempts_left: 0 }`, status `400`
+  (`410` pada unlock). Semua perangkat unlock PIN dihapus.
+- PIN yang benar mengembalikan hitungan ke 0 selama belum diblokir. Blokir dilepas oleh login password, reset PIN oleh
+  user (butuh `auth_key`), atau "Reset PIN" admin.
 
 **"Reset PIN" dari admin panel** menghapus hash PIN dan menonaktifkan PIN (`is_pin_enabled = false`). User membuat PIN
 baru lewat alur buat PIN di atas. Akun yang di-reset sebelum perilaku ini bisa tersisa berstatus aktif tanpa hash:
@@ -1187,6 +1201,44 @@ Semua field kripto dikirim sebagai string base64, dengan dua pengecualian:
 
 ---
 
+### 11.1 Unlock dengan PIN di perangkat
+
+Saat terkunci (sesi masih hidup, kunci tidak ada di memori), perangkat yang terdaftar bisa membuka `unlockKey` dengan PIN,
+tanpa password dan Secret Key. PIN 6 digit hanya punya 1.000.000 kombinasi, jadi blob yang disegel dengan PIN saja bisa
+ditebak offline. Karena itu kunci penyegelnya butuh dua bagian:
+
+| Disimpan di | Isi                                                                                                    |
+|-------------|--------------------------------------------------------------------------------------------------------|
+| Perangkat   | `unlockKey` yang disegel dengan kunci turunan dari PIN + `secret`, dilapis lagi device key non-extractable |
+| Server      | `secret`: 32 byte acak per perangkat, dienkripsi `MAIN_SYSTEM_KEY` di `pin_unlocks`                    |
+
+Server tidak pernah menerima `unlockKey` atau blob perangkat, dan hanya memberikan `secret` untuk PIN yang benar.
+
+1. **Daftar:** `POST /auth/pin/devices` → `{ id, secret, expires_at }`. Klien menyegel `unlockKey`, menyimpan blob dan `id`,
+   lalu membuang `secret`; `secret` tidak boleh disimpan di perangkat.
+2. **Unlock:** `POST /auth/pin/devices/{id}/unlock` → `secret` dan wrapped keys. Klien membuka blob, lalu membuktikan
+   pasangan kunci seperti saat login (§6).
+3. **Sign out:** `DELETE /auth/pin/devices/{id}` sebelum logout, lalu hapus blob.
+
+Aturan:
+
+- Pendaftaran berlaku **30 hari** dan tidak diperpanjang oleh unlock, supaya user tetap ingat password. Server tidak tahu
+  dari mana pendaftaran datang, jadi klien **wajib** mendaftar hanya setelah login password atau setelah memasang PIN,
+  bukan setelah unlock PIN.
+- `410` (`data.reason`: `device_gone` atau `pin_blocked`) berarti hapus blob dan minta password. `device_gone` (tidak
+  dikenal, kedaluwarsa, dicabut) tidak memakan jatah PIN.
+- Semua perangkat dihapus saat PIN dibuat, di-reset, atau dimatikan (juga oleh admin), saat kredensial diganti atau
+  di-reset, dan saat PIN diblokir.
+
+Batas yang diterima:
+
+- PIN dikirim ke server untuk dicocokkan, jadi UI tidak boleh mengklaim PIN tidak pernah dikirim.
+- Yang memegang blob perangkat **dan** `secret` (mis. server yang dibobol ditambah salinan perangkat) bisa menebak PIN
+  offline. Salah satunya saja tidak cukup.
+- Yang memegang perangkat dengan sesi hidup dan tahu PIN bisa membuka data.
+
+---
+
 ## 12. Tanggung Jawab Server (state final)
 
 | Data                                 | Bentuk di server                                        | Server bisa baca?                            |
@@ -1207,6 +1259,7 @@ Semua field kripto dikirim sebagai string base64, dengan dua pengecualian:
 | category/sub-category (admin-facing) | AES-256-GCM (`MAIN_SYSTEM_KEY`)                         | ✅ (non-finansial, admin-managed)             |
 | refresh token                        | SHA-256 hash                                            | ❌                                            |
 | PIN                                  | bcrypt (unlock lokal/gating aksi, bukan kunci enkripsi) | ❌ (hash only)                                |
+| `secret` unlock PIN                  | AES-256-GCM (`MAIN_SYSTEM_KEY`)                         | ✅ (setengah kunci; tak membuka apa pun tanpa blob perangkat, §11.1) |
 
 ---
 
@@ -1225,7 +1278,8 @@ Semua field kripto dikirim sebagai string base64, dengan dua pengecualian:
 
 - **WebCrypto (`crypto.subtle`)** untuk semua primitif: `deriveBits` (PBKDF2), HKDF, AES-GCM, RSA-OAEP.
 - **600k iterasi PBKDF2** sebaiknya di **Web Worker** agar tidak blocking UI.
-- **Penyimpanan:** IndexedDB untuk blob; hindari menyimpan `unlockKey` di storage biasa tanpa proteksi tambahan.
+- **Penyimpanan:** IndexedDB untuk blob; hindari menyimpan `unlockKey` di storage biasa tanpa proteksi tambahan. Untuk
+  unlock dengan PIN, pakai skema §11.1.
 
 ### 13.3 Kesamaan wajib
 

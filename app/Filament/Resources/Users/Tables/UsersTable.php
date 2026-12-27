@@ -6,6 +6,7 @@ use App\Enums\UserStatus;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\StorageHelper;
 use App\Models\AuditLog;
+use App\Models\PinUnlock;
 use App\Models\User;
 use App\Models\UserConfig;
 use App\Models\UserKey;
@@ -200,8 +201,9 @@ class UsersTable
             ->action(function (User $record) {
                 // The flag must follow the hash, otherwise POST /auth/pin refuses a new PIN.
                 DB::transaction(function () use ($record) {
-                    UserKey::where('users', $record->id)->update(['hashed_pin' => null]);
+                    UserKey::where('users', $record->id)->update(['hashed_pin' => null, 'pin_failed_attempts' => 0]);
                     UserConfig::where('users', $record->id)->update(['is_pin_enabled' => false]);
+                    PinUnlock::where('users', $record->id)->delete();
                 });
                 AuditLog::record('user.reset_pin', $record, [], 'Reset PIN transaksi');
                 Notification::make()->title(__('staffsus/users.notifications.pin_reset'))->success()->send();

@@ -30,6 +30,16 @@ erDiagram
         private_key text
         hashed_key varchar
         hashed_pin varchar
+        pin_failed_attempts tinyint
+        created_at timestamp
+        updated_at timestamp
+    }
+
+    pin_unlocks {
+        id uuid PK
+        users uuid FK
+        secret text
+        expires_at timestamp
         created_at timestamp
         updated_at timestamp
     }
@@ -274,6 +284,7 @@ erDiagram
     users ||--o{ sub_categories: has
     users ||--o| user_keys: has
     users ||--o{ user_seasons: has
+    users ||--o{ pin_unlocks: has
     users ||--o| user_configs: has
     users ||--o{ notifications: has
     families ||--o{ family_members: has
@@ -333,6 +344,18 @@ The private key is encrypted using AES-CBC-256 with a key derived from the user'
 | private_key | text    |       | Private key of the user, encrypted using AES-CBC-256 using key user secret_key + user passwords, encoded by base64 |
 | hashed_key  | varchar |       | User Secret Key hash with bcrypt and salt                                                                          |
 | hashed_pin  | varchar |       | User pin hash with bcrypt and salt                                                                                 |
+| pin_failed_attempts | tinyint | | Wrong PINs in a row; at 5 the PIN is blocked until a password login |
+
+### Pin Unlocks Table
+
+Devices that may unlock with the PIN (see `docs/encryption.md` §11.1). The sealed unlockKey stays on the device.
+
+| Field      | Type      | Index | Description                                                                          |
+|------------|-----------|-------|--------------------------------------------------------------------------------------|
+| id         | uuid      | PK    | Unique identifier for the enrolled device                                            |
+| users      | uuid      | FK    | Foreign key referencing the users table                                              |
+| secret     | text      |       | Server half of the key that seals the unlockKey, AES-256-GCM with `MAIN_SYSTEM_KEY` |
+| expires_at | timestamp | IDX   | When the device needs the password again (30 days after enrolment)                   |
 
 ### User Seasons Table
 

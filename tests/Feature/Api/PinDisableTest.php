@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Exceptions\PinRejectedException;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\OtpAttempts;
 use App\Models\User;
@@ -224,7 +225,7 @@ class PinDisableTest extends TestCase
         $this->assertPinDisabled();
     }
 
-    /** PIN guesses are bounded per OTP session too: the fifth wrong PIN burns it. */
+    /** The fifth wrong PIN burns the OTP session and blocks the PIN of the account. */
     public function test_the_fifth_wrong_pin_burns_the_otp_session(): void
     {
         $this->seedPinOtpSession();
@@ -236,7 +237,7 @@ class PinDisableTest extends TestCase
         }
         $this->disablePin(['pin' => '000000'])
             ->assertStatus(400)
-            ->assertJsonPath('message', OtpAttempts::PIN_BURNED_MESSAGE);
+            ->assertJsonPath('message', PinRejectedException::BLOCKED_MESSAGE);
         $this->assertNull(app(RedisRepository::class)->getRedis("pin:{$this->email}"));
 
         $this->travel(61)->seconds();
