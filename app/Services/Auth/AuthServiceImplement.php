@@ -233,9 +233,8 @@ class AuthServiceImplement extends Service implements AuthService
             throw new AuthException('User key not found!');
         }
 
-        // The password lifts the block that too many wrong PINs put on the account.
         if ($userKey->pin_failed_attempts > 0) {
-            $userKey->update(['pin_failed_attempts' => 0]);
+            $this->liftPinBlock($user);
         }
 
         $token = JWTAuth::fromUser($user);
@@ -254,6 +253,23 @@ class AuthServiceImplement extends Service implements AuthService
             'refresh_token' => $refreshToken,
             'avatar' => $avatar,
         ];
+    }
+
+    /**
+     * The password lifts the block that too many wrong PINs put on the account, but only while it
+     * is still the current one: the session of a login that raced a credential change is refused
+     * (UserSessionServiceImplement::create()), so that login must not lift it either.
+     */
+    private function liftPinBlock(User $user): void
+    {
+        DB::transaction(function () use ($user) {
+            // Lock order users -> user_keys, as in changeCredentials().
+            $tokenVersion = DB::table('users')->where('id', $user->id)->lockForUpdate()->value('token_version');
+
+            if ((int) $tokenVersion === (int) $user->token_version) {
+                UserKey::where('users', $user->id)->update(['pin_failed_attempts' => 0]);
+            }
+        });
     }
 
     /**

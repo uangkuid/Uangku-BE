@@ -9,8 +9,11 @@ use App\Models\User;
 use App\Models\UserConfig;
 use App\Models\UserKey;
 use App\Repositories\Redis\RedisRepository;
+use App\Repositories\Redis\RedisRepositoryImplement;
 use App\Services\Pin\PinServiceImplement;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -254,6 +257,62 @@ class PinUnlockTest extends TestCase
 
         $this->postJson('/api/auth/login', ['email' => $this->email, 'auth_key' => self::AUTH_KEY])->assertStatus(200);
         $this->verify(self::PIN)->assertStatus(200);
+    }
+
+    public function test_a_login_refused_for_a_concurrent_credential_change_keeps_the_block(): void
+    {
+        $this->useUpAttempts(PinServiceImplement::MAX_PIN_FAILURES);
+        // After the password check: what a concurrent credential change commits.
+        UserKey::retrieved(fn (UserKey $userKey) => User::whereKey($userKey->users)->increment('token_version'));
+
+        $this->postJson('/api/auth/login', ['email' => $this->email, 'auth_key' => self::AUTH_KEY])->assertStatus(400);
+
+        $this->assertSame(PinServiceImplement::MAX_PIN_FAILURES, $this->failedAttempts());
+    }
+
+    public function test_a_guess_that_raced_a_pin_reset_is_not_charged_to_the_new_pin(): void
+    {
+        $id = $this->register()->json('data.id');
+        // As the unlock starts its transaction: what a concurrent reset has committed.
+        Event::listen(TransactionBeginning::class, function (): void {
+            $this->userKey->newQuery()->update(['hashed_pin' => EncryptionHelper::hashSecret('654321')]);
+            PinUnlock::query()->delete();
+        });
+
+        $this->unlock($id)->assertStatus(410)->assertJsonPath('data.reason', 'device_gone');
+
+        $this->assertSame(0, $this->failedAttempts());
+    }
+
+    public function test_disabling_the_pin_keeps_a_pin_that_was_reset_meanwhile(): void
+    {
+        $this->register();
+        $this->seedOtpSession('pin');
+        $newHash = EncryptionHelper::hashSecret('654321');
+        $this->app->instance(RedisRepository::class, new class($this->user->id, $newHash) extends RedisRepositoryImplement
+        {
+            public function __construct(private string $userId, private string $newHash) {}
+
+            public function evalRedis(string $script, array $keys, array $args = []): mixed
+            {
+                $result = parent::evalRedis($script, $keys, $args);
+
+                // Right after the disable claimed its OTP: what a concurrent reset commits.
+                if (str_contains($script, 'unpack(KEYS)')) {
+                    UserKey::where('users', $this->userId)->update(['hashed_pin' => $this->newHash]);
+                }
+
+                return $result;
+            }
+        });
+
+        $this->withToken($this->token)
+            ->deleteJson('/api/auth/pin', ['pin' => self::PIN, 'otp' => self::OTP, 'uuid' => self::UUID])
+            ->assertStatus(400)
+            ->assertJsonPath('message', PinServiceImplement::PIN_CHANGED_MESSAGE);
+
+        $this->assertSame($newHash, $this->userKey->fresh()->hashed_pin);
+        $this->assertSame(1, PinUnlock::count());
     }
 
     public function test_an_expired_device_is_gone_without_costing_a_guess(): void

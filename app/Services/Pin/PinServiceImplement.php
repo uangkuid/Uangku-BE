@@ -30,6 +30,8 @@ class PinServiceImplement extends Service implements PinService
     /** Wrong PINs in a row, over every endpoint and device of the account, before it is blocked. */
     public const MAX_PIN_FAILURES = 5;
 
+    public const PIN_CHANGED_MESSAGE = 'PIN changed in the meantime, please try again';
+
     private const UNLOCK_SECRET_BYTES = 32;
 
     /**
@@ -202,7 +204,7 @@ class PinServiceImplement extends Service implements PinService
         }
 
         try {
-            $this->attemptPin($user->id, $pin);
+            $verifiedHash = $this->attemptPin($user->id, $pin, fn (UserKey $userKey): string => $userKey->hashed_pin);
         } catch (AuthException $e) {
             // The OTP was right: hand its slot back, so correcting a mistyped PIN never eats
             // the OTP budget. The PIN failure is charged to the PIN budget instead.
@@ -222,7 +224,7 @@ class PinServiceImplement extends Service implements PinService
             throw new AuthException(OtpAttempts::CONSUMED_MESSAGE);
         }
 
-        $this->replacePin($user->id, null, isEnabled: false);
+        $this->replacePin($user->id, null, isEnabled: false, verifiedHash: $verifiedHash);
     }
 
     /**
@@ -389,24 +391,23 @@ class PinServiceImplement extends Service implements PinService
      */
     public function unlockWithPin(User $user, string $deviceId, #[SensitiveParameter] string $pin): array
     {
-        // Checked first, so a device that is gone never costs the user a PIN guess.
-        if ($this->pinUnlockRepository->findActive($deviceId, $user->id) === null) {
-            throw new PinUnlockGoneException;
-        }
+        $device = null;
 
-        return $this->attemptPin($user->id, $pin, function (UserKey $userKey) use ($user, $deviceId): array {
-            // Again under the lock: the device may have been revoked in the meantime.
-            $device = $this->pinUnlockRepository->findActive($deviceId, $user->id);
-
-            if ($device === null) {
-                throw new PinUnlockGoneException;
-            }
-
-            return [
-                'secret' => EncryptionHelper::decryptSystem($device->secret),
-                'user_key' => $userKey,
-            ];
-        });
+        return $this->attemptPin(
+            $user->id,
+            $pin,
+            onCorrect: function (UserKey $userKey) use (&$device): array {
+                return [
+                    'secret' => EncryptionHelper::decryptSystem($device->secret),
+                    'user_key' => $userKey,
+                ];
+            },
+            // A device that is gone never costs the user a PIN guess.
+            beforeCheck: function () use (&$device, $user, $deviceId): void {
+                $device = $this->pinUnlockRepository->findActive($deviceId, $user->id)
+                    ?? throw new PinUnlockGoneException;
+            },
+        );
     }
 
     public function removePinUnlock(User $user, string $deviceId): void
@@ -423,19 +424,24 @@ class PinServiceImplement extends Service implements PinService
      * @template T
      *
      * @param  (callable(UserKey, int): T)|null  $onCorrect  runs under the same locks; gets the key row and users.token_version
+     * @param  (callable(): void)|null  $beforeCheck  runs under the same locks before the PIN is looked at; throw to refuse without a charge
      * @return T|null
      *
      * @throws AuthException
      */
-    private function attemptPin(string $userId, #[SensitiveParameter] string $pin, ?callable $onCorrect = null): mixed
+    private function attemptPin(string $userId, #[SensitiveParameter] string $pin, ?callable $onCorrect = null, ?callable $beforeCheck = null): mixed
     {
-        [$rejected, $result] = DB::transaction(function () use ($userId, $pin, $onCorrect): array {
+        [$rejected, $result] = DB::transaction(function () use ($userId, $pin, $onCorrect, $beforeCheck): array {
             // Lock order users -> user_keys, as in AuthServiceImplement::changeCredentials().
             $tokenVersion = (int) DB::table('users')->where('id', $userId)->lockForUpdate()->value('token_version');
             $userKey = UserKey::where('users', $userId)->lockForUpdate()->first();
 
             if ($userKey === null) {
                 throw new AuthException('User Key not found');
+            }
+
+            if ($beforeCheck !== null) {
+                $beforeCheck();
             }
 
             // The flag can be on without a hash on accounts reset by an older admin "Reset PIN".
@@ -476,12 +482,23 @@ class PinServiceImplement extends Service implements PinService
     /**
      * Set or clear the PIN. Every device enrolled with the old one stops unlocking, and the
      * account gets a fresh set of guesses.
+     *
+     * @param  string|null  $verifiedHash  the PIN hash that authorized this; a PIN set since then is kept
+     *
+     * @throws AuthException the PIN is no longer $verifiedHash
      */
-    private function replacePin(string $userId, ?string $hashedPin, bool $isEnabled): void
+    private function replacePin(string $userId, ?string $hashedPin, bool $isEnabled, ?string $verifiedHash = null): void
     {
-        DB::transaction(function () use ($userId, $hashedPin, $isEnabled) {
+        DB::transaction(function () use ($userId, $hashedPin, $isEnabled, $verifiedHash) {
             // Queries, not a loaded model: its stale counter would look unchanged and not be saved.
-            UserKey::where('users', $userId)->update(['hashed_pin' => $hashedPin, 'pin_failed_attempts' => 0]);
+            $updated = UserKey::where('users', $userId)
+                ->when($verifiedHash !== null, fn ($query) => $query->where('hashed_pin', $verifiedHash))
+                ->update(['hashed_pin' => $hashedPin, 'pin_failed_attempts' => 0]);
+
+            if ($verifiedHash !== null && $updated === 0) {
+                throw new AuthException(self::PIN_CHANGED_MESSAGE);
+            }
+
             UserConfig::where('users', $userId)->update(['is_pin_enabled' => $isEnabled]);
             $this->pinUnlockRepository->deleteAllForUser($userId);
         });

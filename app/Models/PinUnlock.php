@@ -3,9 +3,8 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
-use Illuminate\Database\Eloquent\Model;
 
-class PinUnlock extends Model
+class PinUnlock extends BaseModel
 {
     use HasUuids;
 
