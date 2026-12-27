@@ -10,6 +10,7 @@ use App\Models\UserConfig;
 use App\Models\UserKey;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\Redis\RedisRepositoryImplement;
+use App\Repositories\S3\S3Repository;
 use App\Services\Pin\PinServiceImplement;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -262,8 +263,13 @@ class PinUnlockTest extends TestCase
     public function test_a_login_refused_for_a_concurrent_credential_change_keeps_the_block(): void
     {
         $this->useUpAttempts(PinServiceImplement::MAX_PIN_FAILURES);
-        // After the password check: what a concurrent credential change commits.
-        UserKey::retrieved(fn (UserKey $userKey) => User::whereKey($userKey->users)->increment('token_version'));
+        $this->user->forceFill(['avatar' => 'avatar.png'])->save();
+        // The last step before the session is stored: what a concurrent credential change commits.
+        $this->mock(S3Repository::class)->shouldReceive('getData')->once()->andReturnUsing(function (): string {
+            User::whereKey($this->user->id)->increment('token_version');
+
+            return 'avatar-url';
+        });
 
         $this->postJson('/api/auth/login', ['email' => $this->email, 'auth_key' => self::AUTH_KEY])->assertStatus(400);
 
