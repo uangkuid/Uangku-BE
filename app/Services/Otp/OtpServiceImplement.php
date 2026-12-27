@@ -47,6 +47,21 @@ class OtpServiceImplement extends Service implements OtpService
     }
 
     /**
+     * Images of the OTP email, embedded so they show without a public URL.
+     *
+     * @return array<string, string> file path keyed by the content id used in `emails.otp`
+     */
+    private static function emailImages(): array
+    {
+        $images = [];
+        foreach (['logo', 'hero-left', 'hero-right', 'hero-left-mobile', 'hero-right-mobile'] as $name) {
+            $images["orata-{$name}"] = resource_path("images/email/{$name}.png");
+        }
+
+        return $images;
+    }
+
+    /**
      * Send OTP to email address with given subject email
      *
      * @throws RandomException
@@ -89,6 +104,7 @@ class OtpServiceImplement extends Service implements OtpService
                     email: $email,
                     subject: "Orata: $subject",
                     content: view('emails.otp', ['otp' => $otp])->render(),
+                    inlineImages: self::emailImages(),
                 );
             });
         }
