@@ -4,7 +4,11 @@ namespace App\Services\Pin;
 
 use App\Exceptions\AuthException;
 use App\Exceptions\PinException;
+use App\Exceptions\PinRejectedException;
+use App\Exceptions\PinUnlockGoneException;
 use App\Exceptions\SecurityException;
+use App\Models\User;
+use App\Models\UserKey;
 use LaravelEasyRepository\BaseService;
 
 interface PinService extends BaseService
@@ -71,9 +75,32 @@ interface PinService extends BaseService
 
     /**
      * Verify Pin for the user
+     *
+     * @throws PinRejectedException|AuthException
      */
     public function verifyPin(
         string $token,
         string $pin,
     ): void;
+
+    /**
+     * Let a device unlock with the PIN.
+     *
+     * @return array{id: string, secret: string, expires_at: string}
+     *
+     * @throws PinRejectedException|AuthException
+     */
+    public function registerPinUnlock(User $user, string $pin): array;
+
+    /**
+     * Hand a device its secret and the user's wrapped keys for a correct PIN.
+     *
+     * @return array{secret: string, user_key: UserKey}
+     *
+     * @throws PinRejectedException|PinUnlockGoneException|AuthException
+     */
+    public function unlockWithPin(User $user, string $deviceId, string $pin): array;
+
+    /** Stop a device from unlocking with the PIN. Does nothing when it is already gone. */
+    public function removePinUnlock(User $user, string $deviceId): void;
 }

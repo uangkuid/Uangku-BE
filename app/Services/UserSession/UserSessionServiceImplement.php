@@ -9,6 +9,7 @@ use App\Exceptions\SessionException;
 use App\Exceptions\SessionOwnershipException;
 use App\Helpers\TokenHelper;
 use App\Models\User;
+use App\Models\UserKey;
 use App\Models\UserSeasons;
 use App\Repositories\User\UserRepository;
 use App\Repositories\UserSession\UserSessionRepository;
@@ -46,6 +47,9 @@ class UserSessionServiceImplement extends Service implements UserSessionService
      * the version and then delete every session) must not leave a session behind. The user row
      * is locked, so the check and the insert cannot interleave with the version bump.
      *
+     * Only login and register get here, so the password was just proven: that lifts the block that
+     * too many wrong PINs put on the account, together with the session or not at all.
+     *
      * @throws AuthException the credentials changed after the token was issued
      */
     public function create($data)
@@ -63,6 +67,8 @@ class UserSessionServiceImplement extends Service implements UserSessionService
             if (! is_int($tokenVersion) || $current === null || (int) $current !== $tokenVersion) {
                 throw new AuthException(self::CREDENTIALS_CHANGED_MESSAGE);
             }
+
+            UserKey::where('users', $data['users'])->where('pin_failed_attempts', '>', 0)->update(['pin_failed_attempts' => 0]);
 
             return $this->mainRepository->create($data);
         });

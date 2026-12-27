@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Filament\Resources\Users\Pages\ListUsers;
 use App\Helpers\EncryptionHelper;
 use App\Models\AuditLog;
+use App\Models\PinUnlock;
 use App\Models\StaffAccount;
 use App\Models\User;
 use App\Models\UserConfig;
@@ -93,8 +94,13 @@ class AdminResetPinTest extends TestCase
     {
         $user = $this->makeUserWithPin();
         $bystander = $this->makeUserWithPin();
+        foreach ([$user, $bystander] as $owner) {
+            PinUnlock::create(['users' => $owner->id, 'secret' => 'sealed', 'expires_at' => now()->addDay()]);
+        }
 
         $this->resetPinAsStaff($user);
+
+        $this->assertSame([$bystander->id], PinUnlock::pluck('users')->all());
 
         $this->assertNull($this->pinHash($user));
         $this->assertFalse($this->isPinEnabled($user));

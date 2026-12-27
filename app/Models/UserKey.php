@@ -18,5 +18,10 @@ class UserKey extends Model
         'salt',
         'iterations',
         'hashed_pin',
+        'pin_failed_attempts',
+    ];
+
+    protected $casts = [
+        'pin_failed_attempts' => 'integer',
     ];
 }

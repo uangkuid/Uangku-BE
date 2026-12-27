@@ -78,6 +78,11 @@ Route::controller(AuthController::class)->prefix('auth')->group(function () {
             Route::post('pin/verify', 'verify')->middleware('throttle:5,1');
             Route::post('pin/forgot', 'forgot');
             Route::post('pin/reset', 'reset')->middleware('throttle:5,1,pin-reset');
+
+            // Unlock with the PIN on an enrolled device (docs/encryption.md §11.1).
+            Route::post('pin/devices', 'registerDevice')->middleware('throttle:10,1,pin-devices');
+            Route::post('pin/devices/{id}/unlock', 'unlockDevice')->whereUuid('id')->middleware('throttle:10,1,pin-unlock');
+            Route::delete('pin/devices/{id}', 'removeDevice')->whereUuid('id');
         });
     });
 });
