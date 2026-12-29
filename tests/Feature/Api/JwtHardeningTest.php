@@ -620,7 +620,7 @@ class JwtHardeningTest extends TestCase
 
         $this->logout($access, $refresh)->assertStatus(200);
 
-        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->whereNull('revoked_at')->count());
         $this->send('GET', '/api/user', bearer: $access)->assertStatus(401);
         $this->refresh($refresh)->assertStatus(401);
     }

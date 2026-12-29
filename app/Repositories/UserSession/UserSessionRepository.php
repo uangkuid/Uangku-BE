@@ -52,6 +52,12 @@ interface UserSessionRepository extends Repository
     public function revokeSessions(string $userId, ?string $only = null, ?string $except = null): int;
 
     /**
+     * Sign out the session holding this refresh token but keep it, see isRevoked(). Returns
+     * false when it no longer exists or is already signed out.
+     */
+    public function revokeByRefreshToken(string $userId, #[SensitiveParameter] string $refreshToken): bool;
+
+    /**
      * Atomically consume one session. Returns false when it no longer exists,
      * e.g. because a concurrent request already rotated it.
      */

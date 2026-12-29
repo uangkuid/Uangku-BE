@@ -99,7 +99,7 @@ class UserSessionRepositoryImplement extends Eloquent implements UserSessionRepo
         return $this->model
             ->where('users', $userId)
             ->whereNull('revoked_at')
-            ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', $this->decodableSince()))
             ->when($only !== null, fn (Builder $query) => $query->where('session_id', $only))
             ->when($except !== null, fn (Builder $query) => $query
                 ->where(fn (Builder $query) => $query->whereNull('session_id')->orWhere('session_id', '!=', $except)))
@@ -109,6 +109,15 @@ class UserSessionRepositoryImplement extends Eloquent implements UserSessionRepo
     /**
      * Atomically consume one session.
      */
+    public function revokeByRefreshToken(string $userId, #[SensitiveParameter] string $refreshToken): bool
+    {
+        return $this->model
+            ->where('users', $userId)
+            ->where('refresh_token_hash', $this->hash($refreshToken))
+            ->whereNull('revoked_at')
+            ->update(['revoked_at' => now()]) > 0;
+    }
+
     public function deleteByUserIdAndRefreshToken(string $userId, #[SensitiveParameter] string $refreshToken): bool
     {
         return $this->model
@@ -139,7 +148,7 @@ class UserSessionRepositoryImplement extends Eloquent implements UserSessionRepo
 
     public function deleteExpired(string $userId): void
     {
-        $this->model->where('users', $userId)->where('expires_at', '<=', now())->delete();
+        $this->model->where('users', $userId)->where('expires_at', '<=', $this->decodableSince())->delete();
     }
 
     /**
@@ -162,6 +171,15 @@ class UserSessionRepositoryImplement extends Eloquent implements UserSessionRepo
             ->where('users', $userId)
             ->whereNull('revoked_at')
             ->where('expires_at', '>', now());
+    }
+
+    /**
+     * A refresh token that expired after this moment is still accepted (`jwt.leeway`), so its
+     * row must stay, and a sign-out must still reach it.
+     */
+    private function decodableSince(): CarbonInterface
+    {
+        return now()->subSeconds((int) config('jwt.leeway'));
     }
 
     private function hash(#[SensitiveParameter] string $refreshToken): string

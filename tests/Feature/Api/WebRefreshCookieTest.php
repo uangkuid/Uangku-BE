@@ -831,7 +831,7 @@ class WebRefreshCookieTest extends TestCase
     {
         $this->assertEqualsCanonicalizing(
             array_map(fn (string $token) => hash('sha256', $token), $refreshTokens),
-            UserSeasons::where('users', $user->id)->pluck('refresh_token_hash')->all(),
+            UserSeasons::where('users', $user->id)->whereNull('revoked_at')->pluck('refresh_token_hash')->all(),
         );
     }
 }

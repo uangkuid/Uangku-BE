@@ -9,6 +9,7 @@ use App\Exceptions\PinException;
 use App\Exceptions\PinRejectedException;
 use App\Exceptions\PinUnlockGoneException;
 use App\Exceptions\SecurityException;
+use App\Exceptions\SessionException;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\OtpAttempts;
 use App\Models\PinUnlock;
@@ -20,6 +21,7 @@ use App\Repositories\PinUnlock\PinUnlockRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\User\UserRepository;
 use App\Repositories\UserConfig\UserConfigRepository;
+use App\Repositories\UserSession\UserSessionRepository;
 use Illuminate\Support\Facades\DB;
 use LaravelEasyRepository\Service;
 use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
@@ -48,18 +50,22 @@ class PinServiceImplement extends Service implements PinService
 
     private PinUnlockRepository $pinUnlockRepository;
 
+    private UserSessionRepository $userSessionRepository;
+
     public function __construct(
         PinRepository $mainRepository,
         UserConfigRepository $userConfigRepository,
         RedisRepository $redisRepository,
         UserRepository $userRepository,
-        PinUnlockRepository $pinUnlockRepository
+        PinUnlockRepository $pinUnlockRepository,
+        UserSessionRepository $userSessionRepository
     ) {
         $this->mainRepository = $mainRepository;
         $this->userConfigRepository = $userConfigRepository;
         $this->redisRepository = $redisRepository;
         $this->userRepository = $userRepository;
         $this->pinUnlockRepository = $pinUnlockRepository;
+        $this->userSessionRepository = $userSessionRepository;
     }
 
     /**
@@ -358,7 +364,7 @@ class PinServiceImplement extends Service implements PinService
      */
     public function registerPinUnlock(User $user, #[SensitiveParameter] string $pin, string $sessionId): array
     {
-        return $this->attemptPin($user->id, $pin, function (UserKey $userKey, int $tokenVersion) use ($user, $sessionId): array {
+        return $this->attemptPin($user->id, $pin, beforeCheck: fn () => $this->assertSessionActive($user->id, $sessionId), onCorrect: function (UserKey $userKey, int $tokenVersion) use ($user, $sessionId): array {
             // A credential change since this request was let in dropped every device; a new one
             // would be sealed around the old unlockKey.
             if ($tokenVersion !== (int) $user->token_version) {
@@ -407,7 +413,9 @@ class PinServiceImplement extends Service implements PinService
                 ];
             },
             // A device that is gone never costs the user a PIN guess.
-            beforeCheck: function () use (&$device, $user, $deviceId): void {
+            beforeCheck: function () use (&$device, $user, $deviceId, $sessionId): void {
+                $this->assertSessionActive($user->id, $sessionId);
+
                 $device = $this->pinUnlockRepository->findActive($deviceId, $user->id)
                     ?? throw new PinUnlockGoneException;
             },
@@ -417,6 +425,19 @@ class PinServiceImplement extends Service implements PinService
     public function removePinUnlock(User $user, string $deviceId): void
     {
         $this->pinUnlockRepository->deleteForUser($deviceId, $user->id);
+    }
+
+    /**
+     * The session may have been signed out since token.access let the request in. Sign-outs take
+     * the users row lock, so under attemptPin() the answer holds until the enrolment is written.
+     *
+     * @throws SessionException
+     */
+    private function assertSessionActive(string $userId, string $sessionId): void
+    {
+        if (! $this->userSessionRepository->findActiveBySessionId($userId, $sessionId)) {
+            throw new SessionException('Unauthenticated.');
+        }
     }
 
     /**

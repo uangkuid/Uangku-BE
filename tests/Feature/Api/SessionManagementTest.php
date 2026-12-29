@@ -10,9 +10,12 @@ use App\Models\User;
 use App\Models\UserConfig;
 use App\Models\UserKey;
 use App\Models\UserSeasons;
+use App\Services\UserSession\UserSessionService;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
@@ -247,6 +250,47 @@ class SessionManagementTest extends TestCase
         $this->send('GET', '/api/user', bearer: $session['token'])->assertUnauthorized();
     }
 
+    public function test_a_logged_out_refresh_token_does_not_sign_the_other_devices_out(): void
+    {
+        $left = $this->login();
+        $other = $this->login();
+        $this->send('POST', '/api/auth/logout', ['refresh_token' => $left['refresh_token']], $left['token'])->assertOk();
+
+        $this->refresh($left['refresh_token'])->assertUnauthorized();
+        $this->refresh($left['refresh_token'])->assertUnauthorized();
+
+        $this->send('GET', '/api/user', bearer: $other['token'])->assertOk();
+        $this->refresh($other['refresh_token'])->assertOk();
+    }
+
+    public function test_a_sign_out_reaches_a_token_that_is_only_accepted_by_the_leeway(): void
+    {
+        $this->allowLeeway(60);
+        $this->travelTo('2026-03-01 10:00:00');
+        $session = $this->login();
+        $this->travelTo('2026-03-08 10:00:30');
+
+        app(UserSessionService::class)->signOutAllSessions($this->user);
+
+        $this->refresh($session['refresh_token'])->assertUnauthorized();
+        $this->assertSame(0, $this->activeSessions());
+    }
+
+    public function test_a_login_keeps_a_signed_out_session_while_the_leeway_accepts_its_token(): void
+    {
+        $this->allowLeeway(60);
+        $this->travelTo('2026-03-01 10:00:00');
+        $lost = $this->login();
+        app(UserSessionService::class)->signOutAllSessions($this->user);
+        $this->travelTo('2026-03-08 10:00:30');
+        $current = $this->login();
+        $this->travelTo('2026-03-08 10:00:40');
+
+        $this->refresh($lost['refresh_token'])->assertUnauthorized();
+
+        $this->send('GET', '/api/user', bearer: $current['token'])->assertOk();
+    }
+
     public function test_a_web_login_with_the_browsers_own_cookie_goes_on_with_its_session(): void
     {
         $first = $this->webLogin();
@@ -331,6 +375,32 @@ class SessionManagementTest extends TestCase
         $this->assertNotNull(PinUnlock::find($currentDevice));
     }
 
+    /** @return array<string, array{0: bool}> */
+    public static function pinDeviceRequests(): array
+    {
+        return ['enrolling' => [false], 'unlocking' => [true]];
+    }
+
+    #[DataProvider('pinDeviceRequests')]
+    public function test_a_sign_out_that_raced_a_pin_request_leaves_no_enrolment_behind(bool $unlocking): void
+    {
+        $current = $this->login();
+        $lost = $this->login();
+        $device = $unlocking ? $this->enrolPin($current) : null;
+        $uri = $unlocking ? "/api/auth/pin/devices/{$device}/unlock" : '/api/auth/pin/devices';
+        $lostId = $this->sessionId($lost);
+        // As the PIN transaction begins, after token.access let the request in.
+        Event::listen(TransactionBeginning::class, function () use ($lostId): void {
+            UserSeasons::where('session_id', $lostId)->update(['revoked_at' => now()]);
+        });
+
+        $this->send('POST', $uri, ['pin' => '000000'], $lost['token'])->assertUnauthorized();
+
+        $this->assertSame(0, PinUnlock::where('session_id', $lostId)->count());
+        // Refused before the PIN is looked at, so the guess is not counted.
+        $this->assertSame(0, UserKey::where('users', $this->user->id)->value('pin_failed_attempts'));
+    }
+
     public function test_force_logout_by_staff_signs_every_device_out_quietly(): void
     {
         $session = $this->login();
@@ -350,6 +420,12 @@ class SessionManagementTest extends TestCase
         $this->assertSame(0, $this->activeSessions());
         // Kept as signed out, so that the device's refresh is not taken for theft later.
         $this->assertNotNull($this->row($session)->revoked_at);
+    }
+
+    private function allowLeeway(int $seconds): void
+    {
+        config(['jwt.leeway' => $seconds]);
+        app('tymon.jwt.claim.factory')->setLeeway($seconds);
     }
 
     /**

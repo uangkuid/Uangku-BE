@@ -45,6 +45,9 @@ class TokenHelper
     private static function issue(User $user, array $claims): string
     {
         try {
+            // Decoding a token leaves its claims in the payload factory.
+            JWTAuth::factory()->emptyClaims();
+
             return JWTAuth::claims($claims)->fromUser($user);
         } finally {
             // JWTAuth keeps inline claims on the instance, and its payload factory keeps

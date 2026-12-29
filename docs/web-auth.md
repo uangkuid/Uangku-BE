@@ -58,8 +58,12 @@ Body request sama untuk kedua mode (lihat `docs/encryption.md`). `register` tida
 
 `login` mode web **membaca** cookie refresh yang dibawa browser: kalau itu token sesi
 aktif milik akun yang sama, sesi tersebut diteruskan (perangkat yang sama tidak muncul
-dua kali di daftar perangkat, §4.4) dan token lamanya tidak berlaku lagi. Cookie milik
-akun lain, sudah dicabut, atau kedaluwarsa diabaikan. Karena membaca cookie, `login`
+dua kali di daftar perangkat, §4.4) dan token lamanya diganti. Seperti setelah rotasi
+(§6.2), token lama itu masih diterima `refresh-token` selama
+`JWT_REFRESH_TOKEN_GRACE_SECONDS` (60) selama sesi penerusnya belum dipakai, dan
+pemakaiannya menggantikan token yang baru. Karena itu jalankan login di dalam lock yang
+sama dengan refresh (§6.2). Cookie milik akun lain, sudah dicabut, atau kedaluwarsa
+diabaikan. Karena membaca cookie, `login`
 web wajib membawa `Origin` yang ada di allowlist; selain itu `403` (§7).
 
 Response sukses mode **web** (`201` register, `200` login) ditambah header
@@ -117,7 +121,8 @@ di-blacklist.
 ### 4.3 `POST /api/auth/logout`
 
 Butuh access token yang masih valid. Sesinya berakhir saat itu juga, termasuk access
-tokennya.
+tokennya. Refresh token yang sudah logout dan dipakai lagi hanya dijawab `401`;
+perangkat lain tidak terpengaruh.
 
 **Web:** tanpa body. Refresh token dibaca dari cookie dan harus milik user yang sama
 dengan access token.

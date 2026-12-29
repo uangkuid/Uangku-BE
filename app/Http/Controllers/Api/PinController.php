@@ -7,6 +7,7 @@ use App\Exceptions\PinException;
 use App\Exceptions\PinRejectedException;
 use App\Exceptions\PinUnlockGoneException;
 use App\Exceptions\SecurityException;
+use App\Exceptions\SessionException;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\EnsureAccessToken;
 use App\Http\Resources\BaseResponse;
@@ -396,6 +397,8 @@ class PinController extends Controller
             return response()->json(new BaseResponse(200, 'Enable PIN unlock success', $device), 200);
         } catch (PinRejectedException $e) {
             return $this->pinRejected($e);
+        } catch (SessionException) {
+            return response()->json(new BaseResponse(401, 'Unauthenticated.'), 401);
         } catch (AuthException $e) {
             Log::error('Failed enable PIN unlock '.$e->getMessage());
 
@@ -459,6 +462,8 @@ class PinController extends Controller
             return $this->pinRejected($e, blockedStatus: 410);
         } catch (PinUnlockGoneException $e) {
             return response()->json(new BaseResponse(410, $e->getMessage(), ['reason' => 'device_gone']), 410);
+        } catch (SessionException) {
+            return response()->json(new BaseResponse(401, 'Unauthenticated.'), 401);
         } catch (AuthException $e) {
             Log::error('Failed unlock with PIN '.$e->getMessage());
 

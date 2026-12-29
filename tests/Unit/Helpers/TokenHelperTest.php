@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Helpers;
 
+use App\Enums\TokenType;
 use App\Helpers\TokenHelper;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -10,6 +11,16 @@ use Tests\TestCase;
 class TokenHelperTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_claims_of_a_decoded_token_do_not_reach_the_next_one(): void
+    {
+        $user = User::factory()->create();
+        TokenHelper::decode(TokenHelper::generateAccessToken($user, 'the-session'), TokenType::Access);
+
+        $token = TokenHelper::generateRefreshToken($user);
+
+        $this->assertNull(TokenHelper::decode($token, TokenType::Refresh)->get('sid'));
+    }
 
     public function test_generate_refresh_token_returns_string(): void
     {

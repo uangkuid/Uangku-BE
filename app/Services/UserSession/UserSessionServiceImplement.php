@@ -112,7 +112,7 @@ class UserSessionServiceImplement extends Service implements UserSessionService
 
         if (
             TokenHelper::isBlacklisted($payload)
-            || ! $this->mainRepository->deleteByUserIdAndRefreshToken($user->id, $refreshToken)
+            || ! $this->mainRepository->revokeByRefreshToken($user->id, $refreshToken)
         ) {
             throw new SessionException('Invalid refresh token');
         }
@@ -198,8 +198,8 @@ class UserSessionServiceImplement extends Service implements UserSessionService
                 // later is found out as reuse.
                 $session = $this->findUnusedSuccessor($user, $refreshToken);
 
-                // Signing out does not take the users lock, so the successor can also go between
-                // the read and the delete: that session must not come back as a new one.
+                // Logout does not take the users lock, so the successor can also be revoked
+                // between the read and the delete: that session must not come back as a new one.
                 if (! $session || ! $this->mainRepository->deleteSession($session)) {
                     return null;
                 }

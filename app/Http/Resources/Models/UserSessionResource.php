@@ -12,7 +12,7 @@ class UserSessionResource extends JsonResource
      * A signed-in device as its owner sees it. `id` is the session's `session_id`, which stays
      * the same across token refreshes, and token hashes never leave the server.
      *
-     * @return array<string, mixed>
+     * @return array{id: string, device_name: ?string, device_type: ?string, is_current: bool, signed_in_at: ?string, last_active_at: ?string}
      */
     public function toArray(Request $request): array
     {

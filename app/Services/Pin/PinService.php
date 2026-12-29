@@ -7,6 +7,7 @@ use App\Exceptions\PinException;
 use App\Exceptions\PinRejectedException;
 use App\Exceptions\PinUnlockGoneException;
 use App\Exceptions\SecurityException;
+use App\Exceptions\SessionException;
 use App\Models\User;
 use App\Models\UserKey;
 use LaravelEasyRepository\BaseService;
@@ -89,7 +90,7 @@ interface PinService extends BaseService
      * @param  string  $sessionId  the session enrolling it; signing that out ends the enrolment
      * @return array{id: string, secret: string, expires_at: string}
      *
-     * @throws PinRejectedException|AuthException
+     * @throws PinRejectedException|AuthException|SessionException the session was signed out meanwhile
      */
     public function registerPinUnlock(User $user, string $pin, string $sessionId): array;
 
@@ -99,7 +100,7 @@ interface PinService extends BaseService
      * @param  string  $sessionId  the session unlocking; the enrolment now belongs to it
      * @return array{secret: string, user_key: UserKey}
      *
-     * @throws PinRejectedException|PinUnlockGoneException|AuthException
+     * @throws PinRejectedException|PinUnlockGoneException|AuthException|SessionException
      */
     public function unlockWithPin(User $user, string $deviceId, string $pin, string $sessionId): array;
 
