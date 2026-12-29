@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Auth\CachedEloquentStaffProvider;
 use App\Exceptions\EncryptionException;
 use App\Helpers\WebAuthCookie;
+use App\Helpers\WebAuthn;
 use BezhanSalleh\LanguageSwitch\Events\LocaleChanged;
 use BezhanSalleh\LanguageSwitch\LanguageSwitch;
 use Filament\Actions\View\ActionsIconAlias;
@@ -43,9 +44,11 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->assertMinimumPepperLength();
         WebAuthCookie::assertValidConfig();
+        WebAuthn::assertValidConfig();
         $this->restrictJwtSourcesToBearerHeader();
         $this->configurePublicOtpRateLimiters();
         $this->configureFamilyRateLimiters();
+        $this->configurePasskeyRateLimiter();
 
         Auth::provider('cached_eloquent', function ($app, array $config) {
             return new CachedEloquentStaffProvider($app['hash'], $config['model']);
@@ -133,6 +136,23 @@ class AppServiceProvider extends ServiceProvider
                 ];
             });
         }
+    }
+
+    /**
+     * The routes that e-mail a code for adding or removing a passkey, one bucket for both. Adding
+     * checks the password first, so this also bounds guesses at it.
+     */
+    private function configurePasskeyRateLimiter(): void
+    {
+        RateLimiter::for('passkey-code', function (Request $request): array {
+            $user = (string) ($request->user()?->getAuthIdentifier() ?? 'guest');
+
+            return [
+                Limit::perMinute(5)->by("passkey-code:user:{$user}"),
+                Limit::perMinute(20)->by('passkey-code:ip:'.$request->ip()),
+                Limit::perHour(20)->by("passkey-code:user-hour:{$user}"),
+            ];
+        });
     }
 
     private function configurePublicOtpRateLimiters(): void

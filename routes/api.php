@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\FamilyRotationController;
 use App\Http\Controllers\Api\FamilySecretController;
 use App\Http\Controllers\Api\GeneralController;
 use App\Http\Controllers\Api\OtpController;
+use App\Http\Controllers\Api\PasskeyController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\SubCategoryController;
 use App\Http\Controllers\Api\TransactionController;
@@ -88,6 +89,17 @@ Route::controller(AuthController::class)->prefix('auth')->group(function () {
     });
 });
 
+// Sign in, or unlock a signed-in session, with a passkey (docs/encryption.md §11.2).
+Route::controller(PasskeyController::class)->prefix('auth/passkey')->group(function () {
+    Route::post('login/options', 'loginOptions')->middleware('throttle:20,1,passkey-login-options');
+    Route::post('login', 'login')->middleware(['throttle:10,1,passkey-login', 'web.origin']);
+
+    Route::middleware(['auth:api', 'token.access'])->group(function () {
+        Route::post('unlock/options', 'unlockOptions')->middleware('throttle:20,1,passkey-unlock-options');
+        Route::post('unlock', 'unlock')->middleware('throttle:10,1,passkey-unlock');
+    });
+});
+
 Route::controller(OtpController::class)->prefix('otp')->group(function () {
     /**
      * Public API OTP don't need authentication
@@ -116,6 +128,17 @@ Route::controller(UserSessionController::class)->prefix('user/sessions')->middle
     Route::get('/', 'index');
     Route::delete('/', 'destroyOthers')->middleware('throttle:10,1,sessions-revoke-others');
     Route::delete('{id}', 'destroy')->whereUuid('id')->middleware('throttle:20,1,sessions-revoke');
+});
+
+// The passkeys of the account. Adding needs the password and an e-mailed code, removing the code.
+Route::controller(PasskeyController::class)->prefix('user/passkeys')->middleware(['auth:api', 'token.access'])->group(function () {
+    Route::get('/', 'index');
+    Route::post('/', 'store')->middleware('throttle:10,1,passkey-add');
+    Route::post('code', 'sendAddCode')->middleware('throttle:passkey-code');
+    Route::post('options', 'creationOptions')->middleware('throttle:10,1,passkey-add-options');
+    Route::put('{id}', 'update')->whereUuid('id')->middleware('throttle:20,1,passkey-rename');
+    Route::post('{id}/code', 'sendRemoveCode')->whereUuid('id')->middleware('throttle:passkey-code');
+    Route::delete('{id}', 'destroy')->whereUuid('id')->middleware('throttle:10,1,passkey-remove');
 });
 
 Route::controller(CategoryController::class)->group(function () {

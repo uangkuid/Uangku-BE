@@ -9,4 +9,6 @@ enum OtpType: string
     case ForgotPassword = 'forgot-password';
     case Pin = 'pin';
     case ForgotPin = 'forgot-pin';
+    case PasskeyAdd = 'passkey-add';
+    case PasskeyRemove = 'passkey-remove';
 }

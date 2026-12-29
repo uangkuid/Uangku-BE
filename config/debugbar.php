@@ -262,6 +262,7 @@ return [
             'masked' => [
                 'cookie', 'set-cookie', 'http_cookie', 'request_cookies', 'response_cookies',
                 'http_authorization', 'redirect_http_authorization',
+                'credential', 'auth_key', 'otp',
             ],
         ],
         'events' => [

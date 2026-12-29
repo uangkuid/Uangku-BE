@@ -102,6 +102,7 @@ Zero-Knowledge: the server never encrypts or decrypts financial data. Contract: 
 - `EncryptionHelper::envelopeAad()` is the only PHP implementation of the context string; seeders, tests and `php artisan uangku:kdf-vectors` (Set F) call it. Signing keys are ECDSA P-256 (`user_keys.sign_public_key` / `wrapped_sign_private_key`).
 - OTP sessions burn after 5 wrong guesses (`App\Helpers\OtpAttempts`). Changing or resetting credentials revokes every session and, through `users.token_version` (JWT claim `tv`, checked by `token.access`), every outstanding access token (refresh tokens carry `tv` too: `rotateSession()` rejects an older one and `UserSessionService::create()` refuses to store it); a reset also deletes the user's `family_member_keys`.
 - **PIN unlock** (§11.1): `pin_unlocks.secret` is the server's half of a device key, handed out only for a correct PIN. Every PIN check goes through `PinServiceImplement::attemptPin()` (5 wrong per account, then blocked until a password login); never compare a PIN anywhere else. Anything that changes the PIN or the credentials must delete the user's `pin_unlocks`.
+- **Passkeys** (§11.2): `App\Helpers\WebAuthn` is the only code that calls the WebAuthn library. Adding one takes the password and an e-mailed code, removing one the code. The PRF result must never reach the server or a log. A password reset deletes the user's `passkeys`; a password change keeps them.
 - The one server-readable exception is email (`MAIN_SYSTEM_KEY`, AES-256-GCM) plus its blind index. `MAIN_*` keys are read through `config('uangku.*')`, never `env()`.
 
 ### Models
@@ -135,6 +136,8 @@ Tests use a real database (not SQLite in-memory — the `<!-- <env name="DB_DATA
 | `AUTH_WEB_COOKIE_NAME` | Web refresh cookie name (default `__Host-uangku_rt`) |
 | `AUTH_WEB_COOKIE_SECURE` | `Secure` flag of that cookie (default `true`) |
 | `AUTH_WEB_ALLOWED_ORIGINS` | CSV of web client origins allowed to refresh/logout (default empty = none) |
+| `PASSKEY_RP_ID` | Domain passkeys are bound to (default `orata.id`); changing it breaks them all |
+| `PASSKEY_ALLOWED_ORIGINS` | CSV of origins that may use passkeys (default empty = passkeys off) |
 
 ===
 

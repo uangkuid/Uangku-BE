@@ -9,6 +9,7 @@ use App\Exceptions\SessionException;
 use App\Exceptions\SessionOwnershipException;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\WebAuthCookie;
+use App\Http\Controllers\Concerns\RespondsWithTokens;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
 use App\Rules\EcPublicKey;
@@ -26,10 +27,11 @@ use Illuminate\Support\Facades\Validator;
 use OpenApi\Attributes as OA;
 use PHPOpenSourceSaver\JWTAuth\Exceptions\JWTException;
 use PHPOpenSourceSaver\JWTAuth\Exceptions\TokenExpiredException;
-use SensitiveParameter;
 
 class AuthController extends Controller
 {
+    use RespondsWithTokens;
+
     /**
      * Only the current default is accepted. /auth/salt answers an unknown email
      * with the default, so any other per-user value would tell real accounts
@@ -846,28 +848,5 @@ class AuthController extends Controller
         // 401 rather than 400: for a web client this simply means "not logged in".
         return WebAuthCookie::read($request)
             ?? response()->json(new BaseResponse(401, 'Invalid refresh token', null), 401);
-    }
-
-    /**
-     * Respond with a freshly issued token pair. Web clients get the refresh
-     * token as an HttpOnly cookie and never in the body.
-     *
-     * @param  array<string, mixed>  $data  must contain `refresh_token`
-     */
-    private function tokenResponse(
-        Request $request,
-        int $status,
-        string $message,
-        #[SensitiveParameter] array $data
-    ): JsonResponse {
-        if (! WebAuthCookie::isWebClient($request)) {
-            return response()->json(new BaseResponse($status, $message, $data), $status);
-        }
-
-        $cookie = WebAuthCookie::make($data['refresh_token']);
-        unset($data['refresh_token']);
-
-        return response()->json(new BaseResponse($status, $message, $data), $status)
-            ->withCookie($cookie);
     }
 }
