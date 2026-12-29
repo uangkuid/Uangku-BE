@@ -45,6 +45,20 @@ erDiagram
         updated_at timestamp
     }
 
+    passkeys {
+        id uuid PK
+        users uuid FK
+        name string
+        credential_id text
+        credential_id_hash char UK
+        credential json
+        wrapped_private_key text
+        wrapped_sign_private_key text
+        last_used_at timestamp
+        created_at timestamp
+        updated_at timestamp
+    }
+
     user_configs {
         id uuid PK
         users uuid FK
@@ -293,6 +307,7 @@ erDiagram
     users ||--o| user_keys: has
     users ||--o{ user_seasons: has
     users ||--o{ pin_unlocks: has
+    users ||--o{ passkeys: has
     users ||--o| user_configs: has
     users ||--o{ notifications: has
     families ||--o{ family_members: has

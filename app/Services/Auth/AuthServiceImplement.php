@@ -13,6 +13,7 @@ use App\Helpers\OtpAttempts;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Repositories\FamilyMemberKey\FamilyMemberKeyRepository;
+use App\Repositories\Passkey\PasskeyRepository;
 use App\Repositories\PinUnlock\PinUnlockRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\S3\S3Repository;
@@ -44,14 +45,18 @@ class AuthServiceImplement extends Service implements AuthService
 
     protected PinUnlockRepository $pinUnlockRepository;
 
+    protected PasskeyRepository $passkeyRepository;
+
     public function __construct(
         UserRepository $mainRepository,
         RedisRepository $redisRepository,
         S3Repository $s3Repository,
         FamilyMemberKeyRepository $familyMemberKeyRepository,
         UserSessionRepository $userSessionRepository,
-        PinUnlockRepository $pinUnlockRepository
+        PinUnlockRepository $pinUnlockRepository,
+        PasskeyRepository $passkeyRepository
     ) {
+        $this->passkeyRepository = $passkeyRepository;
         $this->pinUnlockRepository = $pinUnlockRepository;
         $this->userSessionRepository = $userSessionRepository;
         $this->mainRepository = $mainRepository;
@@ -431,6 +436,9 @@ class AuthServiceImplement extends Service implements AuthService
             // the admin's client sees the key change (fingerprint) before it does.
             $this->familyMemberKeyRepository->deleteAllForUser($user->id);
             $this->pinUnlockRepository->deleteAllForUser($user->id);
+
+            // They hold the old private keys. changeCredentials() keeps them: its keys stay.
+            $this->passkeyRepository->deleteAllForUser($user->id);
 
             // Access tokens of every device stop working now, not at expiry, and every session
             // ends, under the users row lock (see changeCredentials()).

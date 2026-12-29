@@ -19,6 +19,10 @@ return [
     'except' => [
         'telescope*',
         'horizon*',
+        // Masking keeps the first and last characters. These carry e-mailed codes, retry grants
+        // and credentials, so they are not collected at all.
+        'api/auth/passkey*',
+        'api/user/passkeys*',
     ],
 
     /*
@@ -262,6 +266,7 @@ return [
             'masked' => [
                 'cookie', 'set-cookie', 'http_cookie', 'request_cookies', 'response_cookies',
                 'http_authorization', 'redirect_http_authorization',
+                'auth_key', 'otp',
             ],
         ],
         'events' => [

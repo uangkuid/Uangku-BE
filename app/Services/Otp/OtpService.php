@@ -2,8 +2,10 @@
 
 namespace App\Services\Otp;
 
+use App\Enums\OtpType;
 use App\Exceptions\AuthException;
 use App\Exceptions\SecurityException;
+use App\Models\User;
 use Exception;
 use LaravelEasyRepository\BaseService;
 use Random\RandomException;
@@ -59,4 +61,14 @@ interface OtpService extends BaseService
      * @throws AuthException
      */
     public function sendForgotPin(string $bearerToken): array;
+
+    /**
+     * Send the OTP that adding or removing a passkey needs.
+     *
+     * @param  string  $binding  what the OTP is good for, see PasskeyServiceImplement::binding()
+     * @return array{email: string, uuid: string}
+     *
+     * @throws RandomException
+     */
+    public function sendPasskeyCode(User $user, OtpType $type, string $binding): array;
 }

@@ -5,7 +5,9 @@ namespace App\Services\Otp;
 use App\Enums\OtpType;
 use App\Exceptions\AuthException;
 use App\Exceptions\SecurityException;
+use App\Helpers\EmailImages;
 use App\Helpers\EncryptionHelper;
+use App\Models\User;
 use App\Repositories\Otp\OtpRepository;
 use App\Repositories\Redis\RedisRepository;
 use Exception;
@@ -47,22 +49,9 @@ class OtpServiceImplement extends Service implements OtpService
     }
 
     /**
-     * Images of the OTP email, embedded so they show without a public URL.
-     *
-     * @return array<string, string> file path keyed by the content id used in `emails.otp`
-     */
-    private static function emailImages(): array
-    {
-        $images = [];
-        foreach (['logo', 'hero-left', 'hero-right', 'hero-left-mobile', 'hero-right-mobile'] as $name) {
-            $images["orata-{$name}"] = resource_path("images/email/{$name}.png");
-        }
-
-        return $images;
-    }
-
-    /**
      * Send OTP to email address with given subject email
+     *
+     * @param  array<string, string>  $context  kept in the session, for whoever checks the OTP
      *
      * @throws RandomException
      */
@@ -70,7 +59,8 @@ class OtpServiceImplement extends Service implements OtpService
         string $email,
         string $subject,
         OtpType $otpKey,
-        bool $deliver = true
+        bool $deliver = true,
+        array $context = []
     ): array {
         $otp = $this->generate();
         $uuid = Str::uuid()->toString();
@@ -81,6 +71,7 @@ class OtpServiceImplement extends Service implements OtpService
         $this->redisRepository->deleteRedis("{$otpKey->value}:{$email}");
 
         $session = [
+            ...$context,
             'email' => $email,
             'otp' => $otp,
             'uuid' => $uuid,
@@ -104,7 +95,7 @@ class OtpServiceImplement extends Service implements OtpService
                     email: $email,
                     subject: "Orata: $subject",
                     content: view('emails.otp', ['otp' => $otp])->render(),
-                    inlineImages: self::emailImages(),
+                    inlineImages: EmailImages::inline(),
                 );
             });
         }
@@ -268,6 +259,16 @@ class OtpServiceImplement extends Service implements OtpService
             email: $email,
             subject: 'Forgot PIN Verification',
             otpKey: $otpKey,
+        );
+    }
+
+    public function sendPasskeyCode(User $user, OtpType $type, string $binding): array
+    {
+        return $this->sendEmail(
+            email: EncryptionHelper::decryptEmail($user->email),
+            subject: $type === OtpType::PasskeyAdd ? 'Add Passkey Verification' : 'Remove Passkey Verification',
+            otpKey: $type,
+            context: ['binding' => $binding],
         );
     }
 }

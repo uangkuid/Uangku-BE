@@ -188,6 +188,14 @@ class EncryptionHelper
 
     public const EC_CURVE = 'prime256v1';
 
+    /** Input of the WebAuthn PRF extension (docs/encryption.md §11.2). Changing it locks out every passkey. */
+    public const PASSKEY_PRF_INPUT = 'uangku-passkey-prf-v1';
+
+    /** HKDF info of the keys that seal the private keys for a passkey: RSA, then signing. */
+    public const INFO_PASSKEY_WRAP = 'uangku-passkey-wrap-v1';
+
+    public const INFO_PASSKEY_SIGN_WRAP = 'uangku-passkey-sign-wrap-v1';
+
     /** Raw r‖s of a P-256 signature. */
     public const SIGNATURE_BYTES = 64;
 

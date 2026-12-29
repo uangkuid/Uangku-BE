@@ -6,6 +6,7 @@ use App\Exceptions\EncryptionException;
 use App\Exceptions\UserException;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BaseResponse;
+use App\Services\Passkey\PasskeyService;
 use App\Services\User\UserService;
 use App\Services\UserConfig\UserConfigService;
 use Exception;
@@ -21,8 +22,11 @@ class UserController extends Controller
 
     private UserConfigService $userConfig;
 
-    public function __construct(UserService $userService, UserConfigService $userConfig)
+    private PasskeyService $passkeyService;
+
+    public function __construct(UserService $userService, UserConfigService $userConfig, PasskeyService $passkeyService)
     {
+        $this->passkeyService = $passkeyService;
         $this->userService = $userService;
         $this->userConfig = $userConfig;
     }
@@ -48,6 +52,7 @@ class UserController extends Controller
         try {
             $user = $this->userService->getProfile($request->bearerToken());
             $userConfig = $this->userConfig->getConfigByUserId($user['id']);
+            $userConfig?->setAttribute('passkey_count', $this->passkeyService->count($user['id']));
 
             if ($user['family'] == null) {
                 return response()->json(new BaseResponse(

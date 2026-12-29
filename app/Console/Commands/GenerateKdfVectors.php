@@ -45,6 +45,7 @@ class GenerateKdfVectors extends Command
             'setD_rsa' => $this->buildSetD(),
             'setE_hybrid_envelope' => $this->buildSetE(),
             'setF_envelope_v3' => $this->buildSetF(),
+            'setG_passkey_unlock' => $this->buildSetG(),
         ];
 
         $json = json_encode($vectors, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -309,6 +310,40 @@ class GenerateKdfVectors extends Command
                 ['name' => 'signature bit flipped', 'json' => json_encode($with(['sig' => $flip($envelope['sig'])]), JSON_UNESCAPED_SLASHES), 'context' => $context],
             ],
             'note' => 'Check: every contexts[].canonical equals your EnvelopeContext; every invalid_contexts[] is refused; signed_message.message_hex equals your signedMessage(); envelope.json verifies under sign_public_key_b64 for envelope.context (ECDSA P-256/SHA-256, raw r||s) and its ct opens with data_key_hex and the context as AAD; wrapped_sign_private_key opens under HKDF(unlock_key_hex, info) to private_key_pkcs8_b64; every tampered[] fails to verify under its context. ek is placeholder bytes (see setE), so do not try to RSA-decrypt it. ECDSA signatures are randomized: regenerating this file changes sig.',
+        ];
+    }
+
+    /**
+     * Private keys sealed for a passkey (docs/encryption.md §11.2). The server never does this:
+     * it only stores the two wraps.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildSetG(): array
+    {
+        $rsa = openssl_pkey_new(['private_key_bits' => 4096, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        openssl_pkey_export($rsa, $privateKeyPem);
+        $signing = EncryptionHelper::generateSigningKeyPair();
+
+        $prfOutput = random_bytes(32);
+        $wrapKey = EncryptionHelper::hkdf($prfOutput, EncryptionHelper::INFO_PASSKEY_WRAP);
+        $signWrapKey = EncryptionHelper::hkdf($prfOutput, EncryptionHelper::INFO_PASSKEY_SIGN_WRAP);
+
+        return [
+            'prf_input' => EncryptionHelper::PASSKEY_PRF_INPUT,
+            'prf_input_hex' => bin2hex(EncryptionHelper::PASSKEY_PRF_INPUT),
+            'prf_output_hex' => bin2hex($prfOutput),
+            'wrap_info' => EncryptionHelper::INFO_PASSKEY_WRAP,
+            'wrap_key_hex' => bin2hex($wrapKey),
+            'sign_wrap_info' => EncryptionHelper::INFO_PASSKEY_SIGN_WRAP,
+            'sign_wrap_key_hex' => bin2hex($signWrapKey),
+            'private_key_pem_b64' => base64_encode($privateKeyPem),
+            'public_key_b64' => base64_encode(openssl_pkey_get_details($rsa)['key']),
+            'passkey_wrapped_private_key' => EncryptionHelper::aesGcmEncrypt($privateKeyPem, $wrapKey),
+            'sign_private_key_pkcs8_b64' => base64_encode($signing['private_key_der']),
+            'sign_public_key_b64' => $signing['public_key'],
+            'passkey_wrapped_sign_private_key' => EncryptionHelper::aesGcmEncrypt($signing['private_key_der'], $signWrapKey),
+            'note' => 'Check: HKDF-SHA256(prf_output_hex, no salt, info, 32) gives both keys, and each opens its wrap (container of setC, no AAD) to exactly the bytes given here. Seal the same plaintext that wrapped_private_key / wrapped_sign_private_key of a login open to. prf_output_hex stands in for the authenticator, which is not reproducible.',
         ];
     }
 }

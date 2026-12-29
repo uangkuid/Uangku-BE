@@ -108,7 +108,8 @@ untuk transport.
 **Kesimpulan:** bila server/DB bocor sepenuhnya, penyerang hanya mendapat: blob terenkripsi, `bcrypt(authKey)` (bukan
 authKey itu sendiri, apalagi password/secret key), email (yang memang sengaja bisa dibuka sistem), dan metadata §1.
 Tanpa **password DAN secret key** milik user, data finansial tak bisa dibuka — kompromi salah satu faktor saja tidak
-cukup.
+cukup. Passkey adalah jalur ketiga: bungkus kuncinya hanya terbuka dengan rahasia yang dikeluarkan passkey itu sendiri
+(§11.2), yang tidak pernah ada di server.
 
 **Server aktif yang jahat** (penyerang mengendalikan server, bukan sekadar membaca DB):
 
@@ -175,7 +176,7 @@ flowchart TD
 | Fungsi              | Algoritma          | Parameter                                                                       | Dipakai di                                                                                                                |
 |---------------------|--------------------|---------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
 | Password stretching | PBKDF2-HMAC-SHA256 | 600.000 iterasi (`EncryptionHelper::PBKDF2_ITERATIONS`; kolom per-user disiapkan untuk menaikkannya kelak, lihat §11), output 32B | Klien (menolak < 600.000)                                                      |
-| Domain separation   | HKDF-SHA256        | `info` = `uangku-secretkey-v1` / `uangku-auth-v1` / `uangku-sign-wrap-v1`, output 32B | Klien (+ server: `EncryptionHelper::hkdf()` untuk test vectors)                                                     |
+| Domain separation   | HKDF-SHA256        | `info` = `uangku-secretkey-v1` / `uangku-auth-v1` / `uangku-sign-wrap-v1` / `uangku-passkey-wrap-v1` / `uangku-passkey-sign-wrap-v1` (§11.2), output 32B | Klien (+ server: `EncryptionHelper::hkdf()` untuk test vectors)                                                     |
 | Tanda tangan        | ECDSA P-256 + SHA-256 | raw `r‖s` 64 byte; public key SPKI DER, private key PKCS#8 DER (§4.3)        | Klien saja (server: `EncryptionHelper::ecdsaSign/ecdsaVerify()` untuk seeder dan test vectors)                            |
 | Enkripsi simetris   | AES-256-GCM        | IV 12 byte acak, tag 16 byte                                                    | Klien (wrap private key, enkripsi data finansial) + Server (`EncryptionHelper::aesGcmEncrypt/Decrypt`, HANYA untuk email) |
 | Enkripsi asimetris  | RSA-OAEP-SHA256    | modulus 4096-bit — **plaintext maks. 446 byte** (`512 − 2×32 − 2`); field yang lebih besar (mis. `wrapped_private_key`) WAJIB hybrid envelope §4.1, tidak bisa RSA langsung | Klien saja (server tidak lagi generate/encrypt/decrypt RSA sama sekali)                          |
@@ -494,6 +495,7 @@ Akibat lain dari reset:
 - **Semua `family_member_keys` milik user dihapus** — wrap lama mengarah ke public key yang sudah tidak ada. User
   kembali ke daftar `pending-keys`, dan admin family harus me-wrap ulang untuk key baru. Karena fingerprint ikut
   berubah, klien admin melihat status `Changed` dan wajib memverifikasi ulang sebelum grant (§9).
+- **Semua passkey dihapus** — bungkusnya berisi private key lama (§11.2).
 - `POST /auth/forgot-password` **tidak lagi membocorkan** apakah email terdaftar: selalu sukses dengan pesan yang
   sama. Untuk email tak dikenal sesi dibuat dengan tanda `ghost` (tetap terbawa saat OTP dikirim ulang), dan
   `/otp/send/forgot-password` menjalankan alur yang sama tanpa mengirim email. Email OTP dikirim **setelah** respons
@@ -1131,6 +1133,17 @@ flowchart LR
 | `POST /auth/pin/devices`                | `{ pin }` (throttle 10/menit, §11.1)                                                                                           | `{ id, secret, expires_at }`                                                  |
 | `POST /auth/pin/devices/{id}/unlock`    | `{ pin }` (throttle 10/menit, §11.1)                                                                                           | `{ secret, public_key, wrapped_private_key, sign_public_key, wrapped_sign_private_key }`; `410` = pakai password |
 | `DELETE /auth/pin/devices/{id}`         | — (§11.1)                                                                                                                      | ok, juga bila perangkat sudah tidak ada                                       |
+| `POST /auth/passkey/login/options`      | — (publik, §11.2)                                                                                                              | `{ challenge_id, options }`                                                   |
+| `POST /auth/passkey/login`              | `{ challenge_id, credential, can_unlock }` (publik)                                                                            | seperti login + `salt, iterations, passkey_wrapped_private_key, passkey_wrapped_sign_private_key`; `{ email }` bila `can_unlock` = `false` |
+| `POST /auth/passkey/unlock/options`     | —                                                                                                                              | `{ challenge_id, options }`; `410` bila akun tidak punya passkey              |
+| `POST /auth/passkey/unlock`             | `{ challenge_id, credential }`                                                                                                 | `{ public_key, wrapped_private_key, sign_public_key, wrapped_sign_private_key, salt, iterations, passkey_wrapped_private_key, passkey_wrapped_sign_private_key }` |
+| `GET /user/passkeys`                    | —                                                                                                                              | `{ passkeys: [{ id, credential_id, name, created_at, last_used_at }], max }`  |
+| `POST /user/passkeys/code`              | `{ auth_key }`                                                                                                                 | `{ email, uuid }`                                                             |
+| `POST /user/passkeys/options`           | `{ otp, uuid }` atau `{ grant }`                                                                                               | `{ challenge_id, options, grant }`                                            |
+| `POST /user/passkeys`                   | `{ challenge_id, credential, name (≤ 40), wrapped_private_key, wrapped_sign_private_key }`                                     | `{ id, credential_id, name, created_at, last_used_at }`                       |
+| `PUT /user/passkeys/{id}`               | `{ name }`                                                                                                                     | seperti di atas                                                               |
+| `POST /user/passkeys/{id}/code`         | —                                                                                                                              | `{ email, uuid }`                                                             |
+| `DELETE /user/passkeys/{id}`            | `{ otp, uuid }`                                                                                                                | ok, juga bila passkey sudah tidak ada                                         |
 
 **Membuat dan me-reset PIN** mewajibkan OTP email:
 
@@ -1244,6 +1257,98 @@ Batas yang diterima:
 
 ---
 
+### 11.2 Passkey
+
+Satu passkey memasukkan user **dan** membuka datanya, tanpa password dan Secret Key. Bukti identitas memakai WebAuthn
+biasa; kunci pembukanya memakai ekstensi WebAuthn **PRF**: authenticator menghasilkan 32 byte rahasia yang tetap per
+passkey, dan hanya setelah user diverifikasi (biometrik atau kunci layar).
+
+```
+prfInput  = utf8("uangku-passkey-prf-v1")                              // tetap, sama untuk semua user
+prfOutput = PRF(passkey, prfInput)                                     // 32 byte, tidak pernah meninggalkan klien
+wrapKey   = HKDF-SHA256(prfOutput, salt = ∅, "uangku-passkey-wrap-v1", 32)
+signKey   = HKDF-SHA256(prfOutput, salt = ∅, "uangku-passkey-sign-wrap-v1", 32)
+
+passkey_wrapped_private_key      = AES-256-GCM(wrapKey, private key RSA)       // container §4.1, tanpa AAD
+passkey_wrapped_sign_private_key = AES-256-GCM(signKey, private key signing)   // container §4.1, tanpa AAD
+```
+
+Plaintext yang disegel sama persis dengan isi `wrapped_private_key` / `wrapped_sign_private_key` milik login.
+Input PRF harus tetap karena saat login belum diketahui user mana yang datang; hasilnya tetap berbeda per passkey.
+**Test vector:** Set G (`setG_passkey_unlock`).
+
+**Wajib di klien:**
+
+- `prfOutput` tidak pernah dikirim. `credential.toJSON()` ikut memuat `clientExtensionResults.prf.results`: buang dulu.
+  Server menolak (`400`) request yang memuatnya.
+- `options` dari server **tidak** memuat ekstensi PRF. Klien menambahkan
+  `extensions: { prf: { eval: { first: prfInput } } }` saat membuat dan memakai.
+- Kalau PRF tidak memberi hasil, juga setelah passkey dipakai sekali, jangan simpan passkey itu.
+- Setelah login atau unlock, buktikan pasangan kunci seperti login biasa (`KeyMismatch`, §6).
+- Sesi dari passkey tidak punya `unlockKey` dan Secret Key.
+
+**Login:** `login/options` → `navigator.credentials.get()` → `login`. `can_unlock` = apakah klien mendapat hasil PRF. Bila
+`false`, server memverifikasi passkey lalu hanya membalas `{ email }`: tanpa sesi, token, atau kunci. Klien lanjut dengan
+login password. Klien web memakai `X-Client-Type: web` seperti login (`docs/web-auth.md`).
+
+**Unlock** (sesi hidup, kunci tidak di memori): `unlock/options` → `unlock`. Token tidak berubah. Jawaban `401` dari
+`/auth/passkey/unlock*` berarti access token kedaluwarsa, jadi klien boleh refresh lalu mengulang `unlock/options`.
+
+**Menambah** butuh password dan kode email, karena access token yang dicuri tidak boleh bisa memasang pintu masuk
+permanen:
+
+1. `POST /user/passkeys/code` `{ auth_key }` → password diperiksa, kode 6 digit dikirim → `{ email, uuid }`. Panggil lagi
+   untuk kirim ulang; kode sebelumnya tidak berlaku.
+2. `POST /user/passkeys/options` `{ otp, uuid }` → kode habis terpakai → `{ challenge_id, options, grant }`.
+3. `navigator.credentials.create()`, lalu segel kedua private key.
+4. `POST /user/passkeys`. Pemilik akun mendapat email pemberitahuan.
+
+Bila dialog passkey dibatalkan atau gagal, ulangi langkah 2 dengan `{ grant }`: tidak perlu kode baru selama 5 menit sejak
+kode diperiksa. Satu `grant` menghasilkan paling banyak satu passkey. Kalau jawaban langkah 4 hilang, baca
+`GET /user/passkeys` dan cari `credential_id`-nya sebelum mengulang.
+
+**Menghapus** (juga yang terakhir) butuh kode email: `POST /user/passkeys/{id}/code` → `{ email, uuid }`, lalu
+`DELETE /user/passkeys/{id}` `{ otp, uuid }`. Kode hanya berlaku untuk passkey itu, dan baru habis setelah passkey
+terhapus. Perangkat yang sudah masuk tetap masuk. **Ganti nama** tidak butuh kode.
+
+**Kode dan challenge.** Kode berlaku 5 menit dan hangus setelah 5 tebakan salah (`OtpAttempts`, sama seperti OTP lain).
+Challenge berlaku 5 menit, sekali pakai (juga bila gagal), dan hanya untuk tujuannya. Kode, `grant`, dan challenge selain
+login terikat ke user, sesi, dan `token_version`.
+
+Email dikirim setelah respons, jadi `200` dari `/code` **tidak** menjamin email sampai.
+
+**Error** (`data.reason`):
+
+| `reason`              | Status | Arti                                                                                    |
+|-----------------------|--------|-----------------------------------------------------------------------------------------|
+| `passkey_unknown`     | `410`  | Bukan passkey akun mana pun, atau bukan milik akun ini. Bukan `401`, supaya klien tidak mengira access token kedaluwarsa |
+| `passkey_invalid`     | `400`  | Challenge kedaluwarsa atau terpakai; tanda tangan, origin, atau counter ditolak          |
+| `passkey_limit`       | `409`  | Sudah 10 passkey                                                                        |
+| `passkey_exists`      | `409`  | Passkey ini sudah terdaftar                                                             |
+| `passkey_unavailable` | `503`  | Passkey dimatikan di server (`PASSKEY_ALLOWED_ORIGINS` kosong)                          |
+| `invalid_credentials` | `400`  | `auth_key` salah                                                                        |
+| `code_invalid`        | `400`  | Kode salah                                                                              |
+| `code_expired`        | `400`  | Kode atau `grant` kedaluwarsa, sudah terpakai, atau bukan untuk sesi/passkey ini         |
+| `code_burned`         | `400`  | Lima tebakan salah; minta kode baru                                                     |
+
+**Batas laju:** kirim kode 5/menit dan 20/jam per user, 20/menit per IP (tambah dan hapus berbagi kuota); login 10/menit
+dan `login/options` 20/menit per IP.
+
+**Kredensial berubah:** ganti password atau Secret Key **tidak** menghapus passkey, karena private key-nya sama. Reset
+password menghapus semuanya dalam transaksi yang sama.
+
+**Konfigurasi:** `PASSKEY_RP_ID` (produksi `orata.id`; mengubahnya mematikan semua passkey) dan `PASSKEY_ALLOWED_ORIGINS`
+(harus di domain itu, HTTPS kecuali `localhost`). Diperiksa saat boot.
+
+Batas yang diterima:
+
+- Siapa pun yang bisa memakai passkey bisa membuka data. Passkey yang disinkronkan mengikuti keamanan akun Apple, Google,
+  atau password manager-nya.
+- Passkey yang ditambahkan penyusup bertahan setelah password diganti. Karena itu pemilik selalu diberi tahu lewat email.
+- User yang kehilangan akses email tidak bisa menambah atau menghapus passkey.
+
+---
+
 ## 12. Tanggung Jawab Server (state final)
 
 | Data                                 | Bentuk di server                                        | Server bisa baca?                            |
@@ -1264,6 +1369,8 @@ Batas yang diterima:
 | category/sub-category (admin-facing) | AES-256-GCM (`MAIN_SYSTEM_KEY`)                         | ✅ (non-finansial, admin-managed)             |
 | refresh token                        | SHA-256 hash                                            | ❌                                            |
 | PIN                                  | bcrypt (unlock lokal/gating aksi, bukan kunci enkripsi) | ❌ (hash only)                                |
+| bungkus kunci passkey                | `wrapped_private_key`, `wrapped_sign_private_key` di `passkeys` (AES-GCM client-side) | ❌ (§11.2)                                    |
+| passkey: public key, nama, waktu pakai | plaintext                                              | ✅                                            |
 | `secret` unlock PIN                  | AES-256-GCM (`MAIN_SYSTEM_KEY`)                         | ✅ (setengah kunci; tak membuka apa pun tanpa blob perangkat, §11.1) |
 
 ---
