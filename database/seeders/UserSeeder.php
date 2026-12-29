@@ -5,7 +5,6 @@ namespace Database\Seeders;
 use App\Helpers\EncryptionHelper;
 use App\Services\Auth\AuthService;
 use App\Services\UserConfig\UserConfigService;
-use App\Services\UserSession\UserSessionService;
 use App\Services\Wallet\WalletService;
 use Exception;
 use Illuminate\Database\Seeder;
@@ -28,11 +27,10 @@ class UserSeeder extends Seeder
     public function run(): void
     {
         $authService = app(AuthService::class);
-        $userSessionService = app(UserSessionService::class);
         $userConfigService = app(UserConfigService::class);
         $walletService = app(WalletService::class);
 
-        DB::transaction(function () use ($userConfigService, $authService, $userSessionService, $walletService) {
+        DB::transaction(function () use ($userConfigService, $authService, $walletService) {
             $password = 'Password123';
             $secretKey = env('ADMIN_SECRET_KEY', 'ORATA-SEEDED-ADMIN0-00000-00000-00000');
             $salt = random_bytes(16);
@@ -108,11 +106,6 @@ class UserSeeder extends Seeder
                 amount: $seal('amount', '0'),
                 userId: $user->id,
             );
-
-            $userSessionService->create([
-                'refresh_token' => $registerResult['refresh_token'],
-                'users' => $user->id,
-            ]);
         });
     }
 }

@@ -14,24 +14,47 @@ use SensitiveParameter;
 class TokenHelper
 {
     /**
-     * Issue a long-lived refresh token (`typ: refresh`).
-     *
-     * Inline claims are merged after JWTSubject::getJWTCustomClaims() (see
-     * JWT::getClaimsArray), so `typ` here wins over the access default.
+     * Issue an access token (`typ: access`) of one session. EnsureAccessToken only accepts it
+     * while that session is active.
      */
-    public static function generateRefreshToken(User $user): string
+    public static function generateAccessToken(User $user, string $sessionId): string
+    {
+        return self::issue($user, ['sid' => $sessionId]);
+    }
+
+    /**
+     * Issue a long-lived refresh token (`typ: refresh`). `sid` names the session it belongs to.
+     */
+    public static function generateRefreshToken(User $user, ?string $sessionId = null): string
     {
         $ttlDays = (int) config('jwt.refresh_token_ttl_days');
 
+        return self::issue($user, array_filter([
+            'typ' => TokenType::Refresh->value,
+            'exp' => now()->addDays($ttlDays)->timestamp,
+            'sid' => $sessionId,
+        ]));
+    }
+
+    /**
+     * Inline claims are merged after JWTSubject::getJWTCustomClaims() (see
+     * JWT::getClaimsArray), so a `typ` here wins over the access default.
+     *
+     * @param  array<string, mixed>  $claims
+     */
+    private static function issue(User $user, array $claims): string
+    {
         try {
-            return JWTAuth::claims([
-                'typ' => TokenType::Refresh->value,
-                'exp' => now()->addDays($ttlDays)->timestamp,
-            ])->fromUser($user);
+            // Decoding a token leaves its claims in the payload factory.
+            JWTAuth::factory()->emptyClaims();
+
+            return JWTAuth::claims($claims)->fromUser($user);
         } finally {
-            // JWTAuth keeps inline claims on the instance. Without this reset
-            // the next token issued through it would also be a 7-day refresh token.
+            // JWTAuth keeps inline claims on the instance, and its payload factory keeps
+            // every claim of the last token. Without both resets the next token issued
+            // through them would carry `sid` too.
             JWTAuth::claims([]);
+            JWTAuth::factory()->emptyClaims();
         }
     }
 

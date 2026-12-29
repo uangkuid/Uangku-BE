@@ -10,7 +10,6 @@ use App\Models\UserKey;
 use App\Models\UserSeasons;
 use App\Repositories\UserSession\UserSessionRepository;
 use App\Repositories\UserSession\UserSessionRepositoryImplement;
-use App\Services\UserSession\UserSessionService;
 use App\Services\UserSession\UserSessionServiceImplement;
 use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -61,7 +60,7 @@ class JwtHardeningTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->send('GET', '/api/user', bearer: JWTAuth::fromUser($user))->assertStatus(200);
+        $this->send('GET', '/api/user', bearer: $this->signIn($user)['token'])->assertStatus(200);
     }
 
     public function test_refresh_token_is_rejected_as_bearer(): void
@@ -79,7 +78,7 @@ class JwtHardeningTest extends TestCase
 
         // Same shape as the tokens issued before `typ` existed: validly signed,
         // claim absent altogether.
-        $claims = $this->claims(JWTAuth::fromUser($user));
+        $claims = $this->claims($this->signIn($user)['token']);
         unset($claims['typ']);
         $legacy = JWTAuth::manager()->getJWTProvider()->encode($claims);
 
@@ -135,8 +134,7 @@ class JwtHardeningTest extends TestCase
     public function test_refresh_works_with_an_expired_access_token(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
-        $access = JWTAuth::fromUser($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
 
         $this->travel(config('jwt.ttl') + 5)->minutes();
 
@@ -147,16 +145,16 @@ class JwtHardeningTest extends TestCase
     public function test_refresh_blacklists_the_bearer_access_token_sent_along(): void
     {
         $user = User::factory()->create();
-        $access = JWTAuth::fromUser($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
 
-        $this->refresh($this->issueSession($user), bearer: $access)->assertStatus(200);
+        $this->refresh($refresh, bearer: $access)->assertStatus(200);
 
         $this->send('GET', '/api/user', bearer: $access)->assertStatus(401);
     }
 
     public function test_refresh_leaves_another_users_access_token_alone(): void
     {
-        $other = JWTAuth::fromUser(User::factory()->create());
+        $other = $this->signIn(User::factory()->create())['token'];
 
         $this->refresh($this->issueSession(User::factory()->create()), bearer: $other)->assertStatus(200);
 
@@ -174,7 +172,7 @@ class JwtHardeningTest extends TestCase
         $user = User::factory()->create();
         $access = JWTAuth::fromUser($user);
         // Even with a matching session row, the type alone must reject it.
-        app(UserSessionService::class)->create(['users' => $user->id, 'refresh_token' => $access]);
+        app(UserSessionRepository::class)->create(['users' => $user->id, 'refresh_token' => $access]);
 
         $this->refresh($access)->assertStatus(401);
 
@@ -488,11 +486,12 @@ class JwtHardeningTest extends TestCase
     public function test_a_session_is_not_stored_for_a_token_issued_before_a_credential_change(): void
     {
         $user = User::factory()->create();
-        $stale = TokenHelper::generateRefreshToken($user);
+        // As a login loads it, before the change commits.
+        $loaded = User::findOrFail($user->id);
         $user->revokeAccessTokens();
 
         try {
-            app(UserSessionService::class)->create(['users' => $user->id, 'refresh_token' => $stale]);
+            $this->signIn($loaded);
             $this->fail('A session was stored for a refresh token older than the credentials');
         } catch (AuthException $e) {
             $this->assertSame(UserSessionServiceImplement::CREDENTIALS_CHANGED_MESSAGE, $e->getMessage());
@@ -585,21 +584,21 @@ class JwtHardeningTest extends TestCase
 
     public function test_token_in_query_string_is_ignored(): void
     {
-        $access = JWTAuth::fromUser(User::factory()->create());
+        $access = $this->signIn(User::factory()->create())['token'];
 
         $this->send('GET', "/api/user?token={$access}")->assertStatus(401);
     }
 
     public function test_token_in_request_body_is_ignored(): void
     {
-        $access = JWTAuth::fromUser(User::factory()->create());
+        $access = $this->signIn(User::factory()->create())['token'];
 
         $this->send('PUT', '/api/user', ['token' => $access])->assertStatus(401);
     }
 
     public function test_token_in_cookie_is_ignored(): void
     {
-        $access = JWTAuth::fromUser(User::factory()->create());
+        $access = $this->signIn(User::factory()->create())['token'];
 
         $this->withCredentials()
             ->withUnencryptedCookie('token', $access)
@@ -617,12 +616,11 @@ class JwtHardeningTest extends TestCase
     public function test_logout_revokes_both_tokens_of_the_user(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
-        $access = JWTAuth::fromUser($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
 
         $this->logout($access, $refresh)->assertStatus(200);
 
-        $this->assertSame(0, UserSeasons::where('users', $user->id)->count());
+        $this->assertSame(0, UserSeasons::where('users', $user->id)->whereNull('revoked_at')->count());
         $this->send('GET', '/api/user', bearer: $access)->assertStatus(401);
         $this->refresh($refresh)->assertStatus(401);
     }
@@ -631,8 +629,7 @@ class JwtHardeningTest extends TestCase
     {
         $attacker = User::factory()->create();
         $victim = User::factory()->create();
-        $access = JWTAuth::fromUser($attacker);
-        $this->issueSession($attacker);
+        $access = $this->signIn($attacker)['token'];
         $victimRefresh = $this->issueSession($victim);
 
         $this->logout($access, $victimRefresh)
@@ -649,7 +646,7 @@ class JwtHardeningTest extends TestCase
     public function test_logout_rejects_an_access_token_as_refresh_token(): void
     {
         $user = User::factory()->create();
-        $access = JWTAuth::fromUser($user);
+        $access = $this->signIn($user)['token'];
 
         $this->logout($access, $access)->assertStatus(401);
 
@@ -659,7 +656,7 @@ class JwtHardeningTest extends TestCase
     public function test_logout_rejects_an_unusable_refresh_token(): void
     {
         $user = User::factory()->create();
-        $access = JWTAuth::fromUser($user);
+        $access = $this->signIn($user)['token'];
         $withoutSession = TokenHelper::generateRefreshToken($user);
 
         $this->logout($access, 'not-a-jwt')->assertStatus(401);
@@ -675,10 +672,7 @@ class JwtHardeningTest extends TestCase
 
     private function issueSession(User $user): string
     {
-        $refreshToken = TokenHelper::generateRefreshToken($user);
-        app(UserSessionService::class)->create(['users' => $user->id, 'refresh_token' => $refreshToken]);
-
-        return $refreshToken;
+        return $this->signIn($user)['refresh_token'];
     }
 
     private function refresh(string $refreshToken, ?string $bearer = null): TestResponse

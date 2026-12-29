@@ -27,7 +27,7 @@ class PinControllerTest extends TestCase
             'start_date_month' => null,
         ]);
 
-        $token = auth('api')->login($user);
+        $token = $this->actingWithToken($user);
 
         return [$user, $token];
     }

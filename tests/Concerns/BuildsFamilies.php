@@ -64,7 +64,7 @@ trait BuildsFamilies
 
         Facade::clearResolvedInstances();
 
-        return $this->withHeader('Authorization', 'Bearer '.auth('api')->login($user));
+        return $this->withHeader('Authorization', 'Bearer '.$this->actingWithToken($user));
     }
 
     private function createUser(): User

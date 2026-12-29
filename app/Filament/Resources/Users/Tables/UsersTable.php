@@ -10,7 +10,7 @@ use App\Models\PinUnlock;
 use App\Models\User;
 use App\Models\UserConfig;
 use App\Models\UserKey;
-use App\Models\UserSeasons;
+use App\Services\UserSession\UserSessionService;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Facades\Filament;
@@ -126,7 +126,7 @@ class UsersTable
                     'suspended_at' => now(),
                     'suspended_reason' => $data['reason'],
                 ]);
-                UserSeasons::where('users', $record->id)->delete();
+                app(UserSessionService::class)->signOutAllSessions($record);
                 AuditLog::record('user.suspend', $record, ['reason' => $data['reason']], 'Suspend user');
                 Notification::make()->title(__('staffsus/users.notifications.suspended'))->success()->send();
             });
@@ -168,7 +168,7 @@ class UsersTable
                     'suspended_at' => now(),
                     'suspended_reason' => $data['reason'],
                 ]);
-                UserSeasons::where('users', $record->id)->delete();
+                app(UserSessionService::class)->signOutAllSessions($record);
                 AuditLog::record('user.ban', $record, ['reason' => $data['reason']], 'Ban user');
                 Notification::make()->title(__('staffsus/users.notifications.banned'))->success()->send();
             });
@@ -220,7 +220,7 @@ class UsersTable
             ->requiresConfirmation()
             ->modalDescription(__('staffsus/users.modals.force_logout_description'))
             ->action(function (User $record) {
-                $count = UserSeasons::where('users', $record->id)->delete();
+                $count = app(UserSessionService::class)->signOutAllSessions($record);
                 AuditLog::record('user.force_logout', $record, ['revoked_sessions' => $count], 'Force logout');
                 Notification::make()->title(__('staffsus/users.notifications.session_revoked'))->success()->send();
             });

@@ -14,7 +14,7 @@ class UserStatusEnforcementTest extends TestCase
     public function test_suspended_user_is_blocked_from_authenticated_api(): void
     {
         $user = User::factory()->create(['status' => UserStatus::Suspended]);
-        $token = auth('api')->login($user);
+        $token = $this->actingWithToken($user);
 
         $response = $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson('/api/user');
@@ -25,7 +25,7 @@ class UserStatusEnforcementTest extends TestCase
     public function test_banned_user_is_blocked_from_authenticated_api(): void
     {
         $user = User::factory()->create(['status' => UserStatus::Banned]);
-        $token = auth('api')->login($user);
+        $token = $this->actingWithToken($user);
 
         $response = $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson('/api/user');
@@ -36,7 +36,7 @@ class UserStatusEnforcementTest extends TestCase
     public function test_active_user_is_not_blocked_by_status_middleware(): void
     {
         $user = User::factory()->create(['status' => UserStatus::Active]);
-        $token = auth('api')->login($user);
+        $token = $this->actingWithToken($user);
 
         $response = $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson('/api/user');

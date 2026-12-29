@@ -675,7 +675,7 @@ class FamilyInviteTotpTest extends TestCase
 
         Facade::clearResolvedInstances();
 
-        return auth('api')->login($user);
+        return $this->actingWithToken($user);
     }
 
     private function totpSeed(): string

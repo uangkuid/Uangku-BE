@@ -10,7 +10,6 @@ use App\Exceptions\OtpNotIssuedException;
 use App\Exceptions\SecurityException;
 use App\Helpers\EncryptionHelper;
 use App\Helpers\OtpAttempts;
-use App\Helpers\TokenHelper;
 use App\Models\User;
 use App\Models\UserKey;
 use App\Repositories\FamilyMemberKey\FamilyMemberKeyRepository;
@@ -119,14 +118,9 @@ class AuthServiceImplement extends Service implements AuthService
             iterations: $iterations,
         );
 
-        $accessToken = JWTAuth::fromUser($user);
-        $refreshToken = TokenHelper::generateRefreshToken($user);
-
         return [
             'user' => $user,
             'user_key' => $userKey,
-            'token' => $accessToken,
-            'refresh_token' => $refreshToken,
         ];
     }
 
@@ -233,9 +227,6 @@ class AuthServiceImplement extends Service implements AuthService
             throw new AuthException('User key not found!');
         }
 
-        $token = JWTAuth::fromUser($user);
-        $refreshToken = TokenHelper::generateRefreshToken($user);
-
         if ($user->avatar != null && $user->avatar != '') {
             $avatar = $this->s3Repository->getData("avatar/{$user->id}", $user->avatar);
         } else {
@@ -245,8 +236,6 @@ class AuthServiceImplement extends Service implements AuthService
         return [
             'user' => $user,
             'user_key' => $userKey,
-            'token' => $token,
-            'refresh_token' => $refreshToken,
             'avatar' => $avatar,
         ];
     }

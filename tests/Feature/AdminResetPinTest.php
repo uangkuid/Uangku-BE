@@ -114,7 +114,7 @@ class AdminResetPinTest extends TestCase
         $user = $this->makeUserWithPin();
         $this->resetPinAsStaff($user);
 
-        $token = auth('api')->login($user);
+        $token = $this->actingWithToken($user);
         $email = EncryptionHelper::decryptEmail($user->email);
 
         $this->withToken($token)->postJson('/api/auth/pin/init')->assertStatus(200);
@@ -142,7 +142,7 @@ class AdminResetPinTest extends TestCase
         $user = $this->makeUserWithPin();
         UserKey::where('users', $user->id)->update(['hashed_pin' => null]);
 
-        $this->withToken(auth('api')->login($user))
+        $this->withToken($this->actingWithToken($user))
             ->postJson('/api/auth/pin/verify', ['pin' => self::PIN])
             ->assertStatus(400)
             ->assertJsonPath('message', 'Invalid PIN');

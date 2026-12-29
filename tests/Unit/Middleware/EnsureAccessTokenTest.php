@@ -4,6 +4,7 @@ namespace Tests\Unit\Middleware;
 
 use App\Http\Middleware\EnsureAccessToken;
 use App\Models\User;
+use App\Services\UserSession\UserSessionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use PHPOpenSourceSaver\JWTAuth\Factory;
@@ -21,7 +22,7 @@ class EnsureAccessTokenTest extends TestCase
         $this->authenticateWithVersion(self::CURRENT_VERSION);
         $routeResponse = new Response('route response');
 
-        $response = (new EnsureAccessToken)->handle(Request::create('/'), fn () => $routeResponse);
+        $response = $this->middleware()->handle(Request::create('/'), fn () => $routeResponse);
 
         $this->assertSame($routeResponse, $response);
     }
@@ -42,7 +43,7 @@ class EnsureAccessTokenTest extends TestCase
     {
         $this->authenticateWithVersion($version);
 
-        $response = (new EnsureAccessToken)->handle(
+        $response = $this->middleware()->handle(
             Request::create('/'),
             fn () => $this->fail('An access token with an invalid version reached the route.'),
         );
@@ -54,9 +55,18 @@ class EnsureAccessTokenTest extends TestCase
         );
     }
 
+    /** The session is active: these tests are about the version alone. */
+    private function middleware(): EnsureAccessToken
+    {
+        $sessions = $this->createStub(UserSessionService::class);
+        $sessions->method('useSession')->willReturn(true);
+
+        return new EnsureAccessToken($sessions);
+    }
+
     private function authenticateWithVersion(mixed $version): void
     {
-        $claims = ['sub' => 'user-id', 'typ' => 'access'];
+        $claims = ['sub' => 'user-id', 'typ' => 'access', 'sid' => 'session-id'];
         if ($version !== null) {
             $claims['tv'] = $version;
         }
