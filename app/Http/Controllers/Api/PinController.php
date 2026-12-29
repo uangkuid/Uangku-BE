@@ -8,6 +8,7 @@ use App\Exceptions\PinRejectedException;
 use App\Exceptions\PinUnlockGoneException;
 use App\Exceptions\SecurityException;
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\EnsureAccessToken;
 use App\Http\Resources\BaseResponse;
 use App\Services\Pin\PinService;
 use Exception;
@@ -386,7 +387,11 @@ class PinController extends Controller
                 return response()->json(new BaseResponse(400, 'PIN is currently disabled'), 400);
             }
 
-            $device = $this->pinService->registerPinUnlock($request->user(), $request->pin);
+            $device = $this->pinService->registerPinUnlock(
+                $request->user(),
+                $request->pin,
+                $request->attributes->get(EnsureAccessToken::SESSION_ID)
+            );
 
             return response()->json(new BaseResponse(200, 'Enable PIN unlock success', $device), 200);
         } catch (PinRejectedException $e) {
@@ -435,7 +440,12 @@ class PinController extends Controller
         }
 
         try {
-            $result = $this->pinService->unlockWithPin($request->user(), $id, $request->pin);
+            $result = $this->pinService->unlockWithPin(
+                $request->user(),
+                $id,
+                $request->pin,
+                $request->attributes->get(EnsureAccessToken::SESSION_ID)
+            );
             $userKey = $result['user_key'];
 
             return response()->json(new BaseResponse(200, 'Unlock with PIN success', [

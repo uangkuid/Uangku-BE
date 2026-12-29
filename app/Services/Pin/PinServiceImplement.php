@@ -356,9 +356,9 @@ class PinServiceImplement extends Service implements PinService
      *
      * @throws AuthException|EncryptionException
      */
-    public function registerPinUnlock(User $user, #[SensitiveParameter] string $pin): array
+    public function registerPinUnlock(User $user, #[SensitiveParameter] string $pin, string $sessionId): array
     {
-        return $this->attemptPin($user->id, $pin, function (UserKey $userKey, int $tokenVersion) use ($user): array {
+        return $this->attemptPin($user->id, $pin, function (UserKey $userKey, int $tokenVersion) use ($user, $sessionId): array {
             // A credential change since this request was let in dropped every device; a new one
             // would be sealed around the old unlockKey.
             if ($tokenVersion !== (int) $user->token_version) {
@@ -370,6 +370,7 @@ class PinServiceImplement extends Service implements PinService
             $secret = base64_encode(random_bytes(self::UNLOCK_SECRET_BYTES));
             $device = $this->pinUnlockRepository->create([
                 'users' => $user->id,
+                'session_id' => $sessionId,
                 'secret' => EncryptionHelper::encryptSystem($secret),
                 'expires_at' => now()->addDays(PinUnlock::LIFETIME_DAYS),
             ]);
@@ -389,14 +390,17 @@ class PinServiceImplement extends Service implements PinService
      *
      * @throws AuthException|PinUnlockGoneException|SecurityException|EncryptionException
      */
-    public function unlockWithPin(User $user, string $deviceId, #[SensitiveParameter] string $pin): array
+    public function unlockWithPin(User $user, string $deviceId, #[SensitiveParameter] string $pin, string $sessionId): array
     {
         $device = null;
 
         return $this->attemptPin(
             $user->id,
             $pin,
-            onCorrect: function (UserKey $userKey) use (&$device): array {
+            onCorrect: function (UserKey $userKey) use (&$device, $sessionId): array {
+                // Signing that session out later ends this device's PIN unlock with it.
+                $device->update(['session_id' => $sessionId]);
+
                 return [
                     'secret' => EncryptionHelper::decryptSystem($device->secret),
                     'user_key' => $userKey,

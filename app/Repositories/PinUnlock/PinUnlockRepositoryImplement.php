@@ -39,6 +39,19 @@ class PinUnlockRepositoryImplement extends Eloquent implements PinUnlockReposito
         $this->model->where('users', $userId)->where('expires_at', '<=', now())->delete();
     }
 
+    public function deleteForSession(string $userId, string $sessionId): void
+    {
+        $this->model->where('users', $userId)->where('session_id', $sessionId)->delete();
+    }
+
+    public function deleteForOtherSessions(string $userId, string $sessionId): void
+    {
+        $this->model
+            ->where('users', $userId)
+            ->where(fn ($query) => $query->whereNull('session_id')->orWhere('session_id', '!=', $sessionId))
+            ->delete();
+    }
+
     public function deleteAllForUser(string $userId): void
     {
         $this->model->where('users', $userId)->delete();

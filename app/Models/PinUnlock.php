@@ -13,6 +13,7 @@ class PinUnlock extends BaseModel
 
     protected $fillable = [
         'users',
+        'session_id',
         'secret',
         'expires_at',
     ];

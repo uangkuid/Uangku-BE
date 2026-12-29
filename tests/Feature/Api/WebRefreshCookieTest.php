@@ -11,14 +11,12 @@ use App\Models\UserKey;
 use App\Models\UserSeasons;
 use App\Repositories\Redis\RedisRepository;
 use App\Services\Auth\AuthService;
-use App\Services\UserSession\UserSessionService;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Testing\TestResponse;
 use Mockery;
-use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
 use Symfony\Component\HttpFoundation\Cookie;
 use Tests\Concerns\CryptoFixtures;
 use Tests\TestCase;
@@ -82,13 +80,9 @@ class WebRefreshCookieTest extends TestCase
     public function test_mobile_logout_works_without_an_origin_and_sets_no_cookie(): void
     {
         $user = User::factory()->create();
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
 
-        $response = $this->send(
-            'POST',
-            '/api/auth/logout',
-            ['refresh_token' => $this->issueSession($user)],
-            bearer: JWTAuth::fromUser($user),
-        );
+        $response = $this->send('POST', '/api/auth/logout', ['refresh_token' => $refresh], bearer: $access);
 
         $response->assertStatus(200);
         $this->assertNoCookies($response);
@@ -123,8 +117,7 @@ class WebRefreshCookieTest extends TestCase
     {
         $user = $this->createLoginableUser();
 
-        // No Origin needed: login does not read the cookie.
-        $response = $this->send('POST', '/api/auth/login', $this->credentials(), headers: ['X-Client-Type' => 'web']);
+        $response = $this->send('POST', '/api/auth/login', $this->credentials(), headers: $this->webHeaders(self::ORIGIN));
 
         $response->assertStatus(200)
             ->assertJsonStructure(['data' => ['id', 'name', 'token', 'public_key', 'wrapped_private_key']])
@@ -153,7 +146,7 @@ class WebRefreshCookieTest extends TestCase
         config(['auth_web.cookie.name' => 'uangku_rt', 'auth_web.cookie.secure' => false]);
         $this->createLoginableUser();
 
-        $cookie = $this->send('POST', '/api/auth/login', $this->credentials(), headers: ['X-Client-Type' => 'web'])
+        $cookie = $this->send('POST', '/api/auth/login', $this->credentials(), headers: $this->webHeaders(self::ORIGIN))
             ->assertStatus(200)
             ->getCookie('uangku_rt', decrypt: false);
 
@@ -170,7 +163,7 @@ class WebRefreshCookieTest extends TestCase
             'POST',
             '/api/auth/login',
             ['auth_key' => 'wrong'] + $this->credentials(),
-            headers: ['X-Client-Type' => 'web'],
+            headers: $this->webHeaders(self::ORIGIN),
         );
 
         $response->assertStatus(400);
@@ -283,11 +276,24 @@ class WebRefreshCookieTest extends TestCase
         $this->assertSessions($user, []);
     }
 
+    public function test_web_login_from_a_disallowed_origin_is_forbidden(): void
+    {
+        $this->createLoginableUser();
+
+        foreach ([null, 'https://evil.example'] as $origin) {
+            $response = $this->send('POST', '/api/auth/login', $this->credentials(), headers: $this->webHeaders($origin));
+
+            $response->assertForbidden();
+            $this->assertNoCookies($response);
+        }
+
+        $this->assertDatabaseCount('user_seasons', 0);
+    }
+
     public function test_suspended_user_stopped_by_middleware_also_loses_the_cookie(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
-        $access = JWTAuth::fromUser($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
         $user->update(['status' => UserStatus::Banned]);
 
         // With a Bearer token EnsureUserIsActive answers before the controller.
@@ -376,8 +382,7 @@ class WebRefreshCookieTest extends TestCase
     public function test_web_logout_from_a_disallowed_origin_is_forbidden_and_touches_nothing(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
-        $access = JWTAuth::fromUser($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
 
         foreach ([null, 'https://evil.example'] as $origin) {
             $response = $this->webLogout($access, $refresh, origin: $origin);
@@ -452,7 +457,7 @@ class WebRefreshCookieTest extends TestCase
         $this->send('GET', '/api/user', headers: $headers, cookie: $refresh)->assertStatus(401);
         $this->send('GET', '/api/user', bearer: $refresh, headers: $headers)->assertStatus(401);
         // Access tokens are not read from cookies either.
-        $this->send('GET', '/api/user', headers: $headers, cookie: JWTAuth::fromUser($user))->assertStatus(401);
+        $this->send('GET', '/api/user', headers: $headers, cookie: $this->signIn($user)['token'])->assertStatus(401);
     }
 
     // ---------------------------------------------------------------------
@@ -462,9 +467,8 @@ class WebRefreshCookieTest extends TestCase
     public function test_web_logout_revokes_the_session_and_clears_the_cookie(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
         $otherDevice = $this->issueSession($user);
-        $access = JWTAuth::fromUser($user);
 
         $response = $this->webLogout($access, $refresh);
 
@@ -478,7 +482,7 @@ class WebRefreshCookieTest extends TestCase
     {
         $attacker = User::factory()->create();
         $victim = User::factory()->create();
-        $access = JWTAuth::fromUser($attacker);
+        $access = $this->signIn($attacker)['token'];
         $victimRefresh = $this->issueSession($victim);
 
         $response = $this->webLogout($access, $victimRefresh);
@@ -508,7 +512,7 @@ class WebRefreshCookieTest extends TestCase
 
     public function test_web_logout_without_a_cookie_is_unauthenticated(): void
     {
-        $access = JWTAuth::fromUser(User::factory()->create());
+        $access = $this->signIn(User::factory()->create())['token'];
 
         $this->webLogout($access, null)->assertStatus(401);
     }
@@ -516,9 +520,9 @@ class WebRefreshCookieTest extends TestCase
     public function test_web_logout_rejects_a_refresh_token_in_the_body(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
 
-        $this->webLogout(JWTAuth::fromUser($user), $refresh, data: ['refresh_token' => $refresh])->assertStatus(400);
+        $this->webLogout($access, $refresh, data: ['refresh_token' => $refresh])->assertStatus(400);
 
         $this->assertSessions($user, [$refresh]);
     }
@@ -530,11 +534,11 @@ class WebRefreshCookieTest extends TestCase
     public function test_password_change_clears_the_refresh_cookie(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
         $this->mockCredentialChange($user);
 
         // No X-Client-Type on purpose: the cookie alone decides.
-        $response = $this->send('POST', '/api/auth/change-password', $this->changePasswordBody(), JWTAuth::fromUser($user), cookie: $refresh);
+        $response = $this->send('POST', '/api/auth/change-password', $this->changePasswordBody(), $access, cookie: $refresh);
 
         $response->assertStatus(200);
         $this->assertRefreshCookieCleared($response);
@@ -544,7 +548,7 @@ class WebRefreshCookieTest extends TestCase
     public function test_password_reset_clears_the_refresh_cookie(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
         $this->mockCredentialChange($user);
 
         $response = $this->send('POST', '/api/auth/reset-password', $this->resetPasswordBody(), headers: $this->webHeaders(self::ORIGIN), cookie: $refresh);
@@ -560,7 +564,7 @@ class WebRefreshCookieTest extends TestCase
         $this->mockCredentialChange($user);
 
         $this->assertNoCookies(
-            $this->send('POST', '/api/auth/change-password', $this->changePasswordBody(), JWTAuth::fromUser($user))->assertStatus(200)
+            $this->send('POST', '/api/auth/change-password', $this->changePasswordBody(), $this->signIn($user)['token'])->assertStatus(200)
         );
         $this->assertNoCookies(
             $this->send('POST', '/api/auth/reset-password', $this->resetPasswordBody())->assertStatus(200)
@@ -570,10 +574,10 @@ class WebRefreshCookieTest extends TestCase
     public function test_failed_password_change_and_reset_keep_the_refresh_cookie(): void
     {
         $user = User::factory()->create();
-        $refresh = $this->issueSession($user);
+        ['token' => $access, 'refresh_token' => $refresh] = $this->signIn($user);
 
         $this->assertNoCookies(
-            $this->send('POST', '/api/auth/change-password', [], JWTAuth::fromUser($user), cookie: $refresh)->assertStatus(400)
+            $this->send('POST', '/api/auth/change-password', [], $access, cookie: $refresh)->assertStatus(400)
         );
         $this->assertNoCookies(
             $this->send('POST', '/api/auth/reset-password', [], cookie: $refresh)->assertStatus(400)
@@ -588,7 +592,8 @@ class WebRefreshCookieTest extends TestCase
     public function test_every_auth_response_forbids_caching(): void
     {
         $user = $this->createLoginableUser();
-        $web = ['X-Client-Type' => 'web'];
+        $web = $this->webHeaders(self::ORIGIN);
+        $signedIn = $this->signIn($user);
 
         $responses = [
             'mobile login' => $this->send('POST', '/api/auth/login', $this->credentials()),
@@ -599,7 +604,7 @@ class WebRefreshCookieTest extends TestCase
             'web refresh' => $this->webRefresh($this->issueSession($user)),
             'rejected origin' => $this->webRefresh('x', origin: null),
             'unauthenticated logout' => $this->send('POST', '/api/auth/logout'),
-            'logout' => $this->webLogout(JWTAuth::fromUser($user), $this->issueSession($user)),
+            'logout' => $this->webLogout($signedIn['token'], $signedIn['refresh_token']),
         ];
 
         foreach ($responses as $label => $response) {
@@ -714,10 +719,7 @@ class WebRefreshCookieTest extends TestCase
 
     private function issueSession(User $user): string
     {
-        $refreshToken = TokenHelper::generateRefreshToken($user);
-        app(UserSessionService::class)->create(['users' => $user->id, 'refresh_token' => $refreshToken]);
-
-        return $refreshToken;
+        return $this->signIn($user)['refresh_token'];
     }
 
     /**

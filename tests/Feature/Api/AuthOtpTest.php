@@ -4,7 +4,6 @@ namespace Tests\Feature\Api;
 
 use App\Helpers\EncryptionHelper;
 use App\Helpers\OtpAttempts;
-use App\Helpers\TokenHelper;
 use App\Models\PinUnlock;
 use App\Models\User;
 use App\Models\UserKey;
@@ -12,7 +11,6 @@ use App\Repositories\Otp\OtpRepository;
 use App\Repositories\Redis\RedisRepository;
 use App\Repositories\Redis\RedisRepositoryImplement;
 use App\Services\Auth\AuthServiceImplement;
-use App\Services\UserSession\UserSessionService;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -69,7 +67,7 @@ class AuthOtpTest extends TestCase
         ]);
         UserKey::factory()->create(['users' => $this->user->id]);
 
-        $this->token = auth('api')->login($this->user);
+        $this->token = $this->actingWithToken($this->user);
     }
 
     protected function tearDown(): void
@@ -447,7 +445,7 @@ class AuthOtpTest extends TestCase
     public function test_changing_credentials_revokes_every_session(string $endpoint): void
     {
         $sessions = [$this->issueSession(), $this->issueSession()];
-        $otherDevice = auth('api')->login($this->user);
+        $otherDevice = $this->actingWithToken($this->user);
         PinUnlock::create(['users' => $this->user->id, 'secret' => 'sealed', 'expires_at' => now()->addDay()]);
         $this->withCleanAuth()->withToken($otherDevice)->getJson('/api/user')->assertOk();
         $this->seedOtpSession($endpoint);
@@ -538,10 +536,7 @@ class AuthOtpTest extends TestCase
 
     private function issueSession(): string
     {
-        $refreshToken = TokenHelper::generateRefreshToken($this->user);
-        app(UserSessionService::class)->create(['users' => $this->user->id, 'refresh_token' => $refreshToken]);
-
-        return $refreshToken;
+        return $this->signIn($this->user)['refresh_token'];
     }
 
     /** The guard and JWT instances otherwise remember the previous request's token. */

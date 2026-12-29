@@ -76,6 +76,8 @@ memalsukan, menukar, atau memundurkannya tanpa ketahuan.
 - Relasi: wallet milik siapa, wallet di family mana, siapa member family/wallet, siapa penulis transaksi
   (`users`, dan `kid` di envelope).
 - Nama user, avatar, status akun, jumlah record per wallet/family, ukuran ciphertext.
+- Sesi login: nama dan jenis perangkat (dibaca dari user agent, mis. "Chrome on Windows"), waktu masuk, waktu terakhir
+  aktif (presisi ±5 menit). User agent mentah dan alamat IP tidak disimpan.
 
 Dengan metadata ini server bisa menyimpulkan pola (mis. "user X belanja kategori Kesehatan tiap tanggal 5"),
 tapi tidak nominal, catatan, atau nama wallet-nya. Kalau suatu saat metadata harus ikut dirahasiakan, itu
@@ -1229,6 +1231,9 @@ Aturan:
   dikenal, kedaluwarsa, dicabut) tidak memakan jatah PIN.
 - Semua perangkat dihapus saat PIN dibuat, di-reset, atau dimatikan (juga oleh admin), saat kredensial diganti atau
   di-reset, dan saat PIN diblokir.
+- Pendaftaran terikat ke sesi yang terakhir memakainya (daftar atau unlock). Men-sign out perangkat itu dari daftar
+  perangkat (`docs/web-auth.md` §4.4) menghapus pendaftarannya; "sign out semua perangkat lain" menghapus semua
+  pendaftaran selain milik sesi ini.
 
 Batas yang diterima:
 

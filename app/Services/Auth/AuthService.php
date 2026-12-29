@@ -33,6 +33,8 @@ interface AuthService extends BaseService
      * @param  string  $signPublicKey  base64(SPKI DER) ECDSA P-256 public key (envelope v3 signatures).
      * @param  string  $wrappedSignPrivateKey  The signing private key, wrapped client-side.
      *
+     * Tokens are not issued here: UserSessionService::startSession() does that.
+     *
      * @throws AuthException
      */
     public function register(

@@ -52,7 +52,7 @@ class PinUnlockTest extends TestCase
         $this->email = 'pin-unlock-'.uniqid().'@example.com';
         $this->user = User::factory()->forEmail($this->email)->withAuthKey(self::AUTH_KEY)->create();
         $this->userKey = $this->givePin($this->user);
-        $this->token = auth('api')->login($this->user);
+        $this->token = $this->actingWithToken($this->user);
     }
 
     protected function tearDown(): void

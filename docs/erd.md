@@ -39,6 +39,7 @@ erDiagram
         id uuid PK
         users uuid FK
         secret text
+        session_id uuid
         expires_at timestamp
         created_at timestamp
         updated_at timestamp
@@ -59,6 +60,13 @@ erDiagram
         refresh_token_hash char
         previous_refresh_token_hash char
         rotated_at timestamp
+        session_id uuid
+        device_name varchar
+        device_type varchar
+        signed_in_at timestamp
+        last_used_at timestamp
+        expires_at timestamp
+        revoked_at timestamp
         created_at timestamp
         updated_at timestamp
     }
@@ -356,17 +364,29 @@ Devices that may unlock with the PIN (see `docs/encryption.md` §11.1). The seal
 | users      | uuid      | FK    | Foreign key referencing the users table                                              |
 | secret     | text      |       | Server half of the key that seals the unlockKey, AES-256-GCM with `MAIN_SYSTEM_KEY` |
 | expires_at | timestamp | IDX   | When the device needs the password again (30 days after enrolment)                   |
+| session_id | uuid      |       | Session that last used the enrolment; signing that device out deletes it              |
 
 ### User Seasons Table
 
 Table to store user sessions.
 This table contains the refresh token for the user session, which is used for authentication and authorization purposes.
+A refresh replaces the row; `session_id` is what stays. A signed-out session is kept with `revoked_at` until it would
+have expired, so that its token is refused without being taken for a stolen one.
 
 | Field         | Type    | Index | Description                             |
 |---------------|---------|-------|------------------------------------------|
 | id            | uuid    | PK    | Unique identifier for the user session  |
 | users         | uuid    | FK    | Foreign key referencing the users table |
 | refresh_token_hash | char(64) | UK | SHA-256 hash of the session's refresh token |
+| previous_refresh_token_hash | char(64) | IDX | The token this one replaced, accepted again within the grace period |
+| rotated_at    | timestamp |     | When that token was replaced            |
+| session_id    | uuid    | IDX   | The session across refreshes; `sid` claim of both tokens |
+| device_name   | varchar |       | e.g. "Chrome on Windows", read from the user agent (which is not stored) |
+| device_type   | varchar |       | `phone`, `tablet` or `computer`         |
+| signed_in_at  | timestamp |     | When the user signed in on the device   |
+| last_used_at  | timestamp |     | Last request, to about 5 minutes        |
+| expires_at    | timestamp | IDX | When the refresh token expires; the row is deleted at the next sign-in after that |
+| revoked_at    | timestamp |     | When the device was signed out          |
 
 ### User Config Table
 

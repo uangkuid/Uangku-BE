@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\TransactionTypeController;
 use App\Http\Controllers\Api\TransferController;
 use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\UserSessionController;
 use App\Http\Controllers\Api\WalletController;
 use App\Http\Controllers\Api\WalletDeletionRequestController;
 use App\Http\Resources\BaseResponse;
@@ -48,10 +49,10 @@ Route::controller(AuthController::class)->prefix('auth')->group(function () {
     // Public OTP routes use named limiters (AppServiceProvider): per IP and per e-mail.
     Route::post('register', 'store')->middleware('throttle:auth-register');
     Route::post('salt', 'salt')->middleware('throttle:20,1');
-    Route::post('login', 'login')->middleware('throttle:10,1');
+    // `web.origin` guards the routes that read the web client's refresh cookie.
+    Route::post('login', 'login')->middleware(['throttle:10,1', 'web.origin']);
     // Outside auth:api on purpose: it is used once the access token has expired.
     // The prefix gives it its own rate-limit bucket.
-    // `web.origin` guards the routes that read the web client's refresh cookie.
     Route::post('refresh-token', 'refreshToken')
         ->middleware(['throttle:20,1,refresh-token', 'web.origin']);
 
@@ -108,6 +109,13 @@ Route::controller(UserController::class)->prefix('user')->middleware(['auth:api'
     Route::put('date', 'updateDate');
     Route::post('avatar', 'updateAvatar');
     Route::get('{id}/keys', 'getKeys');
+});
+
+// The devices signed in to the account.
+Route::controller(UserSessionController::class)->prefix('user/sessions')->middleware(['auth:api', 'token.access'])->group(function () {
+    Route::get('/', 'index');
+    Route::delete('/', 'destroyOthers')->middleware('throttle:10,1,sessions-revoke-others');
+    Route::delete('{id}', 'destroy')->whereUuid('id')->middleware('throttle:20,1,sessions-revoke');
 });
 
 Route::controller(CategoryController::class)->group(function () {

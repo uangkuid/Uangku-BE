@@ -52,7 +52,7 @@ class PinDisableTest extends TestCase
             'start_date_month' => null,
         ]);
 
-        $this->token = auth('api')->login($this->user);
+        $this->token = $this->actingWithToken($this->user);
     }
 
     protected function tearDown(): void

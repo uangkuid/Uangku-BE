@@ -157,17 +157,14 @@ class AuthController extends Controller
             // (kid = user id), which the client only learns from this response. It
             // creates the wallet with POST /wallet right after.
 
-            $this->userSessionService->create([
-                'refresh_token' => $registerResult['refresh_token'],
-                'users' => $user->id,
-            ]);
+            $tokens = $this->userSessionService->startSession($user, $request->userAgent());
 
             DB::commit();
 
             return $this->tokenResponse($request, 201, 'Account created successfully', [
                 'id' => $user->id,
-                'token' => $registerResult['token'],
-                'refresh_token' => $registerResult['refresh_token'],
+                'token' => $tokens['token'],
+                'refresh_token' => $tokens['refresh_token'],
             ]);
         } catch (OtpNotIssuedException $e) {
             DB::rollBack();
@@ -197,7 +194,9 @@ class AuthController extends Controller
         summary: 'Login',
         description: 'Challenge-based login: the client derives auth_key locally from email + salt (fetched via '
             .'/auth/salt) + password + secret key. Rate limited to 10 requests/min. With X-Client-Type: web the '
-            .'refresh token is sent only as an HttpOnly cookie, not in the body.',
+            .'refresh token is sent only as an HttpOnly cookie, not in the body, the Origin header must be on the '
+            .'allowlist, and a browser that still holds the cookie of an active session of this user continues '
+            .'that session instead of adding one.',
         tags: ['Auth'],
         parameters: [new OA\Parameter(ref: '#/components/parameters/ClientType')],
         requestBody: new OA\RequestBody(
@@ -218,6 +217,7 @@ class AuthController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/TokenResponse')
             ),
             new OA\Response(response: 400, description: 'Validation failed / invalid credentials', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 403, description: '(Web) origin not allowed, or account suspended/banned', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 500, description: 'Server error', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -240,17 +240,20 @@ class AuthController extends Controller
             $user = $loginResult['user'];
             $userKey = $loginResult['user_key'];
 
-            $this->userSessionService->create([
-                'users' => $user->id,
-                'refresh_token' => $loginResult['refresh_token'],
-            ]);
+            // A browser that signs in again, e.g. to unlock after a reload, still sends its
+            // cookie: that session goes on instead of the device being listed twice.
+            $tokens = $this->userSessionService->startSession(
+                user: $user,
+                userAgent: $request->userAgent(),
+                continueRefreshToken: WebAuthCookie::isWebClient($request) ? WebAuthCookie::read($request) : null,
+            );
 
             return $this->tokenResponse($request, 200, 'Login successful', [
                 'id' => $user->id,
                 'name' => $user->name,
                 'avatar' => $loginResult['avatar'],
-                'token' => $loginResult['token'],
-                'refresh_token' => $loginResult['refresh_token'],
+                'token' => $tokens['token'],
+                'refresh_token' => $tokens['refresh_token'],
                 'public_key' => $userKey->public_key,
                 'wrapped_private_key' => $userKey->private_key,
                 'sign_public_key' => $userKey->sign_public_key,
@@ -464,7 +467,8 @@ class AuthController extends Controller
         try {
             $tokens = $this->userSessionService->rotateSession(
                 refreshToken: $refreshToken,
-                accessToken: $request->bearerToken()
+                accessToken: $request->bearerToken(),
+                userAgent: $request->userAgent()
             );
 
             return $this->tokenResponse($request, 200, 'Refresh token successful', $tokens);
