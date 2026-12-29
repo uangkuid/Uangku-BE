@@ -63,6 +63,7 @@ class StaffAccount extends Authenticatable implements FilamentUser, HasAppAuthen
      */
     protected $hidden = [
         'password',
+        'remember_token',
     ];
 
     /**
@@ -106,6 +107,7 @@ class StaffAccount extends Authenticatable implements FilamentUser, HasAppAuthen
         'name',
         'email',
         'password',
+        'remember_token',
         'avatar',
         'app_authentication_secret',
         'app_authentication_recovery_codes',
