@@ -42,6 +42,9 @@ return [
         'web' => [
             'driver' => 'session',
             'provider' => 'staff',
+            // "Remember me" lifetime in minutes (30 days; Laravel's default is 400).
+            // The cookie skips the password and 2FA, so keep it short.
+            'remember' => 60 * 24 * 30,
         ],
         'api' => [
             'driver' => 'jwt',
