@@ -104,14 +104,16 @@ class PasskeyServiceImplement extends Service implements PasskeyService
             return ['email' => EncryptionHelper::decryptEmail($user->email)];
         }
 
+        // Before the session: once it has started, a failure here would lose its tokens.
+        $avatar = $user->avatar != null && $user->avatar != ''
+            ? $this->s3Repository->getData("avatar/{$user->id}", $user->avatar)
+            : null;
         $tokens = $this->userSessionService->startSession($user, $userAgent, $continueRefreshToken);
 
         return [
             'id' => $user->id,
             'name' => $user->name,
-            'avatar' => $user->avatar != null && $user->avatar != ''
-                ? $this->s3Repository->getData("avatar/{$user->id}", $user->avatar)
-                : null,
+            'avatar' => $avatar,
             'token' => $tokens['token'],
             'refresh_token' => $tokens['refresh_token'],
             ...$this->vault($passkey, $userKey),

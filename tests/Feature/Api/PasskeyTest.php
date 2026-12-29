@@ -15,6 +15,7 @@ use App\Models\UserKey;
 use App\Models\UserSeasons;
 use App\Repositories\Otp\OtpRepository;
 use App\Repositories\Redis\RedisRepository;
+use App\Repositories\S3\S3Repository;
 use App\Services\Passkey\PasskeyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Middleware\ThrottleRequests;
@@ -23,6 +24,7 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
+use RuntimeException;
 use Tests\Concerns\CryptoFixtures;
 use Tests\Concerns\FakePasskey;
 use Tests\TestCase;
@@ -342,14 +344,30 @@ class PasskeyTest extends TestCase
         $this->assertNull(Passkey::first()->last_used_at);
     }
 
-    public function test_the_prf_result_is_never_accepted(): void
+    /** @return array<string, array{0: array<string, mixed>}> */
+    public static function prfResults(): array
+    {
+        $prf = ['prf' => ['enabled' => true, 'results' => ['first' => 'secret']]];
+
+        return [
+            'where browsers put it' => [['clientExtensionResults' => $prf]],
+            'in a list' => [['clientExtensionResults' => [$prf]]],
+            'in the response' => [['response' => ['clientExtensionResults' => $prf]]],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $leak
+     */
+    #[DataProvider('prfResults')]
+    public function test_the_prf_result_is_never_accepted(array $leak): void
     {
         $passkey = new FakePasskey;
         $creation = $this->creationOptions();
         $credential = $passkey->create($creation['options']);
-        $credential['clientExtensionResults']['prf']['results'] = ['first' => 'secret'];
 
-        $this->register($passkey, $creation, ['credential' => $credential])->assertBadRequest();
+        $this->register($passkey, $creation, ['credential' => array_replace_recursive($credential, $leak)])
+            ->assertBadRequest()->assertJsonStructure(['data' => ['credential']]);
 
         $this->assertDatabaseCount('passkeys', 0);
     }
@@ -376,6 +394,19 @@ class PasskeyTest extends TestCase
         $this->assertNotEmpty($response->json('data.refresh_token'));
         $this->api('GET', 'user/passkeys', token: $response->json('data.token'))->assertOk();
         $this->assertNotNull(Passkey::first()->last_used_at);
+    }
+
+    public function test_a_failing_avatar_leaves_the_sessions_as_they_were(): void
+    {
+        // Before the first request: the route keeps the controller that one built.
+        $this->mock(S3Repository::class)->shouldReceive('getData')->andThrow(new RuntimeException('Redis is down'));
+        $passkey = $this->addPasskey();
+        $this->user->forceFill(['avatar' => 'photo.jpg'])->save();
+        $sessions = UserSeasons::count();
+
+        $this->login($passkey)->assertStatus(500);
+
+        $this->assertSame($sessions, UserSeasons::count());
     }
 
     public function test_web_login_gets_the_refresh_token_only_as_a_cookie(): void

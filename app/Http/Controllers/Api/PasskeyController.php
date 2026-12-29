@@ -13,6 +13,7 @@ use App\Http\Resources\BaseResponse;
 use App\Http\Resources\Models\PasskeyResource;
 use App\Models\Passkey;
 use App\Rules\SealedBlob;
+use App\Rules\WithoutPrfResult;
 use App\Services\Passkey\PasskeyService;
 use Exception;
 use Illuminate\Http\JsonResponse;
@@ -26,13 +27,6 @@ use OpenApi\Attributes as OA;
 class PasskeyController extends Controller
 {
     use RespondsWithTokens;
-
-    /** The PRF result opens the private keys, so a client that sends it by mistake is refused. */
-    private const CREDENTIAL_RULES = [
-        'challenge_id' => 'required|uuid',
-        'credential' => 'required|array',
-        'credential.clientExtensionResults.prf.results' => 'prohibited',
-    ];
 
     private const NAME_RULE = 'required|string|max:'.Passkey::NAME_MAX_LENGTH;
 
@@ -80,7 +74,7 @@ class PasskeyController extends Controller
     )]
     public function login(Request $request): JsonResponse
     {
-        if ($invalid = $this->invalid($request, 'Passkey login', [...self::CREDENTIAL_RULES, 'can_unlock' => 'required|boolean'])) {
+        if ($invalid = $this->invalid($request, 'Passkey login', [...$this->credentialRules(), 'can_unlock' => 'required|boolean'])) {
             return $invalid;
         }
 
@@ -144,7 +138,7 @@ class PasskeyController extends Controller
     )]
     public function unlock(Request $request): JsonResponse
     {
-        if ($invalid = $this->invalid($request, 'Passkey unlock', self::CREDENTIAL_RULES)) {
+        if ($invalid = $this->invalid($request, 'Passkey unlock', $this->credentialRules())) {
             return $invalid;
         }
 
@@ -282,7 +276,7 @@ class PasskeyController extends Controller
     public function store(Request $request): JsonResponse
     {
         $rules = [
-            ...self::CREDENTIAL_RULES,
+            ...$this->credentialRules(),
             'name' => self::NAME_RULE,
             'wrapped_private_key' => ['required', new SealedBlob],
             'wrapped_sign_private_key' => ['required', new SealedBlob],
@@ -396,6 +390,17 @@ class PasskeyController extends Controller
     private function sessionId(Request $request): string
     {
         return $request->attributes->get(EnsureAccessToken::SESSION_ID);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function credentialRules(): array
+    {
+        return [
+            'challenge_id' => 'required|uuid',
+            'credential' => ['required', 'array', new WithoutPrfResult],
+        ];
     }
 
     /**
